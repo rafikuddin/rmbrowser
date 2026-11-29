@@ -1,0 +1,191 @@
+name: Build RmBrowser (Windows exe + Android apk)
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows exe
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Number the build
+        shell: bash
+        run: |
+          sed -i "s/0\.1\.0/0.1.${GITHUB_RUN_NUMBER}/" src-tauri/tauri.conf.json
+
+      - run: npm install
+
+      - run: npx tauri icon app-icon.png
+
+      - name: Build exe
+        run: npx tauri build --no-bundle
+
+      - name: Build installer (best effort)
+        continue-on-error: true
+        run: npx tauri build --bundles nsis
+
+      - name: Collect files
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "$(ls src-tauri/target/release/*.exe | head -n 1)" dist/RmBrowser.exe
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe dist/RmBrowser-setup.exe || true
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+
+  android:
+    name: Android apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Find the Android NDK
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)}"
+          echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "Using NDK at $NDK"
+          yes | "$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+
+      - name: Number the build
+        run: |
+          sed -i "s/0\.1\.0/0.1.${GITHUB_RUN_NUMBER}/" src-tauri/tauri.conf.json
+
+      - run: npm install
+
+      - run: npx tauri icon app-icon.png
+
+      - run: npx tauri android init --ci
+
+      - run: npx tauri icon app-icon.png
+
+      - name: Allow http:// sites
+        run: |
+          f=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          if [ -f "$f" ]; then sed -i 's/\${usesCleartextTraffic}/true/' "$f"; fi
+
+      - name: Build apk
+        run: npx tauri android build --apk --target aarch64
+
+      # The same signing key is reused from build to build, so new builds install over old ones.
+      - name: Restore signing key
+        uses: actions/cache@v4
+        with:
+          path: release.jks
+          key: android-signing-key-rmbrowser-v1
+
+      - name: Sign apk
+        run: |
+          set -euo pipefail
+          if [ ! -f release.jks ]; then
+            keytool -genkeypair -keystore release.jks -alias rmbrowser -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass android -keypass android -dname "CN=RmBrowser"
+          fi
+          apk=$(find src-tauri/gen/android -path '*outputs/apk*' -name '*.apk' | sort | head -n 1 || true)
+          if [ -z "$apk" ]; then
+            echo "No apk found"
+            find src-tauri/gen/android -name '*.apk'
+            exit 1
+          fi
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$bt/zipalign" -p -f 4 "$apk" aligned.apk
+          "$bt/apksigner" sign --ks release.jks --ks-pass pass:android --key-pass pass:android \
+            --ks-key-alias rmbrowser --out RmBrowser.apk aligned.apk
+          "$bt/apksigner" verify RmBrowser.apk
+          ls -l RmBrowser.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: RmBrowser.apk
+
+  # Optional: the earlier terminal browser (cli/rmbrowser.rs). A failure here never blocks the apps.
+  cli-windows:
+    name: Text-mode browser (optional)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build rmbrowser-cli.exe
+        shell: bash
+        run: rustc --edition 2021 -O cli/rmbrowser.rs -o rmbrowser-cli.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rmbrowser-cli-windows
+          path: rmbrowser-cli.exe
+
+      - name: Run its unit tests
+        shell: bash
+        run: |
+          rustc --edition 2021 --test cli/rmbrowser.rs -o rmbrowser-tests.exe
+          ./rmbrowser-tests.exe
+
+  release:
+    name: Publish downloads
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release delete latest --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
+          gh release create latest dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "Latest build" \
+            --notes "Built from commit ${GITHUB_SHA::7}. Android: install RmBrowser.apk. Windows: run RmBrowser.exe, or RmBrowser-setup.exe to install it."
