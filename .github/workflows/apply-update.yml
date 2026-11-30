@@ -1,0 +1,109 @@
+name: Apply update.zip
+
+# Upload a file named update.zip to the root of this repository (Add file > Upload files).
+# This workflow unpacks it over the repository, deletes the zip, then starts the build.
+# It also runs once when this file is first created, using the update.zip already in the repository.
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - update.zip
+      - .github/workflows/apply-update.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: apply-update
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Unpack update.zip and start the build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Optional secret WORKFLOW_TOKEN: a personal access token that may write workflow files.
+      # Without it GitHub refuses changes under .github/workflows, so those files are skipped.
+      HAVE_PAT: ${{ secrets.WORKFLOW_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.WORKFLOW_TOKEN || github.token }}
+
+      - name: Unpack update.zip
+        id: unpack
+        run: |
+          set -euo pipefail
+
+          if [ ! -f update.zip ]; then
+            echo "No update.zip in the repository root. Nothing to do."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          work=$(mktemp -d)
+          unzip -q -d "$work" update.zip -x '__MACOSX/*' '*.DS_Store'
+
+          # A zip made from a folder often has one wrapper folder on top: use what is inside it.
+          root="$work"
+          if [ "$(ls -A "$work" | wc -l)" -eq 1 ]; then
+            only=$(ls -A "$work")
+            case "$only" in
+              .github|src|src-tauri|cli) ;;
+              *) if [ -d "$work/$only" ]; then root="$work/$only"; fi ;;
+            esac
+          fi
+
+          find "$root" -name .git -prune -exec rm -rf {} +   # never touch this repository's own .git
+          find "$root" -type l -delete                       # no symlinks
+          rm -f "$root/update.zip"
+
+          skipped=""
+          if [ "$HAVE_PAT" != "true" ] && [ -d "$root/.github/workflows" ]; then
+            for f in "$root"/.github/workflows/*; do
+              [ -e "$f" ] || continue
+              if ! cmp -s "$f" ".github/workflows/$(basename "$f")"; then
+                skipped="$skipped $(basename "$f")"
+              fi
+            done
+            rm -rf "$root/.github/workflows"
+          fi
+
+          count=$(find "$root" -type f | wc -l)
+          if [ "$count" -eq 0 ]; then
+            echo "::error::update.zip has no files to copy (changed workflow files are skipped:$skipped)"
+            exit 1
+          fi
+
+          cp -a "$root"/. .
+          git rm -q -f update.zip
+          git add -A
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Apply update.zip"
+          git push origin "HEAD:${GITHUB_REF_NAME}" || {
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          }
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### update.zip applied"
+            echo "$count files copied into the repository, update.zip removed."
+            if [ -n "$skipped" ]; then
+              echo "Not updated (GitHub only lets a personal access token change workflow files):$skipped"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # A push made with the built-in token does not start other workflows, so start the build here.
+      # (With a WORKFLOW_TOKEN secret the push itself starts it.)
+      - name: Start the build
+        if: steps.unpack.outputs.pushed == 'true' && env.HAVE_PAT != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run build.yml --ref "$GITHUB_REF_NAME"
