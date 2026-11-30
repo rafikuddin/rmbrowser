@@ -11,14 +11,15 @@
       {
         "label": "main",
         "title": "RmBrowser",
-        "url": "https://duckduckgo.com/",
+        "url": "index.html",
         "width": 1100,
         "height": 800
       }
     ],
     "security": {
       "csp": null
-    }
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
