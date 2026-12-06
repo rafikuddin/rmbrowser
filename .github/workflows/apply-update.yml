@@ -1,15 +1,18 @@
-name: Apply update.zip
+# Apply Update: upload update.zip to the repo's main folder and this unpacks it over the repo,
+# then starts "Build RM Browser".
+#
+# Save this file in the repo as  .github/workflows/apply-update.yml  (one time).
+#
+# Rules for update.zip
+#   - Files go at the top level of the zip (one wrapping folder is also fine).
+#   - It never touches .git or .github, so workflow files are changed by hand only.
+#   - To remove files, put their paths in a text file named DELETE.txt inside the zip, one per line.
 
-# Upload a file named update.zip to the root of this repository (Add file > Upload files).
-# This workflow unpacks it over the repository, deletes the zip, then starts the build.
-# It also runs once when this file is first created, using the update.zip already in the repository.
+name: Apply Update
 
 on:
   push:
-    branches: [main, master]
-    paths:
-      - update.zip
-      - .github/workflows/apply-update.yml
+    paths: ["update.zip"]
   workflow_dispatch:
 
 permissions:
@@ -22,88 +25,87 @@ concurrency:
 
 jobs:
   apply:
-    name: Unpack update.zip and start the build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      # Optional secret WORKFLOW_TOKEN: a personal access token that may write workflow files.
-      # Without it GitHub refuses changes under .github/workflows, so those files are skipped.
-      HAVE_PAT: ${{ secrets.WORKFLOW_TOKEN != '' }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.WORKFLOW_TOKEN || github.token }}
+      - uses: actions/checkout@v6
 
       - name: Unpack update.zip
         id: unpack
         run: |
           set -euo pipefail
-
           if [ ! -f update.zip ]; then
-            echo "No update.zip in the repository root. Nothing to do."
-            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "No update.zip in the repo. Nothing to do."
+            echo "found=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          work=$(mktemp -d)
-          unzip -q -d "$work" update.zip -x '__MACOSX/*' '*.DS_Store'
-
-          # A zip made from a folder often has one wrapper folder on top: use what is inside it.
-          root="$work"
-          if [ "$(ls -A "$work" | wc -l)" -eq 1 ]; then
-            only=$(ls -A "$work")
-            case "$only" in
-              .github|src|src-tauri|cli) ;;
-              *) if [ -d "$work/$only" ]; then root="$work/$only"; fi ;;
-            esac
-          fi
-
-          find "$root" -name .git -prune -exec rm -rf {} +   # never touch this repository's own .git
-          find "$root" -type l -delete                       # no symlinks
-          rm -f "$root/update.zip"
-
-          skipped=""
-          if [ "$HAVE_PAT" != "true" ] && [ -d "$root/.github/workflows" ]; then
-            for f in "$root"/.github/workflows/*; do
-              [ -e "$f" ] || continue
-              if ! cmp -s "$f" ".github/workflows/$(basename "$f")"; then
-                skipped="$skipped $(basename "$f")"
-              fi
-            done
-            rm -rf "$root/.github/workflows"
-          fi
-
-          count=$(find "$root" -type f | wc -l)
-          if [ "$count" -eq 0 ]; then
-            echo "::error::update.zip has no files to copy (changed workflow files are skipped:$skipped)"
+          # refuse a zip that tries to write outside the repo
+          if unzip -Z1 update.zip | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+            echo "::error::update.zip contains unsafe paths"
             exit 1
           fi
 
-          cp -a "$root"/. .
-          git rm -q -f update.zip
-          git add -A
+          TMP="$(mktemp -d)"
+          unzip -q update.zip -d "$TMP"
+          cd "$TMP"
+          rm -rf __MACOSX .DS_Store
+
+          # if everything sits in one wrapping folder (one that holds Cargo.toml or src), step into it
+          if [ "$(ls -A | wc -l)" -eq 1 ]; then
+            only="$(ls -A | head -1)"
+            if [ -d "$only" ] && { [ -f "$only/Cargo.toml" ] || [ -d "$only/src" ]; }; then
+              cd "$only"
+            fi
+          fi
+
+          # never touch git data, workflows or the zip itself
+          rm -rf .git .github update.zip
+
+          # optional list of files to remove
+          if [ -f DELETE.txt ]; then
+            while IFS= read -r p || [ -n "$p" ]; do
+              p="${p%$'\r'}"
+              [ -z "$p" ] && continue
+              case "$p" in
+                /*|*..*|.git|.git/*|.github|.github/*|update.zip)
+                  echo "Skipping unsafe path: $p"; continue ;;
+              esac
+              rm -rf -- "$GITHUB_WORKSPACE/$p"
+              echo "Removed $p"
+            done < DELETE.txt
+            rm -f DELETE.txt
+          fi
+
+          cp -a . "$GITHUB_WORKSPACE/"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - name: Commit the changes
+        id: commit
+        if: steps.unpack.outputs.found == 'true'
+        run: |
+          set -euo pipefail
+          rm -f update.zip
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -q -m "Apply update.zip"
-          git push origin "HEAD:${GITHUB_REF_NAME}" || {
-            git pull --rebase origin "${GITHUB_REF_NAME}"
+          git add -A
+          # only the removal of update.zip itself does not count as a change
+          CHANGED="$(git diff --cached --name-only | grep -vx 'update.zip' || true)"
+          if git diff --cached --quiet; then
+            echo "Nothing to commit."
+          else
+            git commit -q -m "Apply update.zip"
             git push origin "HEAD:${GITHUB_REF_NAME}"
-          }
-          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$CHANGED" ]; then
+            echo "committed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The update changed no files, so no build is started."
+            echo "committed=false" >> "$GITHUB_OUTPUT"
+          fi
 
-          {
-            echo "### update.zip applied"
-            echo "$count files copied into the repository, update.zip removed."
-            if [ -n "$skipped" ]; then
-              echo "Not updated (GitHub only lets a personal access token change workflow files):$skipped"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # A push made with the built-in token does not start other workflows, so start the build here.
-      # (With a WORKFLOW_TOKEN secret the push itself starts it.)
+      # Pushes made with the built-in token do not start other workflows, so start the build by hand.
       - name: Start the build
-        if: steps.unpack.outputs.pushed == 'true' && env.HAVE_PAT != 'true'
+        if: steps.commit.outputs.committed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: gh workflow run build.yml --ref "$GITHUB_REF_NAME"
