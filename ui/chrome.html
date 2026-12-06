@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RM Browser</title>
+<style>
+:root{--chrome:#dfe4e1;--surface:#fff;--bg:#edf0ee;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--accent:#0b6e5f;--hover:rgba(27,31,35,.09);--incog:#2b2f3a;--incog-fg:#e9e9f2;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--chrome:#141a19;--surface:#1b2221;--bg:#0f1514;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--accent:#45c2aa;--hover:rgba(255,255,255,.1)}}
+:root[data-theme="dark"]{--chrome:#141a19;--surface:#1b2221;--bg:#0f1514;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--accent:#45c2aa;--hover:rgba(255,255,255,.1)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--chrome);color:var(--fg);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;user-select:none}
+button,input{font:inherit;color:inherit}
+button{border:0;background:transparent;cursor:pointer}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.tabs{display:flex;align-items:flex-end;gap:2px;height:40px;padding:6px 8px 0;overflow:hidden}
+.tab{display:flex;align-items:center;gap:8px;flex:0 1 200px;min-width:90px;max-width:220px;height:34px;padding:0 4px 0 12px;border-radius:10px 10px 0 0;color:var(--muted);cursor:default}
+.tab:hover{background:var(--hover)}
+.tab.on{background:var(--surface);color:var(--fg)}
+.tab.pv .f{background:var(--incog-fg);color:var(--incog)}
+.f{width:16px;height:16px;border-radius:50%;background:var(--accent);color:var(--surface);display:grid;place-items:center;font-size:9px;font-weight:700;flex:none}
+.tt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.x,.ib{display:grid;place-items:center;border-radius:50%}
+.x{width:24px;height:24px;flex:none}
+.x:hover,.ib:hover:not(:disabled){background:var(--hover)}
+.plus{width:28px;height:28px;margin-bottom:3px;flex:none}
+.bar{display:flex;align-items:center;gap:4px;height:48px;padding:0 8px;background:var(--surface)}
+.ib{width:36px;height:36px;flex:none}
+.ib.on svg{fill:var(--accent);stroke:var(--accent)}
+.addr{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:36px;margin:0 4px;padding:0 4px 0 12px;border:1px solid transparent;border-radius:18px;background:var(--bg)}
+.addr:focus-within{border-color:var(--accent);background:var(--surface)}
+.addr input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:14px;user-select:text}
+.addr .ib{width:30px;height:30px}
+.bm{display:flex;gap:4px;height:32px;padding:2px 8px;overflow:hidden;background:var(--surface);border-bottom:1px solid var(--line)}
+.bm button{display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:14px;white-space:nowrap}
+.bm button:hover{background:var(--hover)}
+body.pv .bar,body.pv .bm{background:var(--incog);color:var(--incog-fg);border-color:#3b4050}
+body.pv .addr{background:rgba(255,255,255,.1)}
+body.pv .tab.on{background:var(--incog);color:var(--incog-fg)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="tabs" id="tabs" role="tablist"></div>
+<div class="bar">
+  <button class="ib" data-c="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button class="ib" data-c="forward" aria-label="Forward"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  <button class="ib" data-c="reload" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.3-5.7M20 4v5h-5"/></svg></button>
+  <form class="addr" id="form" autocomplete="off">
+    <svg viewBox="0 0 24 24" id="lock"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+    <input id="addr" aria-label="Address or search" spellcheck="false" placeholder="Search or enter address">
+    <button type="button" class="ib" data-c="star" id="star" aria-label="Bookmark this page"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg></button>
+  </form>
+  <button class="ib" data-c="sync" id="sync" aria-label="Backup and Sync"><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.2A4.5 4.5 0 0117 18z"/><path id="syncOk" d="M9.5 13l2 2 3.5-3.5"/></svg></button>
+  <button class="ib" data-c="menu" aria-label="Menu" aria-haspopup="menu"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg></button>
+</div>
+<div class="bm" id="bm"></div>
+<script>
+const $ = s => document.querySelector(s);
+const post = m => window.ipc.postMessage(JSON.stringify(m));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const name = t => t.title || (t.url === 'about:newtab' ? 'New tab' : t.url);
+
+window.__state = s => {
+  const act = s.tabs.find(t => t.active) || { url: '', private: false };
+  document.body.classList.toggle('pv', !!act.private);
+  if (s.theme === 'Light') document.documentElement.dataset.theme = 'light';
+  else if (s.theme === 'Dark') document.documentElement.dataset.theme = 'dark';
+  else delete document.documentElement.dataset.theme;
+
+  $('#tabs').innerHTML = s.tabs.map(t =>
+    `<div class="tab${t.active ? ' on' : ''}${t.private ? ' pv' : ''}" role="tab" aria-selected="${t.active}" data-sel="${t.id}">` +
+    `<span class="f">${t.private ? 'P' : esc(name(t)[0].toUpperCase())}</span><span class="tt">${esc(t.private ? 'Private: ' + name(t) : name(t))}</span>` +
+    `<button class="x" data-close="${t.id}" aria-label="Close tab">${X}</button></div>`).join('') +
+    `<button class="ib plus" data-c="new" aria-label="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`;
+
+  if (document.activeElement !== $('#addr')) $('#addr').value = act.url === 'about:newtab' ? '' : act.url;
+  $('#star').classList.toggle('on', s.starred);
+  $('#star').hidden = s.internal;
+  $('#syncOk').style.display = s.sync ? '' : 'none';
+  $('#sync').title = s.sync ? 'Backup is on' : 'Backup is off';
+  document.body.style.setProperty('--bmh', s.showBar ? '32px' : '0px');
+  $('#bm').style.display = s.showBar ? '' : 'none';
+  $('#bm').innerHTML = s.bookmarks.map(b =>
+    `<button data-go="${esc(b.url)}"><span class="f">${esc((b.title || b.url)[0].toUpperCase())}</span>${esc(b.title || b.url)}</button>`).join('');
+};
+
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-c]'); if (c) return post({ cmd: c.dataset.c });
+  const x = e.target.closest('[data-close]'); if (x) return post({ cmd: 'close', id: +x.dataset.close });
+  const t = e.target.closest('[data-sel]'); if (t) return post({ cmd: 'select', id: +t.dataset.sel });
+  const g = e.target.closest('[data-go]'); if (g) post({ cmd: 'go', text: g.dataset.go });
+});
+$('#form').addEventListener('submit', e => { e.preventDefault(); post({ cmd: 'go', text: $('#addr').value }); $('#addr').blur(); });
+$('#addr').addEventListener('focus', e => e.target.select());
+document.addEventListener('auxclick', e => { const t = e.target.closest('[data-sel]'); if (t && e.button === 1) post({ cmd: 'close', id: +t.dataset.sel }); });
+</script>
+</body>
+</html>

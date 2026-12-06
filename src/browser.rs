@@ -1,0 +1,853 @@
+//! The browser itself: window layout, tabs, and the bridge between web views and Rust.
+
+use crate::{
+    cloud::{self, Payload},
+    oauth::{self, Provider},
+    state::{now_human, now_iso, DownloadItem, State},
+    UserEvent,
+};
+use serde_json::{json, Value};
+use std::{borrow::Cow, path::PathBuf, time::Instant};
+use tao::{event_loop::EventLoopProxy, window::Window};
+use wry::{
+    dpi::{LogicalPosition, LogicalSize},
+    http::{Request, Response},
+    NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder,
+};
+
+const CHROME_HTML: &str = include_str!("../ui/chrome.html");
+const MENU_HTML: &str = include_str!("../ui/menu.html");
+const PAGES_HTML: &str = include_str!("../ui/pages.html");
+const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
+
+const TAB_H: f64 = 40.0;
+const BAR_H: f64 = 48.0;
+const BM_H: f64 = 32.0;
+const MENU_W: f64 = 300.0;
+const MENU_H: f64 = 520.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    Chrome,
+    Menu,
+    Page(u32),
+}
+
+/// Results coming back from worker threads that talk to Google Drive or OneDrive.
+pub enum CloudMsg {
+    SignedIn { page: u32, provider: Provider, account: String },
+    BackedUp { page: u32 },
+    Backups { page: u32, list: Vec<cloud::BackupMeta> },
+    Restored { page: u32, payload: Payload },
+    Deleted { page: u32 },
+    Failed { page: u32, error: String },
+}
+
+// ---------------------------------------------------------------- platform glue
+// Windows, macOS and Android can host child web views directly.
+// On Linux every web view is placed inside one GTK Fixed container.
+
+#[cfg(target_os = "linux")]
+type Surface = gtk::Fixed;
+#[cfg(not(target_os = "linux"))]
+type Surface = ();
+
+#[cfg(target_os = "linux")]
+fn make_surface(window: &Window) -> Surface {
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+    let vbox = window.default_vbox().expect("the window has no default vbox");
+    let fixed = gtk::Fixed::new();
+    vbox.pack_start(&fixed, true, true, 0);
+    fixed.show_all();
+    fixed
+}
+#[cfg(not(target_os = "linux"))]
+fn make_surface(_window: &Window) -> Surface {}
+
+#[cfg(target_os = "linux")]
+fn attach(builder: WebViewBuilder, _window: &Window, surface: &Surface) -> WebView {
+    use wry::WebViewBuilderExtUnix;
+    builder.build_gtk(surface).expect("could not create a web view")
+}
+#[cfg(not(target_os = "linux"))]
+fn attach(builder: WebViewBuilder, window: &Window, _surface: &Surface) -> WebView {
+    builder.build_as_child(window).expect("could not create a web view")
+}
+
+// ---------------------------------------------------------------- helpers
+
+/// Web views reach the browser's own pages at app://localhost (http://app.localhost on Windows).
+fn origin() -> &'static str {
+    if cfg!(any(windows, target_os = "android")) {
+        "http://app.localhost"
+    } else {
+        "app://localhost"
+    }
+}
+
+fn internal(page: &str) -> String {
+    format!("{}/{}", origin(), page)
+}
+
+fn is_internal(url: &str) -> bool {
+    url.starts_with(origin())
+}
+
+/// What the address bar shows: about:settings instead of the real app:// address.
+fn display(url: &str) -> String {
+    match url.strip_prefix(origin()) {
+        Some(p) => format!("about:{}", p.trim_start_matches('/')),
+        None => url.to_string(),
+    }
+}
+
+fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let (kind, body): (&str, &'static [u8]) = match req.uri().path() {
+        "/chrome" => ("text/html; charset=utf-8", CHROME_HTML.as_bytes()),
+        "/menu" => ("text/html; charset=utf-8", MENU_HTML.as_bytes()),
+        "/logo.png" => ("image/png", LOGO_PNG),
+        // newtab, settings, history, bookmarks, downloads, help, welcome
+        _ => ("text/html; charset=utf-8", PAGES_HTML.as_bytes()),
+    };
+    Response::builder().header("Content-Type", kind).body(Cow::Borrowed(body)).unwrap()
+}
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect { position: LogicalPosition::new(x, y).into(), size: LogicalSize::new(w.max(1.0), h.max(1.0)).into() }
+}
+
+struct Tab {
+    id: u32,
+    view: WebView,
+    url: String,
+    title: String,
+    private: bool,
+    zoom: f64,
+}
+
+// Fields drop in this order: web views first, then the window they live in.
+pub struct Browser {
+    tabs: Vec<Tab>,
+    chrome: WebView,
+    menu: WebView,
+    window: Window,
+    surface: Surface,
+    proxy: EventLoopProxy<UserEvent>,
+    state: State,
+    active: u32,
+    next_id: u32,
+    menu_open: bool,
+    menu_closed: Option<Instant>,
+}
+
+impl Browser {
+    pub fn new(window: Window, proxy: EventLoopProxy<UserEvent>) -> Self {
+        let (state, first_run) = State::load();
+        let surface = make_surface(&window);
+        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+        let ch = TAB_H + BAR_H + if state.settings.show_bookmarks_bar { BM_H } else { 0.0 };
+
+        let p = proxy.clone();
+        let chrome = attach(
+            WebViewBuilder::new()
+                .with_bounds(rect(0.0, 0.0, size.width, ch))
+                .with_url(internal("chrome"))
+                .with_custom_protocol("app".into(), |_, req| serve(&req))
+                .with_ipc_handler(move |req: Request<String>| {
+                    if req.uri().to_string().starts_with(origin()) {
+                        let _ = p.send_event(UserEvent::Ipc { from: Source::Chrome, msg: req.into_body() });
+                    }
+                }),
+            &window,
+            &surface,
+        );
+
+        let p = proxy.clone();
+        let menu = attach(
+            WebViewBuilder::new()
+                .with_bounds(rect(size.width - MENU_W - 8.0, TAB_H + BAR_H, MENU_W, MENU_H))
+                .with_url(internal("menu"))
+                .with_custom_protocol("app".into(), |_, req| serve(&req))
+                .with_ipc_handler(move |req: Request<String>| {
+                    if req.uri().to_string().starts_with(origin()) {
+                        let _ = p.send_event(UserEvent::Ipc { from: Source::Menu, msg: req.into_body() });
+                    }
+                }),
+            &window,
+            &surface,
+        );
+        let _ = menu.set_visible(false);
+
+        let mut b = Browser {
+            tabs: vec![],
+            chrome,
+            menu,
+            window,
+            surface,
+            proxy,
+            state,
+            active: 0,
+            next_id: 1,
+            menu_open: false,
+            menu_closed: None,
+        };
+        // A first launch opens the "Restore your data?" page instead of the new tab page.
+        b.new_tab_with(internal(if first_run { "welcome" } else { "newtab" }), false);
+        b
+    }
+
+    pub fn shutdown(&mut self) {
+        self.state.save();
+    }
+
+    // ------------------------------------------------------------ layout
+
+    fn size(&self) -> (f64, f64) {
+        let s = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+        (s.width, s.height)
+    }
+
+    fn chrome_h(&self) -> f64 {
+        TAB_H + BAR_H + if self.state.settings.show_bookmarks_bar { BM_H } else { 0.0 }
+    }
+
+    pub fn layout(&mut self) {
+        let (w, h) = self.size();
+        let ch = self.chrome_h();
+        let _ = self.chrome.set_bounds(rect(0.0, 0.0, w, ch));
+        for t in &self.tabs {
+            let _ = t.view.set_bounds(rect(0.0, ch, w, h - ch));
+            let _ = t.view.set_visible(t.id == self.active);
+        }
+        let mw = MENU_W.min(w - 16.0);
+        let mh = MENU_H.min(h - TAB_H - BAR_H - 8.0);
+        let _ = self.menu.set_bounds(rect(w - mw - 8.0, TAB_H + BAR_H, mw, mh));
+        let _ = self.menu.set_visible(self.menu_open);
+    }
+
+    // ------------------------------------------------------------ tabs
+
+    fn new_tab_with(&mut self, url: String, private: bool) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        let (w, h) = self.size();
+        let ch = self.chrome_h();
+        let (p_ipc, p_title, p_url, p_win, p_dl) =
+            (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        let builder = WebViewBuilder::new()
+            .with_bounds(rect(0.0, ch, w, h - ch))
+            .with_url(url.clone())
+            .with_incognito(private)
+            .with_custom_protocol("app".into(), |_, req| serve(&req))
+            // Only the browser's own pages may send commands.
+            .with_ipc_handler(move |req: Request<String>| {
+                if req.uri().to_string().starts_with(origin()) {
+                    let _ = p_ipc.send_event(UserEvent::Ipc { from: Source::Page(id), msg: req.into_body() });
+                }
+            })
+            .with_document_title_changed_handler(move |t| {
+                let _ = p_title.send_event(UserEvent::Title(id, t));
+            })
+            .with_on_page_load_handler(move |_event: PageLoadEvent, u: String| {
+                let _ = p_url.send_event(UserEvent::Url(id, u));
+            })
+            // target=_blank links and window.open open a new tab.
+            .with_new_window_req_handler(move |u, _| {
+                let _ = p_win.send_event(UserEvent::OpenTab(u));
+                NewWindowResponse::Deny
+            })
+            .with_download_started_handler(move |u: String, path: &mut PathBuf| {
+                let name = u
+                    .split('?')
+                    .next()
+                    .unwrap_or("")
+                    .rsplit('/')
+                    .next()
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("download")
+                    .to_string();
+                *path = dirs::download_dir().unwrap_or_default().join(&name);
+                let _ = p_dl.send_event(UserEvent::Download(name));
+                true
+            });
+        let view = attach(builder, &self.window, &self.surface);
+        self.tabs.push(Tab { id, view, url, title: String::new(), private, zoom: 1.0 });
+        self.select(id);
+        id
+    }
+
+    fn select(&mut self, id: u32) {
+        self.active = id;
+        self.menu_open = false;
+        self.layout();
+        self.push_chrome();
+        if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
+            let _ = t.view.focus();
+        }
+    }
+
+    fn close_tab(&mut self, id: u32) {
+        let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        self.tabs.remove(i);
+        if self.tabs.is_empty() {
+            self.new_tab_with(internal("newtab"), false);
+        } else if self.active == id {
+            let next = self.tabs[i.min(self.tabs.len() - 1)].id;
+            self.select(next);
+        } else {
+            self.push_chrome();
+        }
+    }
+
+    fn active_tab(&self) -> Option<&Tab> {
+        self.tabs.iter().find(|t| t.id == self.active)
+    }
+
+    fn active_tab_mut(&mut self) -> Option<&mut Tab> {
+        let id = self.active;
+        self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Opens a browser page (settings, history ...) in the current tab if it is blank, else a new tab.
+    fn open_internal(&mut self, page: &str) {
+        let url = internal(page);
+        let blank = self.active_tab().map(|t| t.url == internal("newtab")).unwrap_or(false);
+        if blank {
+            if let Some(t) = self.active_tab_mut() {
+                t.url = url.clone();
+                let _ = t.view.load_url(&url);
+            }
+            self.push_chrome();
+        } else {
+            self.new_tab_with(url, false);
+        }
+    }
+
+    fn resolve(&self, text: &str) -> Option<String> {
+        let t = text.trim();
+        if t.is_empty() {
+            return None;
+        }
+        if let Some(p) = t.strip_prefix("about:") {
+            return Some(internal(p));
+        }
+        if let Some(rest) = t.strip_prefix("http://") {
+            let local = rest.starts_with("localhost") || rest.starts_with("127.0.0.1");
+            if self.state.settings.https_only && !local {
+                return Some(format!("https://{rest}"));
+            }
+            return Some(t.to_string());
+        }
+        if t.starts_with("https://") {
+            return Some(t.to_string());
+        }
+        if !t.contains(' ') && t.contains('.') && !t.ends_with('.') {
+            return Some(format!("https://{t}"));
+        }
+        let q: String = url::form_urlencoded::byte_serialize(t.as_bytes()).collect();
+        let base = match self.state.settings.engine.as_str() {
+            "Bing" => "https://www.bing.com/search?q=",
+            "Ecosia" => "https://www.ecosia.org/search?q=",
+            _ => "https://duckduckgo.com/?q=",
+        };
+        Some(format!("{base}{q}"))
+    }
+
+    fn navigate(&mut self, text: &str) {
+        if let Some(url) = self.resolve(text) {
+            if let Some(t) = self.active_tab_mut() {
+                t.url = url.clone();
+                let _ = t.view.load_url(&url);
+            }
+            self.push_chrome();
+        }
+    }
+
+    // ------------------------------------------------------------ pushing data to web views
+
+    fn push_chrome(&self) {
+        let tabs: Vec<Value> = self
+            .tabs
+            .iter()
+            .map(|t| {
+                json!({
+                    "id": t.id, "title": t.title, "url": display(&t.url),
+                    "private": t.private, "active": t.id == self.active
+                })
+            })
+            .collect();
+        let active = self.active_tab();
+        let starred = active.map(|t| self.state.bookmarks.iter().any(|b| b.url == t.url)).unwrap_or(false);
+        let v = json!({
+            "tabs": tabs,
+            "starred": starred,
+            "internal": active.map(|t| is_internal(&t.url)).unwrap_or(true),
+            "sync": self.state.backup.provider.is_some(),
+            "bookmarks": self.state.bookmarks,
+            "showBar": self.state.settings.show_bookmarks_bar,
+            "theme": self.state.settings.theme,
+        });
+        let _ = self.chrome.evaluate_script(&format!("window.__state({v})"));
+        let _ = self.menu.evaluate_script(&format!(
+            "window.__sync({});window.__theme({})",
+            self.state.backup.provider.is_some(),
+            json!(self.state.settings.theme)
+        ));
+    }
+
+    fn send_page(&self, id: u32, v: Value) {
+        if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
+            let _ = t.view.evaluate_script(&format!("window.__recv&&window.__recv({v})"));
+        }
+    }
+
+    fn toast(&self, id: u32, msg: &str) {
+        self.send_page(id, json!({ "type": "toast", "msg": msg }));
+    }
+
+    fn push_state(&self, id: u32) {
+        self.send_page(id, json!({ "type": "state", "state": self.state, "os": std::env::consts::OS }));
+    }
+
+    fn push_all_pages(&self) {
+        for t in &self.tabs {
+            if is_internal(&t.url) {
+                self.push_state(t.id);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ events
+
+    pub fn on_event(&mut self, ev: UserEvent) {
+        match ev {
+            UserEvent::Ipc { from, msg } => {
+                if let Ok(v) = serde_json::from_str::<Value>(&msg) {
+                    match from {
+                        Source::Chrome => self.on_chrome(&v),
+                        Source::Menu => self.on_menu(&v),
+                        Source::Page(id) => self.on_page(id, &v),
+                    }
+                }
+            }
+            UserEvent::Url(id, url) => {
+                let mut record = None;
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    t.url = url.clone();
+                    if !t.private && url.starts_with("http") && !is_internal(&url) {
+                        record = Some(url.clone());
+                    }
+                }
+                if let Some(u) = record {
+                    let host = url::Url::parse(&u)
+                        .ok()
+                        .and_then(|x| x.host_str().map(String::from))
+                        .unwrap_or_else(|| u.clone());
+                    self.state.push_history(&u, &host);
+                    self.state.save();
+                }
+                self.push_chrome();
+            }
+            UserEvent::Title(id, title) => {
+                let mut url = None;
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    t.title = title.clone();
+                    if !t.private {
+                        url = Some(t.url.clone());
+                    }
+                }
+                if let (Some(u), Some(h)) = (url, self.state.history.first_mut()) {
+                    if h.url == u {
+                        h.title = title;
+                    }
+                }
+                self.push_chrome();
+            }
+            UserEvent::OpenTab(u) => {
+                self.new_tab_with(u, false);
+            }
+            UserEvent::Download(name) => {
+                self.state.downloads.insert(0, DownloadItem { name, time: now_human() });
+                self.state.save();
+                self.push_all_pages();
+            }
+            UserEvent::CloseMenu => {
+                self.menu_open = false;
+                self.layout();
+            }
+            UserEvent::Cloud(m) => self.on_cloud(m),
+        }
+    }
+
+    fn run_js(&self, js: &str) {
+        if let Some(t) = self.active_tab() {
+            let _ = t.view.evaluate_script(js);
+        }
+    }
+
+    fn go_in(&mut self, id: u32, text: &str) {
+        if let Some(url) = self.resolve(text) {
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                t.url = url.clone();
+                let _ = t.view.load_url(&url);
+            }
+            self.push_chrome();
+        }
+    }
+
+    fn on_chrome(&mut self, v: &Value) {
+        let id = v["id"].as_u64().unwrap_or(0) as u32;
+        match v["cmd"].as_str().unwrap_or("") {
+            "new" => {
+                self.new_tab_with(internal("newtab"), false);
+            }
+            "newPrivate" => {
+                self.new_tab_with(internal("newtab"), true);
+            }
+            "close" => self.close_tab(id),
+            "select" => self.select(id),
+            "go" => {
+                let text = v["text"].as_str().unwrap_or("").to_string();
+                self.navigate(&text);
+            }
+            "back" => self.run_js("history.back()"),
+            "forward" => self.run_js("history.forward()"),
+            "reload" => self.run_js("location.reload()"),
+            "star" => self.toggle_star(),
+            "sync" => self.open_internal("settings#backup"),
+            "menu" => {
+                // Clicking the menu button also blurs the open menu; ignore that second toggle.
+                if self.menu_closed.map(|t| t.elapsed().as_millis() < 300).unwrap_or(false) {
+                    return;
+                }
+                self.menu_open = !self.menu_open;
+                self.layout();
+                if self.menu_open {
+                    let _ = self.menu.focus();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn toggle_star(&mut self) {
+        let Some(t) = self.active_tab() else { return };
+        if is_internal(&t.url) {
+            return;
+        }
+        let url = t.url.clone();
+        let title = if t.title.is_empty() { url.clone() } else { t.title.clone() };
+        if let Some(i) = self.state.bookmarks.iter().position(|b| b.url == url) {
+            self.state.bookmarks.remove(i);
+        } else {
+            self.state.bookmarks.push(crate::state::Bookmark { title, url });
+        }
+        self.state.save();
+        self.push_chrome();
+        self.push_all_pages();
+    }
+
+    fn zoom(&mut self, delta: f64) {
+        let mut label = 100;
+        if let Some(t) = self.active_tab_mut() {
+            t.zoom = (t.zoom + delta).clamp(0.5, 2.0);
+            let _ = t.view.zoom(t.zoom);
+            label = (t.zoom * 100.0).round() as i32;
+        }
+        let _ = self.menu.evaluate_script(&format!("window.__zoom({label})"));
+    }
+
+    fn on_menu(&mut self, v: &Value) {
+        match v["cmd"].as_str().unwrap_or("") {
+            "closeMenu" => {
+                self.menu_open = false;
+                self.menu_closed = Some(Instant::now());
+                self.layout();
+            }
+            "menuItem" => {
+                let item = v["item"].as_str().unwrap_or("");
+                if item == "zoomIn" || item == "zoomOut" {
+                    self.zoom(if item == "zoomIn" { 0.1 } else { -0.1 });
+                    return;
+                }
+                self.menu_open = false;
+                self.layout();
+                match item {
+                    "newTab" => {
+                        self.new_tab_with(internal("newtab"), false);
+                    }
+                    "newPrivate" => {
+                        self.new_tab_with(internal("newtab"), true);
+                    }
+                    "newWindow" => {
+                        if let Ok(exe) = std::env::current_exe() {
+                            let _ = std::process::Command::new(exe).spawn();
+                        }
+                    }
+                    "bookmarks" => self.open_internal("bookmarks"),
+                    "history" => self.open_internal("history"),
+                    "downloads" => self.open_internal("downloads"),
+                    "sync" => self.open_internal("settings#backup"),
+                    "settings" => self.open_internal("settings"),
+                    "help" => self.open_internal("help"),
+                    "print" => {
+                        if let Some(t) = self.active_tab() {
+                            let _ = t.view.print();
+                        }
+                    }
+                    "exit" => {
+                        self.state.save();
+                        std::process::exit(0);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------ commands from the browser's own pages
+
+    fn provider(&self) -> Option<Provider> {
+        self.state.backup.provider.as_deref().and_then(Provider::parse)
+    }
+
+    fn make_payload(&self) -> Payload {
+        let it = &self.state.backup.items;
+        let mut contents: Vec<String> = vec![];
+        for (on, name) in
+            [(it.bookmarks, "Bookmarks"), (it.history, "History"), (it.tabs, "Tabs"), (it.settings, "Settings")]
+        {
+            if on {
+                contents.push(name.to_string());
+            }
+        }
+        let os = match std::env::consts::OS {
+            "windows" => "Windows",
+            "macos" => "macOS",
+            "linux" => "Linux",
+            other => other,
+        };
+        Payload {
+            version: 1,
+            device_id: self.state.device_id.clone(),
+            device_name: self.state.device_name.clone(),
+            os: os.to_string(),
+            created: now_iso(),
+            contents,
+            bookmarks: it.bookmarks.then(|| self.state.bookmarks.clone()),
+            history: it.history.then(|| self.state.history.clone()),
+            tabs: it.tabs.then(|| {
+                self.tabs.iter().filter(|t| !t.private && !is_internal(&t.url)).map(|t| t.url.clone()).collect()
+            }),
+            settings: it.settings.then(|| self.state.settings.clone()),
+        }
+    }
+
+    fn spawn_cloud<F>(&self, page: u32, work: F)
+    where
+        F: FnOnce() -> Result<CloudMsg, String> + Send + 'static,
+    {
+        let px = self.proxy.clone();
+        std::thread::spawn(move || {
+            let msg = work().unwrap_or_else(|error| CloudMsg::Failed { page, error });
+            let _ = px.send_event(UserEvent::Cloud(msg));
+        });
+    }
+
+    fn on_page(&mut self, id: u32, v: &Value) {
+        let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let flag = v["value"].as_bool().unwrap_or(false);
+        match v["cmd"].as_str().unwrap_or("") {
+            "getState" => self.push_state(id),
+            "search" | "openUrl" => {
+                let text = s("text");
+                self.go_in(id, &text);
+            }
+            "startFresh" => self.go_in(id, "about:newtab"),
+            "setSetting" => {
+                let st = &mut self.state.settings;
+                let text = s("value");
+                match v["key"].as_str().unwrap_or("") {
+                    "theme" => st.theme = text,
+                    "engine" => st.engine = text,
+                    "show_bookmarks_bar" => st.show_bookmarks_bar = flag,
+                    "https_only" => st.https_only = flag,
+                    "block_trackers" => st.block_trackers = flag,
+                    _ => {}
+                }
+                self.state.save();
+                self.layout();
+                self.push_chrome();
+                self.push_all_pages();
+            }
+            "setItem" => {
+                let it = &mut self.state.backup.items;
+                match v["key"].as_str().unwrap_or("") {
+                    "bookmarks" => it.bookmarks = flag,
+                    "history" => it.history = flag,
+                    "tabs" => it.tabs = flag,
+                    "settings" => it.settings = flag,
+                    _ => {}
+                }
+                self.state.save();
+                self.push_all_pages();
+            }
+            "setFrequency" => {
+                self.state.backup.frequency = s("value");
+                self.state.save();
+                self.push_all_pages();
+            }
+            "setWifi" => {
+                self.state.backup.wifi_only = flag;
+                self.state.save();
+                self.push_all_pages();
+            }
+            "clearHistory" => {
+                self.state.history.clear();
+                self.state.save();
+                self.push_all_pages();
+                self.toast(id, "Browsing history cleared");
+            }
+            "removeBookmark" => {
+                let url = s("url");
+                self.state.bookmarks.retain(|b| b.url != url);
+                self.state.save();
+                self.push_chrome();
+                self.push_all_pages();
+            }
+            "openDownloads" => {
+                if let Some(dir) = dirs::download_dir() {
+                    let _ = open::that(dir);
+                }
+            }
+            "connect" => {
+                if let Some(p) = v["provider"].as_str().and_then(Provider::parse) {
+                    self.toast(id, "Finish signing in in your browser window");
+                    self.spawn_cloud(id, move || {
+                        let login = oauth::sign_in(p)?;
+                        let rt = login
+                            .tokens
+                            .refresh_token
+                            .ok_or_else(|| "The account did not allow offline access".to_string())?;
+                        oauth::store_refresh(p, &rt)?;
+                        Ok(CloudMsg::SignedIn { page: id, provider: p, account: login.account })
+                    });
+                }
+            }
+            "disconnect" => {
+                if let Some(p) = self.provider() {
+                    oauth::forget(p);
+                }
+                self.state.backup.provider = None;
+                self.state.backup.account = None;
+                self.state.save();
+                self.push_chrome();
+                self.push_all_pages();
+                self.toast(id, "Disconnected. Your backups stay in the account.");
+            }
+            "backupNow" => match self.provider() {
+                Some(p) => {
+                    let payload = self.make_payload();
+                    self.toast(id, "Backing up...");
+                    self.spawn_cloud(id, move || {
+                        cloud::upload(p, &payload)?;
+                        Ok(CloudMsg::BackedUp { page: id })
+                    });
+                }
+                None => self.toast(id, "Connect an account first."),
+            },
+            "listBackups" => {
+                if let Some(p) = self.provider() {
+                    self.spawn_cloud(id, move || Ok(CloudMsg::Backups { page: id, list: cloud::list(p)? }));
+                }
+            }
+            "restore" => {
+                if let Some(p) = self.provider() {
+                    let backup_id = s("backupId");
+                    self.spawn_cloud(id, move || {
+                        let payload = cloud::download(p, &backup_id)?;
+                        Ok(CloudMsg::Restored { page: id, payload })
+                    });
+                }
+            }
+            "deleteBackup" => {
+                if let Some(p) = self.provider() {
+                    let device = self.state.device_id.clone();
+                    self.spawn_cloud(id, move || {
+                        cloud::delete_device(p, &device)?;
+                        Ok(CloudMsg::Deleted { page: id })
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_cloud(&mut self, m: CloudMsg) {
+        match m {
+            CloudMsg::SignedIn { page, provider, account } => {
+                self.state.backup.provider = Some(provider.name().to_string());
+                self.state.backup.account = Some(account);
+                self.state.save();
+                self.push_chrome();
+                self.push_all_pages();
+                self.send_page(page, json!({ "type": "signedIn" }));
+            }
+            CloudMsg::BackedUp { page } => {
+                self.state.backup.last_backup = Some(now_human());
+                self.state.save();
+                self.push_all_pages();
+                self.toast(page, "Backup finished");
+            }
+            CloudMsg::Backups { page, list } => {
+                self.send_page(page, json!({ "type": "backups", "list": list }));
+            }
+            CloudMsg::Restored { page, payload } => {
+                let mut added = 0;
+                if let Some(list) = payload.bookmarks {
+                    for b in list {
+                        if !self.state.bookmarks.iter().any(|x| x.url == b.url) {
+                            self.state.bookmarks.push(b);
+                            added += 1;
+                        }
+                    }
+                }
+                if let Some(items) = payload.history {
+                    for h in items {
+                        if !self.state.history.iter().any(|x| x.url == h.url) {
+                            self.state.history.push(h);
+                        }
+                    }
+                    self.state.history.truncate(500);
+                }
+                if let Some(s) = payload.settings {
+                    self.state.settings = s;
+                }
+                if let Some(urls) = payload.tabs {
+                    for u in urls.into_iter().take(10) {
+                        self.new_tab_with(u, false);
+                    }
+                }
+                self.state.save();
+                if self.tabs.iter().any(|t| t.id == page) {
+                    self.select(page);
+                }
+                self.layout();
+                self.push_chrome();
+                self.push_all_pages();
+                self.send_page(page, json!({ "type": "restored", "from": payload.device_name, "added": added }));
+            }
+            CloudMsg::Deleted { page } => {
+                self.state.backup.last_backup = None;
+                self.state.save();
+                self.push_all_pages();
+                self.toast(page, "This device's backup was deleted");
+            }
+            CloudMsg::Failed { page, error } => {
+                self.send_page(page, json!({ "type": "error", "msg": error }));
+            }
+        }
+    }
+}

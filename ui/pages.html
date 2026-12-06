@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RM Browser</title>
+<style>
+:root{--bg:#edf0ee;--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--accent:#0b6e5f;--accent-fg:#fff;--tint:#e1f0ec;--danger:#b3261e;--hover:rgba(27,31,35,.08);--shadow:0 10px 30px rgba(20,30,28,.2);color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1514;--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--accent:#45c2aa;--accent-fg:#04201a;--tint:#1a3a34;--danger:#ff8f85;--hover:rgba(255,255,255,.09);--shadow:0 10px 30px rgba(0,0,0,.55)}}
+:root[data-theme="dark"]{--bg:#0f1514;--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--accent:#45c2aa;--accent-fg:#04201a;--tint:#1a3a34;--danger:#ff8f85;--hover:rgba(255,255,255,.09);--shadow:0 10px 30px rgba(0,0,0,.55)}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--surface);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mut{color:var(--muted)}
+.pg{max-width:960px;margin:0 auto;padding:32px 20px 56px}
+h1{font:600 clamp(26px,4vw,36px)/1.15 system-ui,sans-serif;letter-spacing:-.02em;margin:0 0 16px}
+h2{margin:0}
+.ntp{display:flex;flex-direction:column;align-items:center;gap:26px;padding-top:8vh;text-align:center}
+.sbox{display:flex;align-items:center;gap:10px;width:min(580px,100%);height:50px;padding:0 18px;border:1px solid var(--line);border-radius:25px;background:var(--bg)}
+.sbox:focus-within{border-color:var(--accent);background:var(--surface)}
+.sbox input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:15px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;width:min(640px,100%)}
+.tile{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 8px;border:0;border-radius:12px;background:transparent}
+.tile:hover{background:var(--hover)}
+.fav{width:44px;height:44px;border-radius:50%;background:var(--tint);color:var(--accent);display:grid;place-items:center;font-weight:700}
+.card{display:flex;align-items:center;gap:14px;width:min(640px,100%);padding:16px;border:1px solid var(--line);border-radius:14px;text-align:left;background:var(--surface)}
+.card .tx,.row .tx{flex:1;min-width:0}
+.sub{color:var(--muted);font-size:13px}
+.badge{width:44px;height:44px;border-radius:12px;background:var(--tint);color:var(--accent);display:grid;place-items:center;flex:none}
+.pill{padding:3px 10px;border-radius:999px;background:var(--tint);color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:40px;padding:0 16px;border:1.5px solid var(--accent);border-radius:10px;background:transparent;color:var(--accent);font-weight:600;white-space:nowrap}
+.btn:hover{background:var(--tint)}
+.btn.pri{background:var(--accent);color:var(--accent-fg)}
+.btn.dng{border-color:var(--danger);color:var(--danger)}
+.btn.txt{border-color:transparent}
+.btn:disabled{opacity:.5}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.li{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 4px;border-top:1px solid var(--line)}
+.li:first-of-type{border-top:0}
+.li .main{flex:1;min-width:0;display:flex;align-items:center;gap:12px;border:0;background:transparent;text-align:left;padding:0}
+.li .tx b,.li .tx span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fav.s{width:32px;height:32px;font-size:13px}
+.set{display:grid;grid-template-columns:220px minmax(0,1fr);gap:24px;max-width:1000px;margin:0 auto;padding:24px 20px 56px}
+.snav{display:flex;flex-direction:column;gap:2px;align-self:start}
+.snav button{height:40px;padding:0 12px;border:0;border-radius:8px;background:transparent;text-align:left}
+.snav button:hover{background:var(--hover)}
+.snav button[aria-current="true"]{background:var(--tint);color:var(--accent);font-weight:600}
+.gl{font-size:13px;font-weight:600;color:var(--muted);margin:22px 4px 8px}
+.grp{border:1px solid var(--line);border-radius:12px;margin:0 0 8px}
+.row{display:flex;align-items:center;gap:12px;min-height:54px;padding:6px 16px;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row.b{width:100%;border-width:1px 0 0;border-style:solid;border-color:var(--line);background:transparent;text-align:left}
+.row.b:first-child{border-top:0}
+.row.dng{color:var(--danger);font-weight:500}
+.note{margin:6px 4px 0;color:var(--muted);font-size:13px}
+.sw{width:48px;height:28px;border:0;border-radius:14px;background:var(--muted);padding:2px;display:flex;align-items:center;flex:none}
+.sw[aria-checked="true"]{background:var(--accent);justify-content:flex-end}
+.sw i{width:24px;height:24px;border-radius:50%;background:#fff;display:block}
+.sel{height:36px;max-width:55%;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:0 8px}
+.prog{display:block;height:6px;margin-top:8px;border-radius:3px;background:var(--line);overflow:hidden}
+.prog i{display:block;width:40%;height:100%;background:var(--accent);animation:slide 1.1s ease-in-out infinite}
+@keyframes slide{0%{margin-left:-40%}100%{margin-left:100%}}
+.scrim{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:rgba(8,12,11,.5);z-index:10}
+.scrim.plain{position:static;background:none;padding:48px 16px}
+.dlg{width:min(440px,100%);max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:22px;border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:var(--shadow)}
+.dlg h2{font:600 22px/1.2 system-ui,sans-serif}
+.dlg p{margin:0}
+.acts{display:flex;flex-direction:column;gap:8px}
+.acts .btn{width:100%;height:46px}
+.opts{display:flex;flex-direction:column;gap:10px}
+.opt{display:flex;align-items:flex-start;gap:12px;width:100%;padding:12px 14px;border:2px solid var(--line);border-radius:12px;background:var(--surface);text-align:left}
+.opt[aria-checked="true"]{border-color:var(--accent)}
+.dot{width:20px;height:20px;border:2px solid var(--muted);border-radius:50%;flex:none;margin-top:2px;display:grid;place-items:center}
+.opt[aria-checked="true"] .dot{border-color:var(--accent)}
+.opt[aria-checked="true"] .dot::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.opt .tx{flex:1;min-width:0}
+.opt .sub{display:block}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);max-width:calc(100% - 32px);padding:10px 16px;border-radius:10px;background:var(--fg);color:var(--surface);font-size:13px;text-align:center;z-index:20}
+@media (max-width:700px){.set{grid-template-columns:minmax(0,1fr);gap:12px}.snav{flex-direction:row;overflow-x:auto}.snav button{white-space:nowrap}}
+@media (prefers-reduced-motion:reduce){.prog i{animation:none;width:100%}}
+.ntp h1{margin:0}
+.logo{display:block;width:72px;height:72px;object-fit:contain}
+.logo.big{width:96px;height:96px}
+.brand{display:flex;align-items:center;gap:16px;margin-bottom:8px}
+.brand h1{margin:0 0 2px}
+.scrim.plain{padding:24px 16px}
+.nm{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.empty{display:flex;flex-direction:column;align-items:center;gap:4px;padding:40px 16px;text-align:center}
+.xb{width:36px;height:36px;border:0;border-radius:50%;background:transparent;display:grid;place-items:center;flex:none;color:var(--muted)}
+.xb:hover{background:var(--hover);color:var(--fg)}
+.sbox.flt{width:100%;margin-bottom:12px}
+.row.b:disabled{opacity:.5;cursor:default}
+.set main{min-width:0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script>
+'use strict';
+// ---------------------------------------------------------------- basics
+const $ = s => document.querySelector(s);
+const app = $('#app');
+const post = m => window.ipc.postMessage(JSON.stringify(m));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ico = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const I = {
+  search: ico('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
+  cloud: ico('<path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.2A4.5 4.5 0 0117 18z"/>'),
+  cloudOk: ico('<path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.2A4.5 4.5 0 0117 18z"/><path d="M9.5 13l2 2 3.5-3.5"/>'),
+  x: ico('<path d="M6 6l12 12M18 6L6 18"/>'),
+};
+
+const route = (location.pathname.replace(/^\/+/, '').split('/')[0]) || 'newtab';
+const TITLES = { newtab: 'New tab', settings: 'Settings', history: 'History', bookmarks: 'Bookmarks', downloads: 'Downloads', help: 'Help and About', welcome: 'Welcome to RM Browser' };
+document.title = TITLES[route] || 'Browser';
+
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return u; } };
+const initial = s => (String(s || '?').trim()[0] || '?').toUpperCase();
+const OSN = { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' };
+const osName = o => OSN[String(o || '').toLowerCase()] || o || '';
+const fmtDate = iso => {
+  const d = new Date(iso);
+  return isNaN(d) ? String(iso || '') : d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+};
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+}
+
+// ---------------------------------------------------------------- state
+let S = null;      // the browser's state, pushed from Rust
+let OS = '';
+const F = { q: '', f: '' };   // text typed into the search and filter boxes
+// W drives the sign-in / restore dialogs.
+//   step: null | provider | wait | load | none | pick | restoring | done | delete | fail
+//   flow: restore (sign in, then pick a backup) | connect (sign in only)
+const W = { step: route === 'welcome' ? 'provider' : null, flow: route === 'welcome' ? 'restore' : 'connect', list: [], pick: null, err: '', from: '', added: 0, busy: false };
+let busyTimer;
+
+const connected = () => !!(S && S.backup && S.backup.provider);
+
+function applyTheme() {
+  const t = S && S.settings && S.settings.theme;
+  const r = document.documentElement;
+  if (t === 'Light') r.dataset.theme = 'light';
+  else if (t === 'Dark') r.dataset.theme = 'dark';
+  else delete r.dataset.theme;
+}
+
+// ---------------------------------------------------------------- Rust -> page
+window.__recv = m => {
+  switch (m.type) {
+    case 'state':
+      S = m.state; OS = m.os || '';
+      if (W.busy) { W.busy = false; clearTimeout(busyTimer); }
+      render();
+      break;
+    case 'toast':
+      toast(m.msg);
+      break;
+    case 'signedIn':
+      if (W.step === 'wait' && W.flow === 'restore') { W.step = 'load'; post({ cmd: 'listBackups' }); }
+      else if (W.step === 'wait') { W.step = null; toast('Connected'); }
+      render();
+      break;
+    case 'backups':
+      W.list = m.list || [];
+      if (W.step === 'load') {
+        W.step = W.list.length ? 'pick' : 'none';
+        W.pick = W.list.length ? W.list[0].id : null;
+        render();
+      }
+      break;
+    case 'restored':
+      W.from = m.from; W.added = m.added || 0; W.step = 'done';
+      render();
+      break;
+    case 'error':
+      W.busy = false;
+      if (W.step) { W.err = m.msg; W.step = 'fail'; render(); }
+      else { toast(m.msg); render(); }
+      break;
+  }
+};
+
+// ---------------------------------------------------------------- shared bits
+const toggle = (a, k, on, label, sub) =>
+  `<div class="row"><div class="tx"><div>${label}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>` +
+  `<button class="sw" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" data-a="${a}" data-k="${k}"><i></i></button></div>`;
+
+const select = (a, val, opts, label, sub) =>
+  `<div class="row"><div class="tx"><div>${label}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>` +
+  `<select class="sel" data-ch="${a}" aria-label="${esc(label)}">${opts.map(o => `<option${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
+
+const empty = (title, sub) => `<div class="empty"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span></div>`;
+
+function backupCard() {
+  const b = S.backup;
+  if (!b.provider) {
+    return `<div class="card"><span class="badge">${I.cloud}</span><div class="tx"><b>Keep your data safe</b>` +
+      `<div class="sub">Back up bookmarks and settings to Google Drive or OneDrive. They survive an uninstall.</div></div>` +
+      `<button class="btn pri" data-a="about" data-p="settings#backup">Set up</button></div>`;
+  }
+  return `<div class="card"><span class="badge">${I.cloudOk}</span><div class="tx"><b>Backup is on</b>` +
+    `<div class="sub">${esc(b.provider)} · ${esc(b.account || '')}<br>${b.last_backup ? 'Last backup ' + esc(b.last_backup) : 'No backup made yet'}</div></div>` +
+    `<button class="btn" data-a="backup"${W.busy ? ' disabled' : ''}>${W.busy ? 'Backing up…' : 'Back up now'}</button></div>`;
+}
+
+// ---------------------------------------------------------------- pages
+function pageNewtab() {
+  const tiles = [];
+  const seen = new Set();
+  for (const b of S.bookmarks) {
+    if (tiles.length >= 8) break;
+    tiles.push({ title: b.title || hostOf(b.url), url: b.url });
+    seen.add(hostOf(b.url));
+  }
+  for (const h of S.history) {
+    if (tiles.length >= 8) break;
+    const host = hostOf(h.url);
+    if (seen.has(host)) continue;
+    seen.add(host);
+    tiles.push({ title: host, url: h.url });
+  }
+  return `<div class="pg"><div class="ntp">` +
+    `<img class="logo" src="/logo.png" alt="" width="72" height="72"><h1>RM Browser</h1>` +
+    `<form class="sbox" id="sf" role="search">${I.search}<input id="q" aria-label="Search or enter address" placeholder="Search or enter address" autocomplete="off" spellcheck="false" value="${esc(F.q)}"></form>` +
+    (tiles.length ? `<div class="tiles">${tiles.map(t =>
+      `<button class="tile" data-a="go" data-u="${esc(t.url)}"><span class="fav">${esc(initial(t.title))}</span><span class="sub">${esc(t.title.length > 14 ? t.title.slice(0, 13) + '…' : t.title)}</span></button>`).join('')}</div>` : '') +
+    backupCard() + `</div></div>`;
+}
+
+function listBookmarks() {
+  const q = F.f.trim().toLowerCase();
+  const rows = S.bookmarks.filter(b => !q || (b.title || '').toLowerCase().includes(q) || b.url.toLowerCase().includes(q));
+  if (!rows.length) return q ? empty('No matches', 'Try a different word.') : empty('No bookmarks yet', 'Open a page and press the star in the address bar.');
+  return rows.map(b =>
+    `<div class="li"><button class="main" data-a="go" data-u="${esc(b.url)}"><span class="fav s">${esc(initial(b.title || b.url))}</span>` +
+    `<span class="tx"><b>${esc(b.title || hostOf(b.url))}</b><span class="sub">${esc(b.url)}</span></span></button>` +
+    `<button class="xb" data-a="rmBm" data-u="${esc(b.url)}" aria-label="Remove bookmark ${esc(b.title || b.url)}">${I.x}</button></div>`).join('');
+}
+
+function listHistory() {
+  const q = F.f.trim().toLowerCase();
+  const rows = S.history.filter(h => !q || (h.title || '').toLowerCase().includes(q) || h.url.toLowerCase().includes(q));
+  if (!rows.length) return q ? empty('No matches', 'Try a different word.') : empty('No history yet', 'Pages you visit show up here. Private tabs are never recorded.');
+  let out = '', day = null;
+  for (const h of rows) {
+    const d = String(h.time || '').split(',')[0];
+    if (d !== day) { day = d; out += `<div class="gl">${esc(d)}</div>`; }
+    const when = String(h.time || '').split(',').slice(1).join(',').trim();
+    out += `<div class="li"><button class="main" data-a="go" data-u="${esc(h.url)}"><span class="fav s">${esc(initial(h.title || h.url))}</span>` +
+      `<span class="tx"><b>${esc(h.title || hostOf(h.url))}</b><span class="sub">${esc(h.url)}</span></span></button><span class="sub">${esc(when)}</span></div>`;
+  }
+  return out;
+}
+
+const filterBox = label => `<form class="sbox flt" onsubmit="return false" role="search">${I.search}<input id="flt" aria-label="${label}" placeholder="${label}" autocomplete="off" value="${esc(F.f)}"></form>`;
+
+function pageBookmarks() {
+  return `<div class="pg"><div class="head"><h1>Bookmarks</h1></div>${filterBox('Search bookmarks')}<div id="list">${listBookmarks()}</div></div>`;
+}
+
+function pageHistory() {
+  return `<div class="pg"><div class="head"><h1>History</h1><button class="btn dng" data-a="clearHist"${S.history.length ? '' : ' disabled'}>Clear browsing history</button></div>` +
+    `${filterBox('Search history')}<div id="list">${listHistory()}</div></div>`;
+}
+
+function pageDownloads() {
+  const rows = S.downloads.length ? S.downloads.map(d =>
+    `<div class="li"><span class="fav s">${esc(initial(d.name))}</span><span class="tx"><b>${esc(d.name)}</b><span class="sub">${esc(d.time)}</span></span></div>`).join('')
+    : empty('No downloads yet', 'Files you download are saved to your Downloads folder.');
+  return `<div class="pg"><div class="head"><h1>Downloads</h1><button class="btn" data-a="openDl">Open Downloads folder</button></div>${rows}</div>`;
+}
+
+function pageHelp() {
+  return `<div class="pg"><div class="brand"><img class="logo" src="/logo.png" alt="" width="64" height="64"><div><h1>RM Browser</h1><div class="mut">Open source. Private. Secure.</div></div></div>` +
+    `<div class="gl">About</div><div class="grp">` +
+    `<div class="row"><div class="tx">Built with</div><span class="sub">Rust, tao and wry</span></div>` +
+    `<div class="row"><div class="tx">Page engine</div><span class="sub">${esc(OS === 'windows' ? 'WebView2' : OS === 'macos' ? 'WebKit' : 'WebKitGTK')}</span></div>` +
+    `<div class="row"><div class="tx">This device</div><span class="sub">${esc(S.device_name)} · ${esc(osName(OS))}</span></div></div>` +
+    `<div class="gl">How backup works</div><div class="grp">` +
+    `<div class="row"><div class="tx">Where it goes<div class="sub">An app-only folder in your own Google Drive or OneDrive. It is not shared with anyone.</div></div></div>` +
+    `<div class="row"><div class="tx">How you get it back<div class="sub">Sign in to the same account on a new install. No passphrase. If several devices saved a backup, you pick one.</div></div></div>` +
+    `<div class="row"><div class="tx">What is left out<div class="sub">Passwords. This browser has no password manager yet.</div></div></div></div>` +
+    `<div class="gl">Where things are</div><div class="grp"><div class="row"><div class="tx">Bookmarks, history, downloads and settings are all in the ⋮ menu at the top right.</div></div></div>` +
+    `</div>`;
+}
+
+function pageWelcome() {
+  return `<div class="pg"><div class="ntp"><img class="logo big" src="/logo.png" alt="" width="96" height="96"><h1>Welcome to RM Browser</h1>` +
+    `<p class="mut">Open source. Private. Secure.<br>Getting a backup back needs only your account sign-in.</p></div></div>`;
+}
+
+// ---------------------------------------------------------------- settings
+const SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['privacy', 'Privacy'], ['downloads', 'Downloads'], ['backup', 'Backup and Sync']];
+const section = () => {
+  const h = (location.hash || '').slice(1);
+  return SECTIONS.some(s => s[0] === h) ? h : 'appearance';
+};
+
+function secAppearance() {
+  const s = S.settings;
+  return `<div class="gl">Theme</div><div class="grp">${select('theme', s.theme, ['System', 'Light', 'Dark'], 'Theme', 'System follows your computer.')}</div>` +
+    `<div class="gl">Toolbar</div><div class="grp">${toggle('tog', 'show_bookmarks_bar', s.show_bookmarks_bar, 'Show bookmarks bar')}</div>`;
+}
+
+function secSearch() {
+  return `<div class="gl">Search engine</div><div class="grp">${select('engine', S.settings.engine, ['DuckDuckGo', 'Bing', 'Ecosia'], 'Search engine', 'Used when you type words in the address bar.')}</div>`;
+}
+
+function secPrivacy() {
+  const s = S.settings;
+  return `<div class="gl">Security</div><div class="grp">` +
+    toggle('tog', 'https_only', s.https_only, 'HTTPS only', 'Upgrades http:// addresses you type to https://. Links you click are not changed.') +
+    toggle('tog', 'block_trackers', s.block_trackers, 'Block trackers', 'Saved, but blocking is not built yet.') + `</div>` +
+    `<div class="gl">Browsing data</div><div class="grp"><button class="row b dng" data-a="clearHist"${S.history.length ? '' : ' disabled'}>Clear browsing history</button></div>` +
+    `<p class="note">Private tabs never write to history.</p>`;
+}
+
+function secDownloads() {
+  return `<div class="gl">Downloads</div><div class="grp"><button class="row b" data-a="openDl">Open Downloads folder</button></div>` +
+    `<p class="note">Files are saved to your system Downloads folder.</p>`;
+}
+
+function provRow(name, hint) {
+  const on = S.backup.provider === name;
+  return `<div class="row"><span class="badge">${I.cloud}</span><div class="tx"><div>${name}</div>` +
+    `<div class="sub">${on ? esc(S.backup.account || 'Connected') : hint}</div></div>` +
+    (on ? `<button class="btn" data-a="disconnect">Disconnect</button>`
+        : `<button class="btn" data-a="connect" data-p="${name}" data-flow="connect">Connect</button>`) + `</div>`;
+}
+
+function secBackup() {
+  const b = S.backup, it = b.items, on = connected();
+  let h = `<div class="card"><span class="badge">${on ? I.cloudOk : I.cloud}</span><div class="tx"><b>${on ? 'Backup is on' : 'Backup is off'}</b>` +
+    `<div class="sub">${on ? esc(b.provider) + ' · ' + esc(b.account || '') + '<br>' + (b.last_backup ? 'Last backup ' + esc(b.last_backup) : 'No backup made yet') : 'Sign in to keep your data after an uninstall.'}</div></div>` +
+    (on ? `<button class="btn pri" data-a="backup"${W.busy ? ' disabled' : ''}>${W.busy ? 'Backing up…' : 'Back up now'}</button>` : '') + `</div>`;
+  h += `<div class="gl">Account</div><div class="grp">${provRow('Google Drive', 'Not connected')}${provRow('OneDrive', 'Not connected')}</div>` +
+    `<p class="note">Signing in opens your normal browser. Sign-in is all it takes to get a backup back later. There is no passphrase.</p>`;
+  h += `<div class="gl">What to back up</div><div class="grp">` +
+    toggle('item', 'bookmarks', it.bookmarks, 'Bookmarks') +
+    toggle('item', 'history', it.history, 'History') +
+    toggle('item', 'tabs', it.tabs, 'Open tabs') +
+    toggle('item', 'settings', it.settings, 'Settings') + `</div>` +
+    `<p class="note">Passwords are not included. This browser has no password manager yet.</p>`;
+  h += `<div class="gl">Schedule</div><div class="grp">` +
+    select('freq', b.frequency, ['Off', 'Daily', 'Weekly', 'On every change'], 'Back up') +
+    toggle('wifi', 'wifi', b.wifi_only, 'Wi-Fi only') + `</div>` +
+    `<p class="note">These two are saved but automatic backups are not scheduled yet. Use Back up now.</p>`;
+  h += `<div class="gl">Restore</div><div class="grp">` +
+    `<button class="row b" data-a="restoreOpen">Restore a backup…</button>` +
+    (on ? `<button class="row b dng" data-a="delAsk">Delete this device's backup</button>` : '') + `</div>` +
+    `<p class="note">This device: ${esc(S.device_name)} · ${esc(osName(OS))}</p>`;
+  return h;
+}
+
+function pageSettings() {
+  const sec = section();
+  const body = { appearance: secAppearance, search: secSearch, privacy: secPrivacy, downloads: secDownloads, backup: secBackup }[sec]();
+  return `<div class="set"><nav class="snav" aria-label="Settings sections">` +
+    SECTIONS.map(s => `<button data-a="sec" data-s="${s[0]}"${s[0] === sec ? ' aria-current="true"' : ''}>${s[1]}</button>`).join('') +
+    `</nav><main><h1>${SECTIONS.find(s => s[0] === sec)[1]}</h1>${body}</main></div>`;
+}
+
+// ---------------------------------------------------------------- dialogs
+const provButtons = (fresh) =>
+  `<div class="acts"><button class="btn pri" data-a="connect" data-p="Google Drive">Continue with Google Drive</button>` +
+  `<button class="btn" data-a="connect" data-p="OneDrive">Continue with OneDrive</button>` +
+  (fresh ? `<button class="btn txt" data-a="fresh">Start fresh</button>` : `<button class="btn txt" data-a="close">Cancel</button>`) + `</div>`;
+
+function dialogBody() {
+  const welcome = route === 'welcome';
+  const prov = (S.backup && S.backup.provider) || 'your account';
+  const acct = (S.backup && S.backup.account) || '';
+  switch (W.step) {
+    case 'provider':
+      return `<h2 id="dt">${welcome ? 'Bring your data back' : 'Sign in to restore'}</h2>` +
+        `<p class="mut">Sign in to the account that holds your backup. That is all it takes. There is no passphrase.</p>${provButtons(welcome)}`;
+    case 'wait':
+      return `<h2 id="dt">Finish signing in</h2><p class="mut">A sign-in page opened in your normal browser. Choose your account there, then come back here.</p>` +
+        `<span class="prog" role="progressbar" aria-label="Waiting for sign-in"><i></i></span><div class="acts"><button class="btn txt" data-a="cancel">Cancel</button></div>`;
+    case 'load':
+      return `<h2 id="dt">Looking for your backups</h2><p class="mut">Checking ${esc(prov)}${acct ? ' (' + esc(acct) + ')' : ''}…</p><span class="prog" role="progressbar" aria-label="Loading backups"><i></i></span>`;
+    case 'none':
+      return `<h2 id="dt">No backups found</h2><p class="mut">${esc(acct || 'This account')} has no backups from this browser yet.</p>` +
+        `<div class="acts">${welcome ? `<button class="btn pri" data-a="fresh">Start fresh</button>` : `<button class="btn pri" data-a="close">Close</button>`}` +
+        `<button class="btn" data-a="switch">Use a different account</button></div>`;
+    case 'pick':
+      return `<h2 id="dt">Choose a backup</h2><p class="mut">Signed in as ${esc(acct)}. Pick the device whose data you want back.</p>` +
+        `<div class="opts" role="radiogroup" aria-labelledby="dt">` + W.list.map((m, i) =>
+          `<button class="opt" role="radio" tabindex="${m.id === W.pick ? 0 : -1}" aria-checked="${m.id === W.pick}" data-a="pick" data-id="${esc(m.id)}"><span class="dot"></span>` +
+          `<span class="tx"><span class="nm"><b>${esc(m.device_name || 'Unknown device')}</b>${i === 0 ? '<span class="pill">Most recent</span>' : ''}${m.device_id === S.device_id ? '<span class="pill">This device</span>' : ''}</span>` +
+          `<span class="sub">${esc(osName(m.os))}${m.os ? ' · ' : ''}${esc(fmtDate(m.created))}</span>` +
+          `<span class="sub">${esc((m.contents || []).join(', ') || 'Nothing listed')}</span></span></button>`).join('') + `</div>` +
+        `<div class="acts"><button class="btn pri" data-a="doRestore">Restore this backup</button>` +
+        (welcome ? `<button class="btn txt" data-a="fresh">Start fresh instead</button>` : `<button class="btn txt" data-a="close">Cancel</button>`) + `</div>`;
+    case 'restoring':
+      return `<h2 id="dt">Restoring</h2><p class="mut">Bringing your data back…</p><span class="prog" role="progressbar" aria-label="Restoring"><i></i></span>`;
+    case 'done':
+      return `<h2 id="dt">Restored</h2><p class="mut">Your data from ${esc(W.from || 'the backup')} is back${W.added ? ' (' + W.added + ' new bookmark' + (W.added === 1 ? '' : 's') + ')' : ''}.</p>` +
+        `<div class="acts"><button class="btn pri" data-a="${welcome ? 'fresh' : 'close'}">${welcome ? 'Start browsing' : 'Done'}</button></div>`;
+    case 'delete':
+      return `<h2 id="dt">Delete this device's backup?</h2><p class="mut">This removes the backup made by ${esc(S.device_name)} from ${esc(prov)}. Backups from other devices stay.</p>` +
+        `<div class="acts"><button class="btn dng" data-a="delGo">Delete backup</button><button class="btn txt" data-a="close">Cancel</button></div>`;
+    case 'fail':
+      return `<h2 id="dt">That did not work</h2><p class="mut">${esc(W.err)}</p><div class="acts"><button class="btn pri" data-a="failOk">${welcome ? 'Back' : 'Close'}</button></div>`;
+  }
+  return '';
+}
+
+function dialogHtml() {
+  if (!W.step) return '';
+  const plain = route === 'welcome';
+  return `<div class="scrim${plain ? ' plain' : ''}"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt">${dialogBody()}</div></div>`;
+}
+
+// ---------------------------------------------------------------- render
+let lastStep = null;
+function render() {
+  if (!S) return;
+  applyTheme();
+  const ae = document.activeElement;
+  const refocus = ae && (ae.id === 'q' || ae.id === 'flt') ? ae.id : null;
+  const page = { newtab: pageNewtab, settings: pageSettings, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
+  app.innerHTML = page() + dialogHtml();
+  if (refocus) {
+    const el = $('#' + refocus);
+    if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n); } catch (_) {} }
+  } else if (W.step && W.step !== lastStep) {
+    const f = $('.dlg [data-a]');
+    if (f) f.focus();
+  } else if (!W.step && route === 'newtab' && lastStep === null && !render.once) {
+    const q = $('#q'); if (q) q.focus();
+  }
+  render.once = true;
+  lastStep = W.step;
+}
+
+// ---------------------------------------------------------------- actions
+function closeDialog() { W.step = route === 'welcome' ? 'provider' : null; render(); }
+
+function act(a, d) {
+  switch (a) {
+    case 'go': post({ cmd: 'openUrl', text: d.u }); break;
+    case 'about': post({ cmd: 'openUrl', text: 'about:' + d.p }); break;
+    case 'fresh': post({ cmd: 'startFresh' }); break;
+    case 'sec': location.hash = d.s; break;
+    case 'tog': post({ cmd: 'setSetting', key: d.k, value: !S.settings[d.k] }); break;
+    case 'item': post({ cmd: 'setItem', key: d.k, value: !S.backup.items[d.k] }); break;
+    case 'wifi': post({ cmd: 'setWifi', value: !S.backup.wifi_only }); break;
+    case 'clearHist': post({ cmd: 'clearHistory' }); break;
+    case 'rmBm': post({ cmd: 'removeBookmark', url: d.u }); break;
+    case 'openDl': post({ cmd: 'openDownloads' }); break;
+    case 'backup':
+      W.busy = true; clearTimeout(busyTimer); busyTimer = setTimeout(() => { W.busy = false; render(); }, 60000);
+      post({ cmd: 'backupNow' }); render(); break;
+    case 'connect':
+      if (d.flow) W.flow = d.flow;
+      W.step = 'wait'; render();
+      post({ cmd: 'connect', provider: d.p }); break;
+    case 'cancel': closeDialog(); break;
+    case 'close': W.step = null; render(); break;
+    case 'disconnect': post({ cmd: 'disconnect' }); break;
+    case 'switch': post({ cmd: 'disconnect' }); W.flow = 'restore'; W.step = 'provider'; render(); break;
+    case 'restoreOpen':
+      W.flow = 'restore';
+      if (connected()) { W.step = 'load'; post({ cmd: 'listBackups' }); } else { W.step = 'provider'; }
+      render(); break;
+    case 'pick': W.pick = d.id; render(); { const el = $('.opt[aria-checked="true"]'); if (el) el.focus(); } break;
+    case 'doRestore':
+      if (!W.pick) return;
+      W.step = 'restoring'; render();
+      post({ cmd: 'restore', backupId: W.pick }); break;
+    case 'delAsk': W.step = 'delete'; render(); break;
+    case 'delGo': W.step = null; render(); post({ cmd: 'deleteBackup' }); break;
+    case 'failOk': closeDialog(); break;
+  }
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]');
+  if (b && !b.disabled) act(b.dataset.a, b.dataset);
+});
+
+document.addEventListener('change', e => {
+  const s = e.target.closest('[data-ch]');
+  if (!s) return;
+  if (s.dataset.ch === 'theme') post({ cmd: 'setSetting', key: 'theme', value: s.value });
+  else if (s.dataset.ch === 'engine') post({ cmd: 'setSetting', key: 'engine', value: s.value });
+  else if (s.dataset.ch === 'freq') post({ cmd: 'setFrequency', value: s.value });
+});
+
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'sf') return;
+  e.preventDefault();
+  const t = $('#q').value.trim();
+  if (t) post({ cmd: 'search', text: t });
+});
+
+document.addEventListener('input', e => {
+  if (e.target.id === 'q') F.q = e.target.value;
+  else if (e.target.id === 'flt') {
+    F.f = e.target.value;
+    const l = $('#list');
+    if (l) l.innerHTML = route === 'history' ? listHistory() : listBookmarks();
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && W.step && W.step !== 'wait' && W.step !== 'restoring' && W.step !== 'load') {
+    if (route === 'welcome' && W.step === 'provider') return;
+    closeDialog();
+    return;
+  }
+  // Arrow keys move through the list of backups.
+  if (W.step === 'pick' && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target.closest('.opts')) {
+    e.preventDefault();
+    const i = W.list.findIndex(m => m.id === W.pick);
+    const n = Math.max(0, Math.min(W.list.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+    W.pick = W.list[n].id; render();
+    const el = $('.opt[aria-checked="true"]'); if (el) el.focus();
+  }
+});
+
+window.addEventListener('hashchange', () => { if (route === 'settings') render(); });
+
+// ---------------------------------------------------------------- start
+post({ cmd: 'getState' });
+</script>
+</body>
+</html>

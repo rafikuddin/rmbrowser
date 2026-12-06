@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RM Browser
+Comment=Open source. Private. Secure.
+Exec=rm-browser
+Icon=rm-browser
+Terminal=false
+Categories=Network;WebBrowser;
+StartupWMClass=rm-browser
