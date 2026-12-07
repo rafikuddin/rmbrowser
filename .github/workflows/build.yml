@@ -1,11 +1,12 @@
-# RM Browser: builds Windows, macOS, Linux, Android and iOS, then publishes the files to Releases.
+# RM Browser: builds Windows, macOS, Linux and Android, then publishes the files to Releases.
 #
 # Save this file in the repo as  .github/workflows/build.yml  (one time).
 #
-# Windows, macOS and Linux build from the code in this repo.
-# Android and iOS need a mobile project first (a gen/android and a gen/apple folder, made with
-# cargo-mobile2). Until those folders exist the two mobile jobs print a notice and skip.
-# The mobile steps have NOT been run anywhere yet.
+# Windows, macOS and Linux build the Rust program in this repo.
+# Android builds the phone app in the android/ folder (Java, Gradle). It shows the same pages as the desktop program.
+# iOS is not built: an iPhone app needs its own Swift project, and an iPhone only installs apps that are signed
+# with an Apple developer account.
+# None of these steps has been run on GitHub yet, so the first run may need a fix.
 
 name: Build RM Browser
 
@@ -221,117 +222,63 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Is the Android project there?
-        id: guard
-        run: |
-          if [ -d gen/android ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Android skipped::No gen/android folder yet. Make the Android project first (see README, Mobile)."
-          fi
-
       - name: Java
-        if: steps.guard.outputs.ready == 'true'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Rust and cargo-mobile2
-        if: steps.guard.outputs.ready == 'true'
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup target add --toolchain stable aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
-          cargo +stable install cargo-mobile2 --locked
+      - name: Cache Gradle
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: android-
 
+      # With the four ANDROID_* secrets set (Settings, Secrets and variables, Actions) the app is signed with your
+      # own key, and every later build installs over the one before it. Without them it is signed with a throw-away
+      # test key: it installs fine, but to install a newer build you first remove the old app.
       - name: Build the APK
-        if: steps.guard.outputs.ready == 'true'
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          export NDK_HOME="${NDK_HOME:-$ANDROID_NDK_HOME}"
-          mkdir -p dist
-          cd gen/android
-          chmod +x gradlew
-          if [ -n "${KS_B64:-}" ]; then
-            # your own key: phones can update over an older install
-            ./gradlew --no-daemon assembleRelease
-            APK=$(find app/build/outputs -name '*-unsigned.apk' | head -1)
-            BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            "$BT/zipalign" -p -f 4 "$APK" "$RUNNER_TEMP/aligned.apk"
-            "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" \
-              --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
-              --out "$GITHUB_WORKSPACE/dist/RM-Browser-android.apk" "$RUNNER_TEMP/aligned.apk"
-            rm -f "$RUNNER_TEMP/release.jks"
-          else
-            # no key set: a test build that cannot be updated over another build
-            ./gradlew --no-daemon assembleDebug
-            cp "$(find app/build/outputs -name '*-debug.apk' | head -1)" "$GITHUB_WORKSPACE/dist/RM-Browser-android-test.apk"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKM" ]; then
+            yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+            "$SDKM" "platforms;android-35" "build-tools;34.0.0" >/dev/null 2>&1 || true
           fi
+          mkdir -p dist
+          NAME=RM-Browser-android-test.apk
+          if [ -n "${KS_B64:-}" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export RM_KEYSTORE="$RUNNER_TEMP/release.jks" RM_KEYSTORE_PASSWORD="$KS_PASS" RM_KEY_ALIAS="$KS_ALIAS" RM_KEY_PASSWORD="$KS_KEY_PASS"
+            NAME=RM-Browser-android.apk
+          fi
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleRelease
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          test -n "$APK"
+          cp "$APK" "$GITHUB_WORKSPACE/dist/$NAME"
+          rm -f "$RUNNER_TEMP/release.jks"
 
       - uses: actions/upload-artifact@v6
-        if: steps.guard.outputs.ready == 'true'
         with:
           name: dist-android
-          path: dist/*
-          if-no-files-found: error
-
-  # ------------------------------------------------------------------ iOS
-  ios:
-    name: iOS
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Is the iOS project there?
-        id: guard
-        run: |
-          if [ -d gen/apple ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=iOS skipped::No gen/apple folder yet. Make the iOS project first (see README, Mobile)."
-          fi
-
-      - name: Rust and cargo-mobile2
-        if: steps.guard.outputs.ready == 'true'
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup target add --toolchain stable aarch64-apple-ios
-          cargo +stable install cargo-mobile2 --locked
-
-      - name: Build (unsigned)
-        if: steps.guard.outputs.ready == 'true'
-        run: |
-          set -euo pipefail
-          PROJ=$(ls -d gen/apple/*.xcodeproj | head -1)
-          SCHEME=$(xcodebuild -list -project "$PROJ" -json | python3 -c 'import json,sys; s=json.load(sys.stdin)["project"]["schemes"]; print(next((x for x in s if x.endswith("_iOS")), s[0]))')
-          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
-          APP=$(find build/ios/Build/Products -maxdepth 2 -name '*.app' | head -1)
-          rm -rf Payload dist && mkdir -p Payload dist
-          cp -R "$APP" Payload/
-          zip -qr dist/RM-Browser-ios-unsigned.ipa Payload
-
-      - uses: actions/upload-artifact@v6
-        if: steps.guard.outputs.ready == 'true'
-        with:
-          name: dist-ios
           path: dist/*
           if-no-files-found: error
 
   # ------------------------------------------------------------------ Releases
   release:
     name: Publish
-    needs: [windows, linux, macos, android, ios]
+    needs: [windows, linux, macos, android]
     if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.publish) && (needs.windows.result == 'success' || needs.linux.result == 'success' || needs.macos.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
@@ -385,7 +332,7 @@ jobs:
           gh release create latest "${files[@]}" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease \
             --title "RM Browser, latest build" \
-            --notes "Automatic build ${RM_BUILD} of commit ${GITHUB_SHA::7}. Installed copies of RM Browser update themselves from this release. Windows, macOS and Linux files are below. Android and iOS appear here once their projects are set up."
+            --notes "Automatic build ${RM_BUILD} of commit ${GITHUB_SHA::7}. Installed copies of RM Browser update themselves from this release. Windows, macOS and Linux files update themselves. The Android file (.apk) is installed by hand: open it on the phone and allow installing from this source. There is no iPhone version."
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="$GITHUB_REF_NAME"
             gh release delete "$TAG" --yes --repo "$GITHUB_REPOSITORY" || true
