@@ -28,6 +28,8 @@ pub enum UserEvent {
     OpenTab(String),
     Download(String),
     CloseMenu,
+    /// Ctrl+Tab (false) or Ctrl+Shift+Tab (true) pressed in the page of this tab.
+    TabKey(u32, bool),
     Cloud(browser::CloudMsg),
     Update(update::Msg),
     /// Once a minute: time to look for updates, or to finish one while the user is away.

@@ -22,25 +22,73 @@ pub struct DownloadItem {
     pub time: String,
 }
 
+fn zero() -> u32 {
+    0
+}
+
+/// Bumped when a saved setting needs to be changed once for everybody (see `migrate`).
+const SETTINGS_VERSION: u32 = 2;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
-    pub theme: String,  // "System" | "Light" | "Dark"
-    pub engine: String, // "DuckDuckGo" | "Bing" | "Ecosia"
-    pub show_bookmarks_bar: bool,
+    pub theme: String,         // "System" | "Light" | "Dark"
+    pub engine: String,        // "Google" | "DuckDuckGo" | "Bing" | "Ecosia"
+    pub bookmarks_bar: String, // "always" | "newtab" | "never"
     pub https_only: bool,
     pub block_trackers: bool,
+    pub show_home: bool,  // Home button in the toolbar
+    pub home_url: String, // "" means the new tab page
+    pub show_sync_button: bool,
+    pub show_tab_search: bool,
+    pub vertical_tabs: bool,
+    pub ctrl_tab_recent: bool, // Ctrl+Tab switches between the two most recent tabs
+    pub hover_cards: bool,
+    pub page_zoom: u32, // percent, for every page
+    #[serde(default = "zero")]
+    pub version: u32,
+    /// Only read, from files saved by older builds (the old on/off switch for the bookmarks bar).
+    #[serde(default, skip_serializing)]
+    show_bookmarks_bar: Option<bool>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "System".into(),
-            engine: "DuckDuckGo".into(),
-            show_bookmarks_bar: true,
+            engine: "Google".into(),
+            bookmarks_bar: "always".into(),
             https_only: true,
             block_trackers: true,
+            show_home: true,
+            home_url: String::new(),
+            show_sync_button: true,
+            show_tab_search: true,
+            vertical_tabs: false,
+            ctrl_tab_recent: false,
+            hover_cards: true,
+            page_zoom: 100,
+            version: SETTINGS_VERSION,
+            show_bookmarks_bar: None,
         }
+    }
+}
+
+impl Settings {
+    /// Brings settings saved by an older build (or an old backup) up to date.
+    pub fn migrate(&mut self) {
+        if self.show_bookmarks_bar.take() == Some(false) {
+            self.bookmarks_bar = "never".into();
+        }
+        if self.version < 2 {
+            // Google became the default search engine. Saved files only have DuckDuckGo because it was the default.
+            self.engine = "Google".into();
+        }
+        self.version = SETTINGS_VERSION;
+        if !matches!(self.bookmarks_bar.as_str(), "always" | "newtab" | "never") {
+            self.bookmarks_bar = "always".into();
+        }
+        self.page_zoom = self.page_zoom.clamp(25, 300);
     }
 }
 
@@ -97,6 +145,16 @@ impl Default for UpdateCfg {
     }
 }
 
+/// Client IDs for signing in to Google and Microsoft. They stay in state.json on this computer and are
+/// never part of a backup. (The page only ever learns whether each one is set, not its value.)
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct SignInKeys {
+    pub google_id: String,
+    pub google_secret: String,
+    pub ms_id: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct State {
@@ -108,6 +166,7 @@ pub struct State {
     pub settings: Settings,
     pub backup: BackupCfg,
     pub updates: UpdateCfg,
+    pub keys: SignInKeys,
     /// Tabs to open again on the next start (set just before a restart to finish an update).
     pub restore_tabs: Vec<String>,
 }
@@ -130,6 +189,7 @@ impl State {
         let saved = fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str::<State>(&s).ok());
         let first_run = saved.is_none();
         let mut st = saved.unwrap_or_default();
+        st.settings.migrate();
         if st.device_id.is_empty() {
             st.device_id = format!("{:08x}", rand::random::<u32>());
         }

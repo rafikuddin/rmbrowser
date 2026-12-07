@@ -6,7 +6,38 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use rand::RngCore;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{sync::Mutex, time::Duration};
+
+/// Sign-in keys typed into the app (Settings, Backup and Sync). Set at start and whenever they change.
+static KEYS: Mutex<Keys> =
+    Mutex::new(Keys { google_id: String::new(), google_secret: String::new(), ms_id: String::new() });
+
+#[derive(Clone, Default)]
+pub struct Keys {
+    pub google_id: String,
+    pub google_secret: String,
+    pub ms_id: String,
+}
+
+pub fn set_keys(k: Keys) {
+    if let Ok(mut g) = KEYS.lock() {
+        *g = k;
+    }
+}
+
+fn typed(p: Provider, secret: bool) -> String {
+    let Ok(g) = KEYS.lock() else { return String::new() };
+    let v = match (p, secret) {
+        (Provider::Google, false) => &g.google_id,
+        (Provider::Google, true) => &g.google_secret,
+        (Provider::OneDrive, _) => &g.ms_id,
+    };
+    v.trim().to_string()
+}
+
+fn clean(v: Option<&'static str>) -> Option<String> {
+    v.map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Provider {
@@ -37,14 +68,73 @@ impl Provider {
         }
     }
 
+    /// Put in when the program was built (GitHub secrets), so nobody has to type it.
+    fn built_in_id(&self) -> Option<String> {
+        match self {
+            Self::Google => clean(option_env!("RM_GOOGLE_CLIENT_ID")),
+            Self::OneDrive => clean(option_env!("RM_MS_CLIENT_ID")),
+        }
+    }
+
+    fn built_in_secret(&self) -> Option<String> {
+        match self {
+            Self::Google => clean(option_env!("RM_GOOGLE_CLIENT_SECRET")),
+            Self::OneDrive => None,
+        }
+    }
+
+    /// Where the key comes from: "typed" (in the app), "built" (put in when built), "env" (environment variable) or "none".
+    pub fn key_source(&self) -> &'static str {
+        if !typed(*self, false).is_empty() {
+            "typed"
+        } else if self.built_in_id().is_some() {
+            "built"
+        } else if std::env::var(self.env_id()).map(|v| !v.trim().is_empty()).unwrap_or(false) {
+            "env"
+        } else {
+            "none"
+        }
+    }
+
+    pub fn secret_set(&self) -> bool {
+        self.client_secret().is_some()
+    }
+
+    /// Typed in the app first, then built in, then the environment variable.
     fn client_id(&self) -> Result<String, String> {
-        std::env::var(self.env_id()).map_err(|_| format!("Set {} before connecting. See README.md.", self.env_id()))
+        let t = typed(*self, false);
+        if !t.is_empty() {
+            return Ok(t);
+        }
+        if let Some(b) = self.built_in_id() {
+            return Ok(b);
+        }
+        if let Ok(e) = std::env::var(self.env_id()) {
+            if !e.trim().is_empty() {
+                return Ok(e.trim().to_string());
+            }
+        }
+        Err(format!(
+            "{} needs a sign-in key first. Open Settings, Backup and Sync, then Sign-in keys, and paste it there.",
+            self.name()
+        ))
     }
 
     /// Google's installed-app clients also expect a client secret (it is not confidential).
     fn client_secret(&self) -> Option<String> {
         match self {
-            Self::Google => std::env::var("RM_GOOGLE_CLIENT_SECRET").ok(),
+            Self::Google => {
+                let t = typed(*self, true);
+                if !t.is_empty() {
+                    return Some(t);
+                }
+                self.built_in_secret().or_else(|| {
+                    std::env::var("RM_GOOGLE_CLIENT_SECRET")
+                        .ok()
+                        .map(|v| v.trim().to_string())
+                        .filter(|v| !v.is_empty())
+                })
+            }
             Self::OneDrive => None,
         }
     }

@@ -19,7 +19,12 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
 - Menu with zoom and print
 - **Updates itself** like Edge: checks GitHub in the background, downloads the new build, then shows
   "Restart to finish updating" (see "Updates" below)
-- Settings: theme, search engine (DuckDuckGo, Bing, Ecosia), bookmarks bar, HTTPS-only for typed addresses
+- A new tab page like Chrome's: logo, a round search box, and shortcut tiles (your bookmarks, then the sites you visit most)
+- Google is the default search engine (DuckDuckGo, Bing and Ecosia are one click away)
+- Appearance options like Chrome's: mode (system, light, dark), Home button with a home page (new tab page or an address),
+  bookmarks bar (always, only on the new tab page, never), tab position (horizontal or vertical), tab search button,
+  Ctrl+Tab between the two most recent tabs, tab hover cards, a backup button on or off, and page zoom for every page
+- Settings: also HTTPS-only for typed addresses
 - **Backup to Google Drive or OneDrive**
   - Sign in with the account. No passphrase.
   - One backup file per device, kept in an app-only folder.
@@ -45,15 +50,31 @@ cargo build --release
 
 ## Turn on cloud backup
 
-Backup needs an OAuth app from each provider. They are free and take a few minutes. The app only asks for
-access to its **own private folder**, never your other files.
+Backup needs a "sign-in key" from each provider (an OAuth app). They are free and take a few minutes. The app only asks
+for access to its **own private folder**, never your other files. You can only do this part yourself, because the keys
+belong to your Google and Microsoft accounts.
+
+There are two ways to give the browser the keys. Use either one.
+
+**A. Type them in the browser (easiest).** Open **Settings, Backup and Sync, Sign-in keys**, paste the keys, press **Save keys**,
+then press **Connect**. They are saved in `state.json` on that computer only and are never part of a backup. The page
+has a short "How do I get these keys?" guide.
+
+**B. Build them in.** In the GitHub repository open **Settings, Secrets and variables, Actions, New repository secret** and add
+`RM_GOOGLE_CLIENT_ID`, `RM_GOOGLE_CLIENT_SECRET` and `RM_MS_CLIENT_ID` (only the ones you need). Every build then has
+them inside, so nobody has to type anything. Note: the keys end up inside the released files. For a desktop app Google
+does not treat the client secret as confidential, but do not use keys that you also use for something private.
+
+If a key is typed in the browser it is used first, then a built-in one, then the environment variables below.
 
 ### Google Drive
 
 1. In the [Google Cloud console](https://console.cloud.google.com/) create a project and enable the **Google Drive API**.
-2. Set up the OAuth consent screen (External; add yourself as a test user while testing).
-3. Create credentials, **OAuth client ID**, type **Desktop app**.
-4. Copy the client ID and secret:
+2. Set up the OAuth consent screen (External) and add the scope `drive.appdata`.
+3. Press **Publish app** so the status is "In production". If it stays on "Testing", Google ends your sign-in after 7 days.
+   (`drive.appdata` is not a sensitive scope, so no review is needed.)
+4. Create credentials, **OAuth client ID**, type **Desktop app**.
+5. Copy the client ID and secret into the browser (A or B above), or set environment variables:
 
 ```sh
 export RM_GOOGLE_CLIENT_ID="...apps.googleusercontent.com"
@@ -77,7 +98,7 @@ export RM_MS_CLIENT_ID="00000000-0000-0000-0000-000000000000"
 Files go in `Apps/<your app name>` in OneDrive.
 
 On Windows PowerShell use `$env:RM_GOOGLE_CLIENT_ID = "..."` instead of `export`.
-Without these variables the browser still works. Pressing Connect just shows an error.
+Without keys the browser still works. Pressing Connect just says which key is missing.
 
 ### Where things are stored
 
@@ -96,7 +117,8 @@ src/state.rs     saved data (JSON)
 src/oauth.rs     sign-in in the system browser (PKCE, loopback), token refresh
 src/update.rs    looks for a newer build on GitHub, downloads and checks it, starts the install
 src/cloud.rs     upload, list, download, delete backups (Drive and OneDrive)
-ui/chrome.html   tab strip, address bar, bookmarks bar
+ui/chrome.html   tab strip (or tab list on the side), address bar, bookmarks bar
+ui/tabsearch.html  the "search tabs" list
 ui/menu.html     the menu popup
 ui/pages.html    new tab, settings, history, bookmarks, downloads, help, welcome
 assets/          logo files (see below)
@@ -215,6 +237,8 @@ These two jobs have never been run.
 ## Known limits
 
 - Not compiled or run yet (see below)
+- Chrome options that are not here: font size and custom fonts, side panels, split view, tab groups, tab preview
+  pictures and memory use on the hover card, and choosing a colour theme from a store
 - Updates are one channel (the newest build), with no "stable" and "beta" choice and no way to go back to an older build
 - No find-in-page, no share, no desktop-site switch
 - Back and Forward buttons are always enabled
@@ -237,6 +261,10 @@ shape depends on the `wry` / `tao` version:
 - `tao` user events (`EventLoopBuilder::with_user_event`, `EventLoopProxy::send_event`)
 - `keyring` 3.x feature names
 - Updates: `ureq` 2 `AgentBuilder` timeouts, `Response::header` and `into_reader`, `CommandExt::creation_flags` on Windows
+- Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
+  bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)
+- Ctrl+Tab: pages tell the browser about the key through a small script. A web view may keep Ctrl+Tab for itself on
+  some systems, in which case the keyboard shortcut does nothing but the tab list and buttons still work
 - The menu fix itself (a menu web view made on open, on top of the tab views) was worked out from how Windows and macOS stack
   child web views, not tested on a real window. If the menu still does not show, say which system and what happens
 

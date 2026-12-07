@@ -3,7 +3,7 @@
 use crate::{
     cloud::{self, Payload},
     oauth::{self, Provider},
-    state::{now_human, now_iso, DownloadItem, State},
+    state::{now_human, now_iso, DownloadItem, Settings, SignInKeys, State},
     update::{self, Status},
     UserEvent,
 };
@@ -22,18 +22,47 @@ use wry::{
 
 const CHROME_HTML: &str = include_str!("../ui/chrome.html");
 const MENU_HTML: &str = include_str!("../ui/menu.html");
+const TABSEARCH_HTML: &str = include_str!("../ui/tabsearch.html");
 const PAGES_HTML: &str = include_str!("../ui/pages.html");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
 
-/// Any web page may send this one message (a click anywhere closes the menu). Nothing else is accepted from outside.
+/// Any web page may send these three exact messages and nothing else: a click closes the menu, and Ctrl+Tab
+/// (which a web view would otherwise swallow) switches tabs.
 const DISMISS: &str = r#"{"cmd":"dismissMenu"}"#;
-const DISMISS_JS: &str = r#"window.addEventListener('pointerdown',function(){try{window.ipc.postMessage('{"cmd":"dismissMenu"}')}catch(e){}},true);"#;
+const NEXT_TAB: &str = r#"{"cmd":"nextTab"}"#;
+const PREV_TAB: &str = r#"{"cmd":"prevTab"}"#;
+const KEY_JS: &str = r#"window.addEventListener('keydown',function(e){if(e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key==='Tab'){e.preventDefault();try{window.ipc.postMessage(e.shiftKey?'{"cmd":"prevTab"}':'{"cmd":"nextTab"}')}catch(x){}}},true);"#;
+const PAGE_JS: &str = r#"window.addEventListener('pointerdown',function(){try{window.ipc.postMessage('{"cmd":"dismissMenu"}')}catch(e){}},true);window.addEventListener('keydown',function(e){if(e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key==='Tab'){e.preventDefault();try{window.ipc.postMessage(e.shiftKey?'{"cmd":"prevTab"}':'{"cmd":"nextTab"}')}catch(x){}}},true);"#;
 
 const TAB_H: f64 = 40.0;
 const BAR_H: f64 = 48.0;
 const BM_H: f64 = 32.0;
 const MENU_W: f64 = 300.0;
 const MENU_H: f64 = 520.0;
+const TABS_W: f64 = 380.0;
+const TABS_H: f64 = 440.0;
+/// Width of the tab list when tabs are on the side. Must match --sidew in ui/chrome.html.
+const SIDE_W: f64 = 232.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MenuKind {
+    Main,
+    Tabs,
+}
+
+/// Height of the bookmarks bar: 0 when it is hidden. "newtab" shows it only on the new tab page.
+fn bm_height(s: &Settings, on_newtab: bool) -> f64 {
+    match s.bookmarks_bar.as_str() {
+        "never" => 0.0,
+        "newtab" if !on_newtab => 0.0,
+        _ => BM_H,
+    }
+}
+
+/// Height of everything above the page: tab strip (unless the tabs are on the side), address bar, bookmarks bar.
+fn top_height(s: &Settings, on_newtab: bool) -> f64 {
+    (if s.vertical_tabs { 0.0 } else { TAB_H }) + BAR_H + bm_height(s, on_newtab)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Source {
@@ -115,6 +144,7 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let (kind, body): (&str, &'static [u8]) = match req.uri().path() {
         "/chrome" => ("text/html; charset=utf-8", CHROME_HTML.as_bytes()),
         "/menu" => ("text/html; charset=utf-8", MENU_HTML.as_bytes()),
+        "/tabsearch" => ("text/html; charset=utf-8", TABSEARCH_HTML.as_bytes()),
         "/logo.png" => ("image/png", LOGO_PNG),
         // newtab, settings, history, bookmarks, downloads, help, welcome
         _ => ("text/html; charset=utf-8", PAGES_HTML.as_bytes()),
@@ -139,15 +169,18 @@ struct Tab {
 pub struct Browser {
     tabs: Vec<Tab>,
     chrome: WebView,
-    /// Only exists while the menu is open (see open_menu).
+    /// Only exists while the menu (or the tab search list) is open (see open_popup).
     menu: Option<WebView>,
+    menu_kind: MenuKind,
+    /// Tabs, most recently used first.
+    recent: Vec<u32>,
     window: Window,
     surface: Surface,
     proxy: EventLoopProxy<UserEvent>,
     state: State,
     active: u32,
     next_id: u32,
-    menu_closed: Option<Instant>,
+    menu_closed: Option<(Instant, MenuKind)>,
     update: Status,
     found: Option<update::Found>,
     ready: Option<PathBuf>,
@@ -163,7 +196,13 @@ impl Browser {
         let (state, first_run) = State::load();
         let surface = make_surface(&window);
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-        let ch = TAB_H + BAR_H + if state.settings.show_bookmarks_bar { BM_H } else { 0.0 };
+        oauth::set_keys(oauth::Keys {
+            google_id: state.keys.google_id.clone(),
+            google_secret: state.keys.google_secret.clone(),
+            ms_id: state.keys.ms_id.clone(),
+        });
+        // Every tab and layout() sets the real size right after the first tab exists.
+        let ch = top_height(&state.settings, true);
 
         let p = proxy.clone();
         let chrome = attach(
@@ -171,6 +210,7 @@ impl Browser {
                 .with_bounds(rect(0.0, 0.0, size.width, ch))
                 .with_url(internal("chrome"))
                 .with_custom_protocol("app".into(), |_, req| serve(&req))
+                .with_initialization_script(KEY_JS)
                 .with_ipc_handler(move |req: Request<String>| {
                     if req.uri().to_string().starts_with(origin()) {
                         let _ = p.send_event(UserEvent::Ipc { from: Source::Chrome, msg: req.into_body() });
@@ -193,6 +233,8 @@ impl Browser {
             tabs: vec![],
             chrome,
             menu: None,
+            menu_kind: MenuKind::Main,
+            recent: vec![],
             window,
             surface,
             proxy,
@@ -237,16 +279,26 @@ impl Browser {
         (s.width, s.height)
     }
 
-    fn chrome_h(&self) -> f64 {
-        TAB_H + BAR_H + if self.state.settings.show_bookmarks_bar { BM_H } else { 0.0 }
+    fn on_newtab(&self) -> bool {
+        self.active_tab().map(|t| t.url.starts_with(&internal("newtab"))).unwrap_or(true)
     }
 
-    pub fn layout(&mut self) {
+    /// Where the page of a tab goes: x, y, width, height.
+    fn content_rect(&self) -> (f64, f64, f64, f64) {
         let (w, h) = self.size();
-        let ch = self.chrome_h();
-        let _ = self.chrome.set_bounds(rect(0.0, 0.0, w, ch));
+        let top = top_height(&self.state.settings, self.on_newtab());
+        let x = if self.state.settings.vertical_tabs { SIDE_W.min(w * 0.6) } else { 0.0 };
+        (x, top, (w - x).max(1.0), (h - top).max(1.0))
+    }
+
+    pub fn layout(&self) {
+        let (w, h) = self.size();
+        let (x, y, cw, ch) = self.content_rect();
+        // With tabs on the side the toolbar view spans the whole window and the pages sit on top of it.
+        let chrome = if self.state.settings.vertical_tabs { rect(0.0, 0.0, w, h) } else { rect(0.0, 0.0, w, y) };
+        let _ = self.chrome.set_bounds(chrome);
         for t in &self.tabs {
-            let _ = t.view.set_bounds(rect(0.0, ch, w, h - ch));
+            let _ = t.view.set_bounds(rect(x, y, cw, ch));
             let _ = t.view.set_visible(t.id == self.active);
         }
         if let Some(m) = &self.menu {
@@ -256,48 +308,91 @@ impl Browser {
 
     fn menu_rect(&self) -> Rect {
         let (w, h) = self.size();
-        let mw = MENU_W.min(w - 16.0);
-        let mh = MENU_H.min(h - TAB_H - BAR_H - 8.0);
-        rect(w - mw - 8.0, TAB_H + BAR_H, mw, mh)
+        match self.menu_kind {
+            MenuKind::Main => {
+                let top = if self.state.settings.vertical_tabs { BAR_H } else { TAB_H + BAR_H };
+                let mw = MENU_W.min(w - 16.0);
+                let mh = MENU_H.min(h - top - 8.0);
+                rect(w - mw - 8.0, top, mw, mh)
+            }
+            MenuKind::Tabs => rect(8.0, TAB_H, TABS_W.min(w - 16.0), TABS_H.min(h - TAB_H - 8.0)),
+        }
     }
 
-    /// The menu web view is made each time it opens. A web view made after the tabs sits on top of them;
-    /// one made before them would be hidden behind the page.
-    fn open_menu(&mut self) {
+    fn tabs_json(&self) -> Value {
+        Value::Array(
+            self.tabs
+                .iter()
+                .map(|t| {
+                    json!({
+                        "id": t.id, "title": t.title, "url": display(&t.url),
+                        "private": t.private, "active": t.id == self.active
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    /// The popup (the menu, or the tab search list) is made each time it opens. A web view made after the tabs
+    /// sits on top of them; one made before them would be hidden behind the page.
+    fn open_popup(&mut self, kind: MenuKind) {
         if self.menu.is_some() {
             return;
         }
-        let zoom = self.active_tab().map(|t| (t.zoom * 100.0).round() as i32).unwrap_or(100);
-        let url = format!(
-            "{}#zoom={}&sync={}&theme={}&upd={}",
-            internal("menu"),
-            zoom,
-            self.state.backup.provider.is_some() as u8,
-            self.state.settings.theme,
-            matches!(self.update, Status::Ready { .. }) as u8
-        );
+        self.menu_kind = kind;
+        let theme = self.state.settings.theme.clone();
+        let (url, init) = match kind {
+            MenuKind::Main => {
+                let zoom = self.active_tab().map(|t| (t.zoom * 100.0).round() as i32).unwrap_or(100);
+                let url = format!(
+                    "{}#zoom={}&sync={}&theme={}&upd={}",
+                    internal("menu"),
+                    zoom,
+                    self.state.backup.provider.is_some() as u8,
+                    theme,
+                    matches!(self.update, Status::Ready { .. }) as u8
+                );
+                (url, String::new())
+            }
+            MenuKind::Tabs => {
+                (format!("{}#theme={}", internal("tabsearch"), theme), format!("window.__TABS={};", self.tabs_json()))
+            }
+        };
         let p = self.proxy.clone();
-        let view = attach(
-            WebViewBuilder::new()
-                .with_bounds(self.menu_rect())
-                .with_url(url)
-                .with_custom_protocol("app".into(), |_, req| serve(&req))
-                .with_ipc_handler(move |req: Request<String>| {
-                    if req.uri().to_string().starts_with(origin()) {
-                        let _ = p.send_event(UserEvent::Ipc { from: Source::Menu, msg: req.into_body() });
-                    }
-                }),
-            &self.window,
-            &self.surface,
-        );
+        let mut builder = WebViewBuilder::new()
+            .with_bounds(self.menu_rect())
+            .with_url(url)
+            .with_custom_protocol("app".into(), |_, req| serve(&req))
+            .with_ipc_handler(move |req: Request<String>| {
+                if req.uri().to_string().starts_with(origin()) {
+                    let _ = p.send_event(UserEvent::Ipc { from: Source::Menu, msg: req.into_body() });
+                }
+            });
+        if !init.is_empty() {
+            builder = builder.with_initialization_script(init.as_str());
+        }
+        let view = attach(builder, &self.window, &self.surface);
         let _ = view.focus();
         self.menu = Some(view);
     }
 
-    /// Closes the menu because the user clicked somewhere else.
+    /// Opens the popup, or closes it when it is already open.
+    fn toggle_popup(&mut self, kind: MenuKind) {
+        // The press that came just before this click already closed an open popup; do not reopen the same one.
+        if self.menu_closed.map(|(t, k)| k == kind && t.elapsed().as_millis() < 300).unwrap_or(false) {
+            return;
+        }
+        if self.menu.is_some() {
+            self.menu = None;
+        } else {
+            self.open_popup(kind);
+        }
+    }
+
+    /// Closes the popup because the user clicked somewhere else.
     fn dismiss_menu(&mut self) {
         if self.menu.take().is_some() {
-            self.menu_closed = Some(Instant::now());
+            self.menu_closed = Some((Instant::now(), self.menu_kind));
         }
     }
 
@@ -306,12 +401,12 @@ impl Browser {
     fn new_tab_with(&mut self, url: String, private: bool) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
-        let (w, h) = self.size();
-        let ch = self.chrome_h();
+        let (x, y, cw, ch) = self.content_rect();
+        let zoom = self.state.settings.page_zoom as f64 / 100.0;
         let (p_ipc, p_title, p_url, p_win, p_dl) =
             (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
         let builder = WebViewBuilder::new()
-            .with_bounds(rect(0.0, ch, w, h - ch))
+            .with_bounds(rect(x, y, cw, ch))
             .with_url(url.clone())
             .with_incognito(private)
             .with_custom_protocol("app".into(), |_, req| serve(&req))
@@ -319,11 +414,22 @@ impl Browser {
             .with_ipc_handler(move |req: Request<String>| {
                 if req.uri().to_string().starts_with(origin()) {
                     let _ = p_ipc.send_event(UserEvent::Ipc { from: Source::Page(id), msg: req.into_body() });
-                } else if req.body().as_str() == DISMISS {
-                    let _ = p_ipc.send_event(UserEvent::CloseMenu);
+                } else {
+                    match req.body().as_str() {
+                        DISMISS => {
+                            let _ = p_ipc.send_event(UserEvent::CloseMenu);
+                        }
+                        NEXT_TAB => {
+                            let _ = p_ipc.send_event(UserEvent::TabKey(id, false));
+                        }
+                        PREV_TAB => {
+                            let _ = p_ipc.send_event(UserEvent::TabKey(id, true));
+                        }
+                        _ => {}
+                    }
                 }
             })
-            .with_initialization_script(DISMISS_JS)
+            .with_initialization_script(PAGE_JS)
             .with_document_title_changed_handler(move |t| {
                 let _ = p_title.send_event(UserEvent::Title(id, t));
             })
@@ -350,13 +456,19 @@ impl Browser {
                 true
             });
         let view = attach(builder, &self.window, &self.surface);
-        self.tabs.push(Tab { id, view, url, title: String::new(), private, zoom: 1.0 });
+        if (zoom - 1.0).abs() > 0.001 {
+            let _ = view.zoom(zoom);
+        }
+        self.tabs.push(Tab { id, view, url, title: String::new(), private, zoom });
         self.select(id);
         id
     }
 
     fn select(&mut self, id: u32) {
         self.active = id;
+        self.recent.retain(|&x| x != id);
+        self.recent.insert(0, id);
+        self.recent.truncate(30);
         self.menu = None;
         self.layout();
         self.push_chrome();
@@ -427,7 +539,8 @@ impl Browser {
         let base = match self.state.settings.engine.as_str() {
             "Bing" => "https://www.bing.com/search?q=",
             "Ecosia" => "https://www.ecosia.org/search?q=",
-            _ => "https://duckduckgo.com/?q=",
+            "DuckDuckGo" => "https://duckduckgo.com/?q=",
+            _ => "https://www.google.com/search?q=",
         };
         Some(format!("{base}{q}"))
     }
@@ -445,16 +558,12 @@ impl Browser {
     // ------------------------------------------------------------ pushing data to web views
 
     fn push_chrome(&self) {
-        let tabs: Vec<Value> = self
-            .tabs
-            .iter()
-            .map(|t| {
-                json!({
-                    "id": t.id, "title": t.title, "url": display(&t.url),
-                    "private": t.private, "active": t.id == self.active
-                })
-            })
-            .collect();
+        // "Bookmarks bar only on the new tab page": the bar appears and disappears as the page changes.
+        if self.state.settings.bookmarks_bar == "newtab" {
+            self.layout();
+        }
+        let st = &self.state.settings;
+        let tabs = self.tabs_json();
         let active = self.active_tab();
         let starred = active.map(|t| self.state.bookmarks.iter().any(|b| b.url == t.url)).unwrap_or(false);
         let v = json!({
@@ -463,8 +572,14 @@ impl Browser {
             "internal": active.map(|t| is_internal(&t.url)).unwrap_or(true),
             "sync": self.state.backup.provider.is_some(),
             "bookmarks": self.state.bookmarks,
-            "showBar": self.state.settings.show_bookmarks_bar,
-            "theme": self.state.settings.theme,
+            "showBar": bm_height(st, self.on_newtab()) > 0.0,
+            "vertical": st.vertical_tabs,
+            "home": st.show_home,
+            "syncBtn": st.show_sync_button,
+            "tabSearch": st.show_tab_search,
+            "hover": st.hover_cards && !st.vertical_tabs,
+            "engine": st.engine,
+            "theme": st.theme,
             "update": matches!(self.update, Status::Ready { .. }),
         });
         let _ = self.chrome.evaluate_script(&format!("window.__state({v})"));
@@ -480,10 +595,21 @@ impl Browser {
         self.send_page(id, json!({ "type": "toast", "msg": msg }));
     }
 
+    /// The state the pages see. The sign-in keys themselves stay here: pages only learn where each one comes from.
+    fn state_json(&self) -> Value {
+        let mut v = serde_json::to_value(&self.state).unwrap_or(Value::Null);
+        v["keys"] = json!({
+            "google": Provider::Google.key_source(),
+            "googleSecret": Provider::Google.secret_set(),
+            "microsoft": Provider::OneDrive.key_source(),
+        });
+        v
+    }
+
     fn push_state(&self, id: u32) {
         self.send_page(
             id,
-            json!({ "type": "state", "state": self.state, "os": std::env::consts::OS, "update": self.update_json() }),
+            json!({ "type": "state", "state": self.state_json(), "os": std::env::consts::OS, "update": self.update_json() }),
         );
     }
 
@@ -551,6 +677,11 @@ impl Browser {
                 self.push_all_pages();
             }
             UserEvent::CloseMenu => self.dismiss_menu(),
+            UserEvent::TabKey(id, back) => {
+                if id == self.active {
+                    self.cycle_tab(back);
+                }
+            }
             UserEvent::Cloud(m) => self.on_cloud(m),
             UserEvent::Update(m) => self.on_update(m),
             UserEvent::Tick => self.on_tick(),
@@ -592,21 +723,59 @@ impl Browser {
             "forward" => self.run_js("history.forward()"),
             "reload" => self.run_js("location.reload()"),
             "star" => self.toggle_star(),
+            "home" => self.go_home(),
             "sync" => self.open_internal("settings#backup"),
-            "menu" => {
-                // The press that came just before this click already closed an open menu; do not reopen it.
-                if self.menu_closed.map(|t| t.elapsed().as_millis() < 300).unwrap_or(false) {
-                    return;
-                }
-                if self.menu.is_some() {
-                    self.menu = None;
-                } else {
-                    self.open_menu();
-                }
-            }
+            "menu" => self.toggle_popup(MenuKind::Main),
+            "tabSearch" => self.toggle_popup(MenuKind::Tabs),
+            "nextTab" => self.cycle_tab(false),
+            "prevTab" => self.cycle_tab(true),
             "dismiss" => self.dismiss_menu(),
             _ => {}
         }
+    }
+
+    /// The Home button: the new tab page, or the address chosen in Settings, Appearance.
+    fn go_home(&mut self) {
+        let home = self.state.settings.home_url.trim().to_string();
+        if home.is_empty() {
+            self.navigate("about:newtab");
+        } else {
+            self.navigate(&home);
+        }
+    }
+
+    /// Ctrl+Tab: the next tab, or the one used just before this one (a setting).
+    fn cycle_tab(&mut self, back: bool) {
+        let n = self.tabs.len();
+        if n < 2 {
+            return;
+        }
+        let next = if self.state.settings.ctrl_tab_recent {
+            self.recent.iter().copied().find(|&i| i != self.active && self.tabs.iter().any(|t| t.id == i))
+        } else {
+            let i = self.tabs.iter().position(|t| t.id == self.active).unwrap_or(0);
+            Some(self.tabs[if back { (i + n - 1) % n } else { (i + 1) % n }].id)
+        };
+        if let Some(id) = next {
+            self.select(id);
+        }
+    }
+
+    fn apply_page_zoom(&mut self) {
+        let z = self.state.settings.page_zoom as f64 / 100.0;
+        for t in &mut self.tabs {
+            t.zoom = z;
+            let _ = t.view.zoom(z);
+        }
+    }
+
+    fn apply_keys(&self) {
+        let k = &self.state.keys;
+        oauth::set_keys(oauth::Keys {
+            google_id: k.google_id.clone(),
+            google_secret: k.google_secret.clone(),
+            ms_id: k.ms_id.clone(),
+        });
     }
 
     fn toggle_star(&mut self) {
@@ -641,6 +810,20 @@ impl Browser {
     fn on_menu(&mut self, v: &Value) {
         match v["cmd"].as_str().unwrap_or("") {
             "closeMenu" => self.dismiss_menu(),
+            "selectTab" => {
+                let id = v["id"].as_u64().unwrap_or(0) as u32;
+                self.menu = None;
+                if self.tabs.iter().any(|t| t.id == id) {
+                    self.select(id);
+                }
+            }
+            "closeTab" => {
+                let id = v["id"].as_u64().unwrap_or(0) as u32;
+                self.close_tab(id);
+                if let Some(m) = &self.menu {
+                    let _ = m.evaluate_script(&format!("window.__setTabs&&window.__setTabs({})", self.tabs_json()));
+                }
+            }
             "menuItem" => {
                 let item = v["item"].as_str().unwrap_or("");
                 if item == "zoomIn" || item == "zoomOut" {
@@ -924,21 +1107,83 @@ impl Browser {
             }
             "startFresh" => self.go_in(id, "about:newtab"),
             "setSetting" => {
-                let st = &mut self.state.settings;
+                let key = v["key"].as_str().unwrap_or("").to_string();
                 let text = s("value");
-                match v["key"].as_str().unwrap_or("") {
-                    "theme" => st.theme = text,
-                    "engine" => st.engine = text,
-                    "show_bookmarks_bar" => st.show_bookmarks_bar = flag,
-                    "https_only" => st.https_only = flag,
-                    "block_trackers" => st.block_trackers = flag,
-                    _ => {}
+                {
+                    let st = &mut self.state.settings;
+                    match key.as_str() {
+                        "theme" if ["System", "Light", "Dark"].contains(&text.as_str()) => st.theme = text,
+                        "engine" if ["Google", "DuckDuckGo", "Bing", "Ecosia"].contains(&text.as_str()) => {
+                            st.engine = text
+                        }
+                        "bookmarks_bar" if ["always", "newtab", "never"].contains(&text.as_str()) => {
+                            st.bookmarks_bar = text
+                        }
+                        "https_only" => st.https_only = flag,
+                        "block_trackers" => st.block_trackers = flag,
+                        "show_home" => st.show_home = flag,
+                        "home_url" => st.home_url = text.trim().to_string(),
+                        "show_sync_button" => st.show_sync_button = flag,
+                        "show_tab_search" => st.show_tab_search = flag,
+                        "vertical_tabs" => st.vertical_tabs = flag,
+                        "ctrl_tab_recent" => st.ctrl_tab_recent = flag,
+                        "hover_cards" => st.hover_cards = flag,
+                        "page_zoom" => st.page_zoom = text.trim().parse::<u32>().unwrap_or(100).clamp(25, 300),
+                        _ => {}
+                    }
                 }
+                if key == "page_zoom" {
+                    self.apply_page_zoom();
+                }
+                self.menu = None;
                 self.state.save();
                 self.layout();
                 self.push_chrome();
                 self.push_all_pages();
             }
+            "setKeys" => {
+                let before = self.state.keys.clone();
+                {
+                    let k = &mut self.state.keys;
+                    if let Some(x) = v["google_id"].as_str() {
+                        k.google_id = x.trim().to_string();
+                    }
+                    if let Some(x) = v["google_secret"].as_str() {
+                        k.google_secret = x.trim().to_string();
+                    }
+                    if let Some(x) = v["ms_id"].as_str() {
+                        k.ms_id = x.trim().to_string();
+                    }
+                }
+                let k = &self.state.keys;
+                let odd_google = !k.google_id.is_empty() && !k.google_id.ends_with(".apps.googleusercontent.com");
+                let odd_ms = !k.ms_id.is_empty() && k.ms_id.len() != 36;
+                let changed = before.google_id != k.google_id
+                    || before.google_secret != k.google_secret
+                    || before.ms_id != k.ms_id;
+                self.apply_keys();
+                self.state.save();
+                self.push_all_pages();
+                let msg = if odd_google {
+                    "Saved. A Google client ID normally ends in .apps.googleusercontent.com, so check it."
+                } else if odd_ms {
+                    "Saved. A Microsoft application ID is 36 characters with dashes, so check it."
+                } else if changed {
+                    "Sign-in keys saved"
+                } else {
+                    "Nothing changed"
+                };
+                self.toast(id, msg);
+            }
+            "clearKeys" => {
+                self.state.keys = SignInKeys::default();
+                self.apply_keys();
+                self.state.save();
+                self.push_all_pages();
+                self.toast(id, "Saved sign-in keys removed");
+            }
+            "nextTab" => self.cycle_tab(false),
+            "prevTab" => self.cycle_tab(true),
             "setItem" => {
                 let it = &mut self.state.backup.items;
                 match v["key"].as_str().unwrap_or("") {
@@ -1081,6 +1326,8 @@ impl Browser {
                 }
                 if let Some(s) = payload.settings {
                     self.state.settings = s;
+                    self.state.settings.migrate();
+                    self.apply_page_zoom();
                 }
                 if let Some(urls) = payload.tabs {
                     for u in urls.into_iter().take(10) {

@@ -106,6 +106,23 @@ h2{margin:0}
 .sbox.flt{width:100%;margin-bottom:12px}
 .row.b:disabled{opacity:.5;cursor:default}
 .set main{min-width:0}
+.sbox.pill{height:54px;width:min(584px,100%);padding:0 22px;border-color:transparent;border-radius:27px;box-shadow:0 1px 6px rgba(32,33,36,.28)}
+.sbox.pill:focus-within{border-color:var(--accent);box-shadow:0 2px 10px rgba(32,33,36,.3)}
+.ntp .brand-t{font:600 clamp(30px,5vw,44px)/1.1 system-ui,sans-serif;letter-spacing:-.02em}
+.tiles{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;width:min(640px,100%)}
+.tile{width:104px}
+.tile .fav{width:52px;height:52px;font-size:20px;color:#fff}
+.tile .sub{max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inp{height:36px;min-width:0;width:min(280px,55%);border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:0 10px}
+.row.ind{padding-left:44px}
+.rd{display:flex;align-items:center;border:0;background:transparent;padding:0}
+.rd[aria-checked="true"] .dot{border-color:var(--accent)}
+.rd[aria-checked="true"] .dot::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.row label{display:block}
+details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
+details.how summary{cursor:pointer;color:var(--accent);font-weight:600}
+details.how ol{margin:8px 0 8px 18px;padding:0}
+details.how a{color:var(--accent)}
 </style>
 </head>
 <body>
@@ -214,6 +231,13 @@ const select = (a, val, opts, label, sub) =>
   `<div class="row"><div class="tx"><div>${label}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>` +
   `<select class="sel" data-ch="${a}" aria-label="${esc(label)}">${opts.map(o => `<option${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
 
+// Like select, but each option has a value and a label: [['always', 'Always show'], ...]
+const selectKV = (a, val, pairs, label, sub) => {
+  const list = pairs.some(p => p[0] === val) ? pairs : pairs.concat([[val, String(val)]]);
+  return `<div class="row"><div class="tx"><div>${label}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>` +
+    `<select class="sel" data-ch="${a}" aria-label="${esc(label)}">${list.map(p => `<option value="${esc(p[0])}"${p[0] === val ? ' selected' : ''}>${esc(p[1])}</option>`).join('')}</select></div>`;
+};
+
 const empty = (title, sub) => `<div class="empty"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span></div>`;
 
 function backupCard() {
@@ -229,27 +253,33 @@ function backupCard() {
 }
 
 // ---------------------------------------------------------------- pages
+// Shortcut tiles: your bookmarks first, then the sites you visit most.
+function shortcuts() {
+  const out = [], seen = new Set();
+  const add = (title, url) => {
+    const h = hostOf(url);
+    if (seen.has(h) || out.length >= 8) return;
+    seen.add(h); out.push({ title, url });
+  };
+  S.bookmarks.forEach(b => add(b.title || hostOf(b.url), b.url));
+  const counts = {};
+  S.history.forEach(h => { const k = hostOf(h.url); (counts[k] = counts[k] || { n: 0, url: h.url }).n++; });
+  Object.entries(counts).sort((x, y) => y[1].n - x[1].n).forEach(([host, v]) => add(host, v.url));
+  return out;
+}
+
+const hue = str => { let h = 0; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+
 function pageNewtab() {
-  const tiles = [];
-  const seen = new Set();
-  for (const b of S.bookmarks) {
-    if (tiles.length >= 8) break;
-    tiles.push({ title: b.title || hostOf(b.url), url: b.url });
-    seen.add(hostOf(b.url));
-  }
-  for (const h of S.history) {
-    if (tiles.length >= 8) break;
-    const host = hostOf(h.url);
-    if (seen.has(host)) continue;
-    seen.add(host);
-    tiles.push({ title: host, url: h.url });
-  }
+  const tiles = shortcuts();
+  const eng = (S.settings && S.settings.engine) || 'Google';
+  const ph = 'Search ' + eng + ' or type a URL';
   return `<div class="pg"><div class="ntp">` +
-    `<img class="logo" src="/logo.png" alt="" width="72" height="72"><h1>RM Browser</h1>` +
-    `<form class="sbox" id="sf" role="search">${I.search}<input id="q" aria-label="Search or enter address" placeholder="Search or enter address" autocomplete="off" spellcheck="false" value="${esc(F.q)}"></form>` +
+    `<img class="logo big" src="/logo.png" alt="" width="96" height="96"><div class="brand-t">RM Browser</div>` +
+    `<form class="sbox pill" id="sf" role="search">${I.search}<input id="q" aria-label="${esc(ph)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false" value="${esc(F.q)}"></form>` +
     (tiles.length ? `<div class="tiles">${tiles.map(t =>
-      `<button class="tile" data-a="go" data-u="${esc(t.url)}"><span class="fav">${esc(initial(t.title))}</span><span class="sub">${esc(t.title.length > 14 ? t.title.slice(0, 13) + '…' : t.title)}</span></button>`).join('')}</div>` : '') +
-    backupCard() + `</div></div>`;
+      `<button class="tile" data-a="go" data-u="${esc(t.url)}"><span class="fav" style="background:hsl(${hue(hostOf(t.url))} 42% 38%)">${esc(initial(t.title))}</span><span class="sub">${esc(t.title)}</span></button>`).join('')}</div>` : '') +
+    `</div></div>`;
 }
 
 function listBookmarks() {
@@ -374,14 +404,36 @@ const section = () => {
   return SECTIONS.some(s => s[0] === h) ? h : 'appearance';
 };
 
+const ZOOMS = [['50', '50%'], ['75', '75%'], ['80', '80%'], ['90', '90%'], ['100', '100%'], ['110', '110%'], ['125', '125%'], ['150', '150%'], ['175', '175%'], ['200', '200%']];
+
+function homeRows() {
+  const s = S.settings;
+  const custom = F.homeCustom || !!s.home_url;
+  const val = F.homeurl != null ? F.homeurl : s.home_url;
+  return `<div class="row ind"><button class="rd" role="radio" aria-checked="${!custom}" aria-label="New tab page" data-a="homeNtp"><span class="dot"></span></button><div class="tx">New tab page</div></div>` +
+    `<div class="row ind"><button class="rd" role="radio" aria-checked="${custom}" aria-label="Custom web address" data-a="homeCustom"><span class="dot"></span></button>` +
+    `<input id="homeurl" class="inp" data-keep="1" aria-label="Home page address" placeholder="Enter custom web address" autocomplete="off" spellcheck="false" value="${esc(val)}" style="flex:1;width:auto"></div>`;
+}
+
 function secAppearance() {
   const s = S.settings;
-  return `<div class="gl">Theme</div><div class="grp">${select('theme', s.theme, ['System', 'Light', 'Dark'], 'Theme', 'System follows your computer.')}</div>` +
-    `<div class="gl">Toolbar</div><div class="grp">${toggle('tog', 'show_bookmarks_bar', s.show_bookmarks_bar, 'Show bookmarks bar')}</div>`;
+  return `<div class="gl">Theme</div><div class="grp">${selectKV('theme', s.theme, [['System', 'System'], ['Light', 'Light'], ['Dark', 'Dark']], 'Mode', 'System follows your computer.')}</div>` +
+    `<div class="gl">Toolbar</div><div class="grp">` +
+    toggle('tog', 'show_home', s.show_home, 'Show home button', 'A Home button next to Reload.') +
+    (s.show_home ? homeRows() : '') +
+    toggle('tog', 'show_sync_button', s.show_sync_button, 'Show backup button', 'The cloud icon next to the menu.') +
+    selectKV('bookmarks_bar', s.bookmarks_bar, [['always', 'Always show'], ['newtab', 'Only on the new tab page'], ['never', 'Never show']], 'Bookmarks bar') + `</div>` +
+    `<div class="gl">Tabs</div><div class="grp">` +
+    selectKV('tab_position', s.vertical_tabs ? 'vertical' : 'horizontal', [['horizontal', 'Horizontal'], ['vertical', 'Vertical']], 'Tab position', 'Vertical puts the tabs in a list on the left.') +
+    toggle('tog', 'show_tab_search', s.show_tab_search, 'Show tab search button', 'Opens a list of all open tabs that you can search.') +
+    toggle('tog', 'ctrl_tab_recent', s.ctrl_tab_recent, 'Switch between the two most recently used tabs with Ctrl+Tab', 'Off: Ctrl+Tab goes to the next tab in order.') +
+    toggle('tog', 'hover_cards', s.hover_cards, 'Show tab hover cards', 'The full title and site when you rest the pointer on a tab. Not shown with vertical tabs.') + `</div>` +
+    `<div class="gl">Pages</div><div class="grp">` +
+    selectKV('page_zoom', String(s.page_zoom), ZOOMS, 'Page zoom', 'For every page. The menu can still zoom one tab.') + `</div>`;
 }
 
 function secSearch() {
-  return `<div class="gl">Search engine</div><div class="grp">${select('engine', S.settings.engine, ['DuckDuckGo', 'Bing', 'Ecosia'], 'Search engine', 'Used when you type words in the address bar.')}</div>`;
+  return `<div class="gl">Search engine</div><div class="grp">${select('engine', S.settings.engine, ['Google', 'DuckDuckGo', 'Bing', 'Ecosia'], 'Search engine', 'Used when you type words in the address bar or on the new tab page.')}</div>`;
 }
 
 function secPrivacy() {
@@ -406,11 +458,37 @@ function provRow(name, hint) {
         : `<button class="btn" data-a="connect" data-p="${name}" data-flow="connect">Connect</button>`) + `</div>`;
 }
 
+function keysBlock() {
+  const k = S.keys || {};
+  const src = v => v === 'typed' ? 'Saved on this computer' : v === 'built' ? 'Built into this app' : v === 'env' ? 'Set by your system' : 'Not set';
+  const fld = (id, label, ph, type, status) =>
+    `<div class="row"><div class="tx"><label for="${id}">${label}</label><div class="sub">${status}</div></div>` +
+    `<input id="${id}" class="inp" type="${type}" data-keep="1" placeholder="${ph}" value="${esc(F[id] || '')}" autocomplete="off" spellcheck="false"></div>`;
+  const typedAny = k.google === 'typed' || k.microsoft === 'typed' || k.googleSecret;
+  return `<div class="gl">Sign-in keys</div><div class="grp">` +
+    fld('k-gid', 'Google client ID', 'ends in .apps.googleusercontent.com', 'text', src(k.google)) +
+    fld('k-gsec', 'Google client secret', k.googleSecret ? 'Saved. Type to replace' : 'starts with GOCSPX-', 'password', k.googleSecret ? 'Set' : 'Not set') +
+    fld('k-ms', 'Microsoft application (client) ID', 'looks like 00000000-0000-0000-0000-000000000000', 'text', src(k.microsoft)) +
+    `<div class="row"><button class="btn pri" data-a="saveKeys">Save keys</button>` +
+    (typedAny ? `<button class="btn dng" data-a="clearKeys">Remove saved keys</button>` : '') + `</div></div>` +
+    `<p class="note">Connect needs these once. They stay on this computer and are never part of a backup.</p>` +
+    `<details class="how" id="keyhelp"${F.helpOpen ? ' open' : ''}><summary>How do I get these keys?</summary>` +
+    `<b>Google Drive</b><ol>` +
+    `<li>Open <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a>, make a project, and turn on the <b>Google Drive API</b>.</li>` +
+    `<li>Set up the consent screen as <b>External</b>, add the scope <b>drive.appdata</b>, then press <b>Publish app</b> so it is "In production". Left in Testing, your sign-in stops working after 7 days.</li>` +
+    `<li>Create credentials, <b>OAuth client ID</b>, type <b>Desktop app</b>. Copy the client ID and the client secret into the boxes above.</li></ol>` +
+    `<b>OneDrive</b><ol>` +
+    `<li>Open <a href="https://entra.microsoft.com/" target="_blank" rel="noopener">entra.microsoft.com</a>, App registrations, New registration. Account type: personal Microsoft accounts.</li>` +
+    `<li>Add a platform, <b>Mobile and desktop applications</b>, with the address <b>http://localhost</b>. Under Authentication allow public client flows.</li>` +
+    `<li>API permissions (delegated): <b>Files.ReadWrite.AppFolder</b>, <b>User.Read</b>, <b>offline_access</b>. Copy the Application (client) ID into the box above.</li></ol></details>`;
+}
+
 function secBackup() {
   const b = S.backup, it = b.items, on = connected();
   let h = `<div class="card"><span class="badge">${on ? I.cloudOk : I.cloud}</span><div class="tx"><b>${on ? 'Backup is on' : 'Backup is off'}</b>` +
     `<div class="sub">${on ? esc(b.provider) + ' · ' + esc(b.account || '') + '<br>' + (b.last_backup ? 'Last backup ' + esc(b.last_backup) : 'No backup made yet') : 'Sign in to keep your data after an uninstall.'}</div></div>` +
     (on ? `<button class="btn pri" data-a="backup"${W.busy ? ' disabled' : ''}>${W.busy ? 'Backing up…' : 'Back up now'}</button>` : '') + `</div>`;
+  h += keysBlock();
   h += `<div class="gl">Account</div><div class="grp">${provRow('Google Drive', 'Not connected')}${provRow('OneDrive', 'Not connected')}</div>` +
     `<p class="note">Signing in opens your normal browser. Sign-in is all it takes to get a backup back later. There is no passphrase.</p>`;
   h += `<div class="gl">What to back up</div><div class="grp">` +
@@ -496,7 +574,7 @@ function render() {
   if (!S) return;
   applyTheme();
   const ae = document.activeElement;
-  const refocus = ae && (ae.id === 'q' || ae.id === 'flt') ? ae.id : null;
+  const refocus = ae && (ae.id === 'q' || ae.id === 'flt' || (ae.dataset && ae.dataset.keep)) ? ae.id : null;
   const page = { newtab: pageNewtab, settings: pageSettings, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
   app.innerHTML = page() + dialogHtml();
   if (refocus) {
@@ -527,6 +605,20 @@ function act(a, d) {
     case 'clearHist': post({ cmd: 'clearHistory' }); break;
     case 'rmBm': post({ cmd: 'removeBookmark', url: d.u }); break;
     case 'openDl': post({ cmd: 'openDownloads' }); break;
+    case 'homeNtp': F.homeCustom = false; F.homeurl = null; post({ cmd: 'setSetting', key: 'home_url', value: '' }); break;
+    case 'homeCustom': F.homeCustom = true; render(); { const el = $('#homeurl'); if (el) el.focus(); } break;
+    case 'saveKeys': {
+      const m = { cmd: 'setKeys' };
+      for (const [id, key] of [['k-gid', 'google_id'], ['k-gsec', 'google_secret'], ['k-ms', 'ms_id']]) {
+        const el = $('#' + id);
+        if (el && el.value.trim()) m[key] = el.value.trim();
+      }
+      if (Object.keys(m).length === 1) { toast('Type a key first.'); break; }
+      F['k-gid'] = F['k-gsec'] = F['k-ms'] = '';
+      post(m);
+      break;
+    }
+    case 'clearKeys': F['k-gid'] = F['k-gsec'] = F['k-ms'] = ''; post({ cmd: 'clearKeys' }); break;
     case 'checkUpdate': post({ cmd: 'checkUpdate' }); break;
     case 'downloadUpdate': post({ cmd: 'downloadUpdate' }); break;
     case 'restartUpdate': post({ cmd: 'restartUpdate' }); break;
@@ -564,11 +656,13 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.id === 'homeurl') { post({ cmd: 'setSetting', key: 'home_url', value: e.target.value }); return; }
   const s = e.target.closest('[data-ch]');
   if (!s) return;
-  if (s.dataset.ch === 'theme') post({ cmd: 'setSetting', key: 'theme', value: s.value });
-  else if (s.dataset.ch === 'engine') post({ cmd: 'setSetting', key: 'engine', value: s.value });
-  else if (s.dataset.ch === 'freq') post({ cmd: 'setFrequency', value: s.value });
+  const k = s.dataset.ch;
+  if (k === 'freq') post({ cmd: 'setFrequency', value: s.value });
+  else if (k === 'tab_position') post({ cmd: 'setSetting', key: 'vertical_tabs', value: s.value === 'vertical' });
+  else post({ cmd: 'setSetting', key: k, value: s.value });
 });
 
 document.addEventListener('submit', e => {
@@ -578,7 +672,12 @@ document.addEventListener('submit', e => {
   if (t) post({ cmd: 'search', text: t });
 });
 
+document.addEventListener('toggle', e => { if (e.target.id === 'keyhelp') F.helpOpen = e.target.open; }, true);
+
 document.addEventListener('input', e => {
+  if (e.target.dataset && e.target.dataset.keep) {
+    if (e.target.id === 'homeurl') { F.homeurl = e.target.value; F.homeCustom = true; } else F[e.target.id] = e.target.value;
+  }
   if (e.target.id === 'q') F.q = e.target.value;
   else if (e.target.id === 'flt') {
     F.f = e.target.value;

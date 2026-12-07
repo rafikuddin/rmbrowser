@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Search tabs</title>
+<style>
+:root{--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--hover:rgba(27,31,35,.08);--accent:#0b6e5f;--accent-fg:#fff;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09);--accent:#45c2aa;--accent-fg:#04201a}}
+:root[data-theme="dark"]{--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09);--accent:#45c2aa;--accent-fg:#04201a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--surface);color:var(--fg);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{border:0;background:transparent;cursor:pointer}
+[hidden]{display:none!important}
+.box{display:flex;flex-direction:column;height:100%;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.q{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.q input{flex:1;min-width:0;border:0;outline:0;background:transparent}
+.q svg{width:18px;height:18px;fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.list{flex:1;overflow:auto;padding:6px}
+.t{display:flex;align-items:center;gap:10px;min-height:46px;padding:4px 6px 4px 10px;border-radius:8px;cursor:pointer}
+.t:hover,.t.sel{background:var(--hover)}
+.t.on .tt{color:var(--accent)}
+.f{width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:grid;place-items:center;font-size:11px;font-weight:700;flex:none}
+.tx{flex:1;min-width:0}
+.tt,.sub{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tt{font-weight:500}
+.sub{color:var(--muted);font-size:12px}
+.x{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:var(--muted);flex:none}
+.x:hover{background:var(--hover);color:var(--fg)}
+.x svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.none{padding:24px 12px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="box" role="dialog" aria-label="Search tabs">
+  <div class="q">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+    <input id="q" placeholder="Search tabs" aria-label="Search tabs" autocomplete="off" spellcheck="false">
+  </div>
+  <div class="list" id="list" role="listbox"></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const post = m => window.ipc.postMessage(JSON.stringify(m));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+let tabs = Array.isArray(window.__TABS) ? window.__TABS : [];   // set by Rust before this page starts
+let sel = 0;
+
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, '') || u; } catch (_) { return u; } };
+const label = t => t.title || (t.url === 'about:newtab' ? 'New tab' : t.url);
+const shown = () => {
+  const q = $('#q').value.trim().toLowerCase();
+  return tabs.filter(t => !q || label(t).toLowerCase().includes(q) || String(t.url).toLowerCase().includes(q));
+};
+
+function draw() {
+  const rows = shown();
+  sel = Math.max(0, Math.min(sel, rows.length - 1));
+  $('#list').innerHTML = rows.length ? rows.map((t, i) =>
+    `<div class="t${t.active ? ' on' : ''}${i === sel ? ' sel' : ''}" role="option" aria-selected="${i === sel}" data-id="${t.id}">` +
+    `<span class="f">${t.private ? 'P' : esc(label(t)[0].toUpperCase())}</span>` +
+    `<span class="tx"><span class="tt">${esc(t.private ? 'Private: ' + label(t) : label(t))}</span><span class="sub">${esc(t.url === 'about:newtab' ? 'New tab' : hostOf(t.url))}</span></span>` +
+    `<button class="x" data-x="${t.id}" aria-label="Close tab">${X}</button></div>`).join('')
+    : '<div class="none">No tabs match.</div>';
+  const s = document.querySelector('.t.sel'); if (s) s.scrollIntoView({ block: 'nearest' });
+}
+
+// Rust calls this after a tab was closed from the list.
+window.__setTabs = list => { tabs = list || []; draw(); };
+
+document.addEventListener('click', e => {
+  const x = e.target.closest('[data-x]');
+  if (x) { post({ cmd: 'closeTab', id: +x.dataset.x }); return; }
+  const t = e.target.closest('[data-id]');
+  if (t) post({ cmd: 'selectTab', id: +t.dataset.id });
+});
+$('#q').addEventListener('input', () => { sel = 0; draw(); });
+document.addEventListener('keydown', e => {
+  const rows = shown();
+  if (e.key === 'Escape') post({ cmd: 'closeMenu' });
+  else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(rows.length - 1, sel + 1); draw(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
+  else if (e.key === 'Enter' && rows[sel]) post({ cmd: 'selectTab', id: rows[sel].id });
+});
+// Clicking anywhere else closes the list.
+window.addEventListener('blur', () => post({ cmd: 'closeMenu' }));
+
+const th = new URLSearchParams(location.hash.slice(1)).get('theme');
+if (th === 'Light') document.documentElement.dataset.theme = 'light';
+else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
+sel = Math.max(0, tabs.findIndex(t => t.active));
+draw();
+window.addEventListener('load', () => $('#q').focus());
+</script>
+</body>
+</html>
