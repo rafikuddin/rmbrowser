@@ -1,0 +1,283 @@
+package app.rmbrowser;
+
+import android.os.Build;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.Random;
+
+/**
+ * Everything the browser remembers, saved as state.json in the app's private folder.
+ * The shape is the same as the desktop program's state.json, so the pages (ui/pages.html) read it as it is.
+ */
+final class Store {
+    private static final int SETTINGS_VERSION = 2;
+
+    private final File file;
+    private final JSONObject root;
+
+    Store(File dir) {
+        file = new File(dir, "state.json");
+        JSONObject loaded = null;
+        try {
+            String text = read(file);
+            if (text != null) loaded = new JSONObject(text);
+        } catch (Exception e) {
+            loaded = null;
+        }
+        root = loaded != null ? loaded : new JSONObject();
+        fill();
+    }
+
+    // ------------------------------------------------------------ small helpers
+
+    static void put(JSONObject o, String key, Object value) {
+        try {
+            o.put(key, value);
+        } catch (JSONException e) {
+            // only happens for a NaN number, which is never stored here
+        }
+    }
+
+    private static String read(File f) throws IOException {
+        if (!f.isFile()) return null;
+        try (InputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    static String nowHuman() {
+        return new SimpleDateFormat("d MMM yyyy, h:mm a", Locale.ENGLISH).format(new Date());
+    }
+
+    private static void ensure(JSONObject o, String key, Object def) {
+        if (!o.has(key) || o.isNull(key) && def != JSONObject.NULL) put(o, key, def);
+    }
+
+    private static JSONObject obj(JSONObject parent, String key) {
+        JSONObject o = parent.optJSONObject(key);
+        if (o == null) {
+            o = new JSONObject();
+            put(parent, key, o);
+        }
+        return o;
+    }
+
+    private static JSONArray arr(JSONObject parent, String key) {
+        JSONArray a = parent.optJSONArray(key);
+        if (a == null) {
+            a = new JSONArray();
+            put(parent, key, a);
+        }
+        return a;
+    }
+
+    /** Adds whatever is missing, so older or empty files work. */
+    private void fill() {
+        if (root.optString("device_id", "").isEmpty()) {
+            put(root, "device_id", String.format(Locale.ROOT, "%08x", new Random().nextInt()));
+        }
+        if (root.optString("device_name", "").isEmpty()) {
+            put(root, "device_name", Build.MODEL == null || Build.MODEL.isEmpty() ? "This phone" : Build.MODEL);
+        }
+        arr(root, "bookmarks");
+        arr(root, "history");
+        arr(root, "downloads");
+        arr(root, "restore_tabs");
+        ensure(root, "restore_active", 0);
+
+        JSONObject s = obj(root, "settings");
+        ensure(s, "theme", "System");
+        ensure(s, "engine", "Google");
+        ensure(s, "bookmarks_bar", "always");
+        ensure(s, "https_only", true);
+        ensure(s, "block_trackers", true);
+        ensure(s, "show_home", true);
+        ensure(s, "home_url", "");
+        ensure(s, "show_sync_button", true);
+        ensure(s, "show_tab_search", true);
+        ensure(s, "vertical_tabs", false);
+        ensure(s, "ctrl_tab_recent", false);
+        ensure(s, "hover_cards", true);
+        ensure(s, "page_zoom", 100);
+        put(s, "version", SETTINGS_VERSION);
+        int zoom = s.optInt("page_zoom", 100);
+        put(s, "page_zoom", Math.max(25, Math.min(300, zoom)));
+
+        // Backup is not part of the Android app yet. The pages still expect these fields.
+        JSONObject b = obj(root, "backup");
+        ensure(b, "provider", JSONObject.NULL);
+        ensure(b, "account", JSONObject.NULL);
+        ensure(b, "last_backup", JSONObject.NULL);
+        ensure(b, "frequency", "Daily");
+        ensure(b, "wifi_only", true);
+        JSONObject items = obj(b, "items");
+        ensure(items, "bookmarks", true);
+        ensure(items, "history", false);
+        ensure(items, "tabs", true);
+        ensure(items, "settings", true);
+
+        JSONObject u = obj(root, "updates");
+        ensure(u, "auto", true);
+        ensure(u, "idle_restart", false);
+        ensure(u, "last_check", JSONObject.NULL);
+    }
+
+    // ------------------------------------------------------------ saving
+
+    void save() {
+        try {
+            File tmp = new File(file.getParentFile(), "state.json.tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(root.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (!tmp.renameTo(file)) {
+                // renaming over an existing file can fail on some systems: delete it first
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+                //noinspection ResultOfMethodCallIgnored
+                tmp.renameTo(file);
+            }
+        } catch (IOException e) {
+            // nothing sensible to do: the next change tries again
+        }
+    }
+
+    /** What the pages receive: the state, plus the sign-in key fields they expect (always "not set" here). */
+    JSONObject pageState() {
+        JSONObject copy;
+        try {
+            copy = new JSONObject(root.toString());
+        } catch (JSONException e) {
+            copy = new JSONObject();
+        }
+        JSONObject keys = new JSONObject();
+        put(keys, "google", "none");
+        put(keys, "googleSecret", false);
+        put(keys, "microsoft", "none");
+        put(copy, "keys", keys);
+        return copy;
+    }
+
+    // ------------------------------------------------------------ settings
+
+    JSONObject settings() {
+        return obj(root, "settings");
+    }
+
+    String setting(String key) {
+        return settings().optString(key, "");
+    }
+
+    boolean flag(String key) {
+        return settings().optBoolean(key, false);
+    }
+
+    int zoom() {
+        return Math.max(25, Math.min(300, settings().optInt("page_zoom", 100)));
+    }
+
+    // ------------------------------------------------------------ bookmarks
+
+    boolean isBookmarked(String url) {
+        JSONArray a = arr(root, "bookmarks");
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject b = a.optJSONObject(i);
+            if (b != null && url.equals(b.optString("url"))) return true;
+        }
+        return false;
+    }
+
+    void addBookmark(String title, String url) {
+        if (isBookmarked(url)) return;
+        JSONObject b = new JSONObject();
+        put(b, "title", title);
+        put(b, "url", url);
+        put(arr(root, "bookmarks"), b);
+    }
+
+    private static void put(JSONArray a, Object v) {
+        a.put(v);
+    }
+
+    void removeBookmark(String url) {
+        JSONArray old = arr(root, "bookmarks");
+        JSONArray kept = new JSONArray();
+        for (int i = 0; i < old.length(); i++) {
+            JSONObject b = old.optJSONObject(i);
+            if (b != null && !url.equals(b.optString("url"))) kept.put(b);
+        }
+        put(root, "bookmarks", kept);
+    }
+
+    // ------------------------------------------------------------ history
+
+    void pushHistory(String url, String title) {
+        JSONArray old = arr(root, "history");
+        JSONObject first = old.optJSONObject(0);
+        if (first != null && url.equals(first.optString("url"))) return;
+        JSONArray next = new JSONArray();
+        JSONObject item = new JSONObject();
+        put(item, "title", title);
+        put(item, "url", url);
+        put(item, "time", nowHuman());
+        next.put(item);
+        for (int i = 0; i < old.length() && next.length() < 500; i++) next.put(old.opt(i));
+        put(root, "history", next);
+    }
+
+    /** Fills in the page title once it is known, if the newest entry is for that address. */
+    void setHistoryTitle(String url, String title) {
+        if (title == null || title.isEmpty()) return;
+        JSONObject first = arr(root, "history").optJSONObject(0);
+        if (first != null && url.equals(first.optString("url"))) put(first, "title", title);
+    }
+
+    void clearHistory() {
+        put(root, "history", new JSONArray());
+    }
+
+    // ------------------------------------------------------------ downloads
+
+    void addDownload(String name) {
+        JSONArray old = arr(root, "downloads");
+        JSONArray next = new JSONArray();
+        JSONObject item = new JSONObject();
+        put(item, "name", name);
+        put(item, "time", nowHuman());
+        next.put(item);
+        for (int i = 0; i < old.length() && next.length() < 200; i++) next.put(old.opt(i));
+        put(root, "downloads", next);
+    }
+
+    // ------------------------------------------------------------ open tabs
+
+    void saveTabs(JSONArray urls, int active) {
+        put(root, "restore_tabs", urls);
+        put(root, "restore_active", active);
+    }
+
+    JSONArray savedTabs() {
+        return arr(root, "restore_tabs");
+    }
+
+    int savedActive() {
+        return root.optInt("restore_active", 0);
+    }
+}

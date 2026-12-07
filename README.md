@@ -4,7 +4,8 @@
 
 *Open source. Private. Secure.*
 
-A small multi-OS browser written in Rust. It uses the operating system's own web engine
+A small multi-OS browser. The computer versions are written in Rust; the Android version is a small Java app (see "Android" below).
+The computer versions use the operating system's own web engine
 (WebView2 on Windows, WebKit on macOS, WebKitGTK on Linux) through [`wry`](https://crates.io/crates/wry),
 with windows from [`tao`](https://crates.io/crates/tao).
 
@@ -30,6 +31,40 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
   - One backup file per device, kept in an app-only folder.
   - On a fresh install, sign in and choose which device's backup to restore.
   - What goes in: bookmarks, history, open tabs, settings (each can be switched off). No passwords.
+
+## Android
+
+The phone app lives in `android/` (Java, Gradle, no Rust). It is a separate program from the computer ones, but it shows
+the same pages: `ui/pages.html` is built into the app, so the new tab page, settings, history, bookmarks and downloads look and
+work the same. The GitHub build makes `RM-Browser-android-test.apk` (or `RM-Browser-android.apk` if you set the signing key).
+
+What it has: tabs (the number button), address bar (URL or search with the engine you chose), Home button, back and forward,
+bookmarks, history, downloads (through Android's download manager), share, file upload, full-screen video, dark mode,
+HTTPS-only for typed addresses, text size, and opening web links from other apps (you can pick it as the default browser).
+
+What it does not have yet: **cloud backup** (Google Drive and OneDrive need a different kind of sign-in key on Android),
+private tabs, vertical tabs, tab search, finding text in a page, picking a page's camera or location permission,
+self-updating (install the new `.apk` over the old one), and the "block trackers" option does nothing.
+
+Install: open the `.apk` on the phone (from **Releases**) and allow installing from that source when Android asks.
+**Updating:** a build made without your own key is signed with a throw-away key, so a newer build cannot be installed over it.
+Remove the old app first. That deletes its bookmarks and history, because the Android app has no backup yet. To make
+updates install over each other, make a key once and add four repository secrets
+(Settings, Secrets and variables, Actions): `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD`. Never put the key file in the repo (`.gitignore` already skips `*.jks`).
+Keep the key and its passwords safe: if you lose them you cannot ship an update over the installed app.
+
+To build it yourself: install Android Studio (or JDK 17 plus the Android SDK, platform 35), open the `android/` folder,
+and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/`.
+
+| Folder | What is in it |
+| --- | --- |
+| `android/app/src/main/java/app/rmbrowser/MainActivity.java` | the window: tabs, address bar, menu, downloads, messages from the pages |
+| `.../Store.java` | the saved data (`state.json`, same shape as the computer version) |
+| `.../Pages.java` | address rules, and serving the built-in pages from `https://app.localhost` |
+
+The pages talk to the app through `window.ipc.postMessage`, which exists only on `https://app.localhost` (Android
+`WebMessageListener`), so no website can send the app commands. The built-in pages are sent with a strict content security policy.
 
 ## Build
 
@@ -217,22 +252,13 @@ Things to know:
 - **The repository must be public.** The browser downloads without signing in, so a private repository gives
   "No published build was found".
 - To turn updates off for a build, build it without `RM_UPDATE_REPO` (that is what happens with a plain `cargo build`).
-- Android and iOS are not covered. Phones update through their own stores or by installing the new file.
+- Android does not update itself. Install the new `.apk` from Releases (see "Android").
 - The macOS swap and the Windows silent install have not been run on a real computer yet.
 
-### Mobile (Android and iOS)
+### iPhone
 
-The workflow already has Android and iOS jobs, but they skip with a notice until the mobile projects exist. A phone
-version needs real work first: wry draws one web view per window on phones, so the tab strip and the page
-cannot be separate web views like on a computer. The usual path is `cargo install cargo-mobile2`, then `cargo mobile init`
-with the wry template, which makes `gen/android` and `gen/apple`. Once those folders are in the repo the jobs build them.
-These two jobs have never been run.
-
-- **Android:** with no key set it builds a test APK that cannot be updated over another build. For a proper APK add four
-  repository secrets (Settings, Secrets and variables, Actions): `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
-  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Never put the key file in the repo.
-- **iOS:** the build is unsigned. An unsigned `.ipa` cannot be installed as it is. To run on an iPhone it has to be signed
-  with an Apple developer account, or re-signed with a tool such as Sideloadly.
+There is no iPhone version. An iPhone app needs its own Swift project, and an iPhone only installs apps signed with an
+Apple developer account (or re-signed with a tool such as Sideloadly, which needs a computer). The build does not try.
 
 ## Known limits
 
@@ -246,10 +272,20 @@ These two jobs have never been run.
 - "Block trackers" is saved but does nothing yet
 - HTTPS-only upgrades only addresses typed in the address bar
 - No password manager, so passwords are not backed up
-- Android, iOS and the BSDs are not wired up
+- There is no iPhone version, and the BSDs are not wired up
+- The Android app has no cloud backup, private tabs or self-update yet (see "Android")
 - Restoring merges bookmarks and history by address and replaces settings
 
 ## Unverified
+
+**Android:** the Java was checked with a compiler against stand-in copies of the Android classes, and its address rules and
+saved-data code were run in a test. It has not been built with the real Android build tools, installed or run on a phone.
+The pages were tested at phone width in a desktop browser with the same security policy. Most likely to need a small fix on
+the first build: a Gradle or Android Gradle Plugin setting (`android/app/build.gradle`), the `androidx.webkit` message
+listener (`addWebMessageListener`), the way the page's height and the keyboard are handled with the system bars, and the
+download manager. If the red Android job shows an error, send the text.
+
+**Computer versions:**
 
 These are the calls most likely to need a small change when you first build, because their exact
 shape depends on the `wry` / `tao` version:

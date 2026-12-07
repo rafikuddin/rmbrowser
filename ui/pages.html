@@ -329,6 +329,11 @@ const OK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy=
 
 // The Edge-style "About" card: version, update status, one button, two switches.
 function updateCard() {
+  if (isAndroid()) {
+    return `<div class="ucard"><div class="uhead"><img class="logo s" src="/logo.png" alt="" width="32" height="32"><b>RM Browser</b></div>` +
+      `<div class="urow"><div class="tx"><div>Version ${esc((U && U.version) || '')}${U && U.build ? ' (build ' + U.build + ')' : ''}</div>` +
+      `<div class="sub">To update, install the newer file from the project's Releases page on GitHub.</div></div></div></div>`;
+  }
   if (!U) return '';
   const i = U.info || {}, st = i.status || 'idle';
   const last = S.updates && S.updates.last_check;
@@ -375,6 +380,14 @@ function updateCard() {
 }
 
 function aboutBlock() {
+  if (isAndroid()) {
+    return updateCard() +
+      `<div class="gl">About</div><div class="grp">` +
+      `<div class="row"><div class="tx">Page engine</div><span class="sub">Android System WebView</span></div>` +
+      `<div class="row"><div class="tx">This device</div><span class="sub">${esc(S.device_name)} · ${esc(osName(OS))}</span></div></div>` +
+      `<div class="gl">Backup</div><div class="grp"><div class="row"><div class="tx">Not on Android yet<div class="sub">Backup to Google Drive or OneDrive works in the desktop app. The phone app does not have it yet.</div></div></div></div>` +
+      `<div class="gl">Where things are</div><div class="grp"><div class="row"><div class="tx">Bookmarks, history, downloads and settings are in the ⋮ menu at the top right.</div></div></div>`;
+  }
   return updateCard() +
     `<div class="gl">About</div><div class="grp">` +
     `<div class="row"><div class="tx">Built with</div><span class="sub">Rust, tao and wry</span></div>` +
@@ -398,10 +411,13 @@ function pageWelcome() {
 }
 
 // ---------------------------------------------------------------- settings
-const SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['privacy', 'Privacy'], ['downloads', 'Downloads'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
+const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['privacy', 'Privacy'], ['downloads', 'Downloads'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
+// The phone app has no backup yet, so it has no Backup and Sync section.
+const isAndroid = () => OS === 'android';
+const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && s[0] === 'backup'));
 const section = () => {
   const h = (location.hash || '').slice(1);
-  return SECTIONS.some(s => s[0] === h) ? h : 'appearance';
+  return sections().some(s => s[0] === h) ? h : 'appearance';
 };
 
 const ZOOMS = [['50', '50%'], ['75', '75%'], ['80', '80%'], ['90', '90%'], ['100', '100%'], ['110', '110%'], ['125', '125%'], ['150', '150%'], ['175', '175%'], ['200', '200%']];
@@ -417,6 +433,15 @@ function homeRows() {
 
 function secAppearance() {
   const s = S.settings;
+  if (isAndroid()) {
+    // Only what the phone app has: theme, a Home button, and text size.
+    return `<div class="gl">Theme</div><div class="grp">${selectKV('theme', s.theme, [['System', 'System'], ['Light', 'Light'], ['Dark', 'Dark']], 'Mode', 'System follows your phone.')}</div>` +
+      `<div class="gl">Toolbar</div><div class="grp">` +
+      toggle('tog', 'show_home', s.show_home, 'Show home button', 'A Home button in the address bar.') +
+      (s.show_home ? homeRows() : '') + `</div>` +
+      `<div class="gl">Pages</div><div class="grp">` +
+      selectKV('page_zoom', String(s.page_zoom), ZOOMS, 'Text size', 'For every page. Websites that set their own size may ignore it.') + `</div>`;
+  }
   return `<div class="gl">Theme</div><div class="grp">${selectKV('theme', s.theme, [['System', 'System'], ['Light', 'Light'], ['Dark', 'Dark']], 'Mode', 'System follows your computer.')}</div>` +
     `<div class="gl">Toolbar</div><div class="grp">` +
     toggle('tog', 'show_home', s.show_home, 'Show home button', 'A Home button next to Reload.') +
@@ -512,8 +537,8 @@ function pageSettings() {
   const sec = section();
   const body = { appearance: secAppearance, search: secSearch, privacy: secPrivacy, downloads: secDownloads, backup: secBackup, about: aboutBlock }[sec]();
   return `<div class="set"><nav class="snav" aria-label="Settings sections">` +
-    SECTIONS.map(s => `<button data-a="sec" data-s="${s[0]}"${s[0] === sec ? ' aria-current="true"' : ''}>${s[1]}</button>`).join('') +
-    `</nav><main><h1>${SECTIONS.find(s => s[0] === sec)[1]}</h1>${body}</main></div>`;
+    sections().map(s => `<button data-a="sec" data-s="${s[0]}"${s[0] === sec ? ' aria-current="true"' : ''}>${s[1]}</button>`).join('') +
+    `</nav><main><h1>${sections().find(s => s[0] === sec)[1]}</h1>${body}</main></div>`;
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -583,7 +608,7 @@ function render() {
   } else if (W.step && W.step !== lastStep) {
     const f = $('.dlg [data-a]');
     if (f) f.focus();
-  } else if (!W.step && route === 'newtab' && lastStep === null && !render.once) {
+  } else if (!W.step && route === 'newtab' && lastStep === null && !render.once && !isAndroid()) {
     const q = $('#q'); if (q) q.focus();
   }
   render.once = true;

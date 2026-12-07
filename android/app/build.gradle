@@ -1,0 +1,72 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The version comes from the same Cargo.toml the desktop program uses, so both always match.
+def readVersion() {
+    def f = file('../../Cargo.toml')
+    if (f.exists()) {
+        def m = (f.text =~ /(?m)^version\s*=\s*"([^"]+)"/)
+        if (m.find()) return m.group(1)
+    }
+    return '0.1.0'
+}
+
+// The GitHub run number, so every build is newer than the one before it (needed to install over it).
+def runNumber = (System.getenv('RM_BUILD') ?: '1').trim()
+
+android {
+    namespace 'app.rmbrowser'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'app.rmbrowser'
+        minSdk 29
+        targetSdk 35
+        versionCode (runNumber.isInteger() ? runNumber.toInteger() : 1)
+        versionName readVersion()
+    }
+
+    // Your own signing key (made from the four GitHub secrets) when there is one. Without it the build is
+    // signed with a throw-away test key: it installs fine, but a later build cannot be installed over it.
+    signingConfigs {
+        release {
+            def ks = System.getenv('RM_KEYSTORE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('RM_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('RM_KEY_ALIAS')
+                keyPassword System.getenv('RM_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig (System.getenv('RM_KEYSTORE') ? signingConfigs.release : signingConfigs.debug)
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // The pages the browser draws itself (new tab, settings, history...) are the same file the desktop
+    // program uses: ../ui/pages.html.
+    sourceSets {
+        main {
+            assets.srcDir '../../ui'
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}
