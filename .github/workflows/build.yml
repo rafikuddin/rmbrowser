@@ -36,6 +36,12 @@ env:
   # Baked into the program, so it knows its own build number and which repo to ask for updates.
   RM_BUILD: ${{ github.run_number }}
   RM_UPDATE_REPO: ${{ github.repository }}
+  # Optional: sign-in keys for Google Drive and OneDrive. Add them under Settings, Secrets and variables, Actions
+  # (names exactly as below) and every build has them built in. An empty or missing secret is fine: the keys can
+  # also be typed in the app (Settings, Backup and Sync, Sign-in keys).
+  RM_GOOGLE_CLIENT_ID: ${{ secrets.RM_GOOGLE_CLIENT_ID }}
+  RM_GOOGLE_CLIENT_SECRET: ${{ secrets.RM_GOOGLE_CLIENT_SECRET }}
+  RM_MS_CLIENT_ID: ${{ secrets.RM_MS_CLIENT_ID }}
 
 jobs:
   # ------------------------------------------------------------------ Windows
