@@ -89,6 +89,16 @@ h2{margin:0}
 .brand{display:flex;align-items:center;gap:16px;margin-bottom:8px}
 .brand h1{margin:0 0 2px}
 .scrim.plain{padding:24px 16px}
+.ucard{border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:0 0 12px}
+.uhead{display:flex;align-items:center;gap:10px;margin-bottom:14px;font-size:16px}
+.urow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.urow .tx{flex:1;min-width:180px}
+.uic{width:22px;display:grid;place-items:center;flex:none}
+.uic:empty{display:none}
+.uic svg{width:22px;height:22px}
+.logo.s{width:32px;height:32px}
+.pill.gray{background:var(--hover);color:var(--muted);font-weight:500;margin-left:6px}
+.prog.det i{animation:none;margin-left:0}
 .nm{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .empty{display:flex;flex-direction:column;align-items:center;gap:4px;padding:40px 16px;text-align:center}
 .xb{width:36px;height:36px;border:0;border-radius:50%;background:transparent;display:grid;place-items:center;flex:none;color:var(--muted)}
@@ -140,6 +150,7 @@ function toast(msg) {
 
 // ---------------------------------------------------------------- state
 let S = null;      // the browser's state, pushed from Rust
+let U = null;      // update info, pushed with it
 let OS = '';
 const F = { q: '', f: '' };   // text typed into the search and filter boxes
 // W drives the sign-in / restore dialogs.
@@ -162,7 +173,7 @@ function applyTheme() {
 window.__recv = m => {
   switch (m.type) {
     case 'state':
-      S = m.state; OS = m.os || '';
+      S = m.state; OS = m.os || ''; U = m.update || null;
       if (W.busy) { W.busy = false; clearTimeout(busyTimer); }
       render();
       break;
@@ -284,8 +295,57 @@ function pageDownloads() {
   return `<div class="pg"><div class="head"><h1>Downloads</h1><button class="btn" data-a="openDl">Open Downloads folder</button></div>${rows}</div>`;
 }
 
-function pageHelp() {
-  return `<div class="pg"><div class="brand"><img class="logo" src="/logo.png" alt="" width="64" height="64"><div><h1>RM Browser</h1><div class="mut">Open source. Private. Secure.</div></div></div>` +
+const OK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/><path d="M7.5 12.5l3 3 6-6.5" stroke="var(--surface)"/></svg>';
+
+// The Edge-style "About" card: version, update status, one button, two switches.
+function updateCard() {
+  if (!U) return '';
+  const i = U.info || {}, st = i.status || 'idle';
+  const last = S.updates && S.updates.last_check;
+  const ver = `Version ${esc(U.version)}${U.build ? ' (build ' + U.build + ')' : ''} (${esc(U.arch)})`;
+  const indet = '<span class="prog" role="progressbar" aria-label="Working"><i></i></span>';
+  let icon = '', line = '', sub = '', btn = '', bar = '';
+  switch (st) {
+    case 'checking':
+      line = 'Checking for updates…'; bar = indet; break;
+    case 'downloading':
+      line = 'Downloading update' + (i.percent ? ' ' + i.percent + '%' : '…');
+      bar = i.percent ? `<span class="prog det" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${i.percent}"><i style="width:${i.percent}%"></i></span>` : indet;
+      break;
+    case 'ready':
+      icon = OK_ICON; line = 'To finish updating, restart RM Browser.';
+      btn = '<button class="btn" data-a="restartUpdate">Restart</button>'; break;
+    case 'available':
+      line = `Version ${esc(i.version)} is available.`;
+      btn = `<button class="btn" data-a="downloadUpdate">${i.manual ? 'Download' : 'Download and install'}</button>`; break;
+    case 'error':
+      line = "Couldn't check for updates."; sub = esc(i.message);
+      btn = '<button class="btn" data-a="checkUpdate">Try again</button>'; break;
+    case 'off':
+      line = 'Updates are off in this build.'; sub = 'Builds made on GitHub check for updates by themselves.'; break;
+    case 'up_to_date':
+      icon = OK_ICON; line = 'RM Browser is up to date.'; sub = last ? 'Last checked ' + esc(last) : '';
+      btn = '<button class="btn" data-a="checkUpdate">Check for updates</button>'; break;
+    default:
+      line = 'Check whether a newer version is out.'; sub = last ? 'Last checked ' + esc(last) : '';
+      btn = '<button class="btn" data-a="checkUpdate">Check for updates</button>';
+  }
+  let opts = '';
+  if (U.enabled) {
+    opts += toggle('updAuto', 'auto', S.updates.auto, 'Download updates automatically', 'Looks about every 6 hours and downloads in the background. You choose when to restart.');
+    if (U.self) {
+      opts += `<div class="row"><div class="tx"><div>Restart to update on idle <span class="pill gray">Preview</span></div>` +
+        `<div class="sub">Automatically restart RM Browser to finish an update while you are away. Your tabs come back.</div></div>` +
+        `<button class="sw" role="switch" aria-checked="${!!S.updates.idle_restart}" aria-label="Restart to update on idle" data-a="updIdle"><i></i></button></div>`;
+    }
+  }
+  return `<div class="ucard"><div class="uhead"><img class="logo s" src="/logo.png" alt="" width="32" height="32"><b>RM Browser</b></div>` +
+    `<div class="urow"><span class="uic">${icon}</span><div class="tx"><div>${line}</div>${sub ? `<div class="sub">${sub}</div>` : ''}<div class="sub">${ver}</div></div>${btn}</div>${bar}</div>` +
+    (opts ? `<div class="grp">${opts}</div>` : '');
+}
+
+function aboutBlock() {
+  return updateCard() +
     `<div class="gl">About</div><div class="grp">` +
     `<div class="row"><div class="tx">Built with</div><span class="sub">Rust, tao and wry</span></div>` +
     `<div class="row"><div class="tx">Page engine</div><span class="sub">${esc(OS === 'windows' ? 'WebView2' : OS === 'macos' ? 'WebKit' : 'WebKitGTK')}</span></div>` +
@@ -294,8 +354,12 @@ function pageHelp() {
     `<div class="row"><div class="tx">Where it goes<div class="sub">An app-only folder in your own Google Drive or OneDrive. It is not shared with anyone.</div></div></div>` +
     `<div class="row"><div class="tx">How you get it back<div class="sub">Sign in to the same account on a new install. No passphrase. If several devices saved a backup, you pick one.</div></div></div>` +
     `<div class="row"><div class="tx">What is left out<div class="sub">Passwords. This browser has no password manager yet.</div></div></div></div>` +
-    `<div class="gl">Where things are</div><div class="grp"><div class="row"><div class="tx">Bookmarks, history, downloads and settings are all in the ⋮ menu at the top right.</div></div></div>` +
-    `</div>`;
+    `<div class="gl">Where things are</div><div class="grp"><div class="row"><div class="tx">Bookmarks, history, downloads and settings are all in the ⋮ menu at the top right.</div></div></div>`;
+}
+
+function pageHelp() {
+  return `<div class="pg"><div class="brand"><img class="logo" src="/logo.png" alt="" width="64" height="64"><div><h1>RM Browser</h1><div class="mut">Open source. Private. Secure.</div></div></div>` +
+    aboutBlock() + `</div>`;
 }
 
 function pageWelcome() {
@@ -304,7 +368,7 @@ function pageWelcome() {
 }
 
 // ---------------------------------------------------------------- settings
-const SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['privacy', 'Privacy'], ['downloads', 'Downloads'], ['backup', 'Backup and Sync']];
+const SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['privacy', 'Privacy'], ['downloads', 'Downloads'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
 const section = () => {
   const h = (location.hash || '').slice(1);
   return SECTIONS.some(s => s[0] === h) ? h : 'appearance';
@@ -368,7 +432,7 @@ function secBackup() {
 
 function pageSettings() {
   const sec = section();
-  const body = { appearance: secAppearance, search: secSearch, privacy: secPrivacy, downloads: secDownloads, backup: secBackup }[sec]();
+  const body = { appearance: secAppearance, search: secSearch, privacy: secPrivacy, downloads: secDownloads, backup: secBackup, about: aboutBlock }[sec]();
   return `<div class="set"><nav class="snav" aria-label="Settings sections">` +
     SECTIONS.map(s => `<button data-a="sec" data-s="${s[0]}"${s[0] === sec ? ' aria-current="true"' : ''}>${s[1]}</button>`).join('') +
     `</nav><main><h1>${SECTIONS.find(s => s[0] === sec)[1]}</h1>${body}</main></div>`;
@@ -463,6 +527,11 @@ function act(a, d) {
     case 'clearHist': post({ cmd: 'clearHistory' }); break;
     case 'rmBm': post({ cmd: 'removeBookmark', url: d.u }); break;
     case 'openDl': post({ cmd: 'openDownloads' }); break;
+    case 'checkUpdate': post({ cmd: 'checkUpdate' }); break;
+    case 'downloadUpdate': post({ cmd: 'downloadUpdate' }); break;
+    case 'restartUpdate': post({ cmd: 'restartUpdate' }); break;
+    case 'updAuto': post({ cmd: 'setUpdateAuto', value: !S.updates.auto }); break;
+    case 'updIdle': post({ cmd: 'setUpdateIdle', value: !S.updates.idle_restart }); break;
     case 'backup':
       W.busy = true; clearTimeout(busyTimer); busyTimer = setTimeout(() => { W.busy = false; render(); }, 60000);
       post({ cmd: 'backupNow' }); render(); break;

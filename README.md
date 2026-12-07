@@ -17,6 +17,8 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
 - Tabs, private tabs, address bar (URL, domain or search), back, forward, reload
 - Star to bookmark, bookmarks bar, history, downloads list
 - Menu with zoom and print
+- **Updates itself** like Edge: checks GitHub in the background, downloads the new build, then shows
+  "Restart to finish updating" (see "Updates" below)
 - Settings: theme, search engine (DuckDuckGo, Bing, Ecosia), bookmarks bar, HTTPS-only for typed addresses
 - **Backup to Google Drive or OneDrive**
   - Sign in with the account. No passphrase.
@@ -92,25 +94,29 @@ src/main.rs      window and event loop
 src/browser.rs   tabs, layout, menu, IPC between the pages and Rust
 src/state.rs     saved data (JSON)
 src/oauth.rs     sign-in in the system browser (PKCE, loopback), token refresh
+src/update.rs    looks for a newer build on GitHub, downloads and checks it, starts the install
 src/cloud.rs     upload, list, download, delete backups (Drive and OneDrive)
 ui/chrome.html   tab strip, address bar, bookmarks bar
 ui/menu.html     the menu popup
 ui/pages.html    new tab, settings, history, bookmarks, downloads, help, welcome
 assets/          logo files (see below)
 build.rs         Windows icon for the .exe
-packaging/       macOS Info.plist and Linux .desktop file used by the GitHub build
+packaging/       Windows installer script (Inno Setup), macOS Info.plist, Linux .desktop file, used by the GitHub build
 ```
 
-Each tab is its own web view. The tab strip and menu are two more web views drawn on top. Internal pages are
-served from `app://localhost/...` (`http://app.localhost/...` on Windows) and talk to Rust with
-`window.ipc.postMessage`. Only those pages are allowed to send commands.
+Each tab is its own web view, and the tab strip is one more. The menu is a small web view that is created each time you
+open it, after the tab views, so it always sits on top of the page (a menu made once at the start ends up hidden behind
+the page views that are made later). It closes when you click the page, the tab strip or another window, or press Esc.
+Internal pages are served from `app://localhost/...` (`http://app.localhost/...` on Windows) and talk to Rust with
+`window.ipc.postMessage`. Only those pages are allowed to send commands. The one exception is a web page telling the
+menu to close, which can send exactly `{"cmd":"dismissMenu"}` and nothing else.
 
 ## Logo and icons
 
 | File | Used for |
 | --- | --- |
 | `assets/rm-browser.png` | 512 px shield, transparent background. Use it for a Linux `.desktop` file or a macOS `.icns` |
-| `assets/icon.ico` | Windows `.exe` icon (16 to 256 px). Not wired into the build yet, see below |
+| `assets/icon.ico` | Windows `.exe` icon (16 to 256 px), also the installer icon |
 | `assets/icon-128.rgba` | Raw pixels for the window and taskbar icon, loaded in `src/main.rs` |
 | `assets/mark-256.png` | Shown on the new tab, welcome and help pages, served at `/logo.png` |
 | `assets/logo-original.png` | The full logo as you supplied it, with the wordmark and tagline |
@@ -141,19 +147,56 @@ When the build finishes (about 10 to 20 minutes the first time) open **Releases,
 
 | File | For |
 | --- | --- |
-| `RM-Browser-windows-x64.zip` | Windows 10/11. Unzip and run `rm-browser.exe`. Needs the WebView2 runtime (built into Windows 11) |
+| `RM-Browser-Setup.exe` | Windows 10/11. A normal installer: no administrator prompt, installs for you, adds a Start menu entry and an entry in Settings, Apps. Needs the WebView2 runtime (built into Windows 11) |
 | `RM-Browser-macos-universal.zip` | macOS 11+, Apple silicon and Intel. Not notarized, so the first time right-click the app and choose Open |
 | `RM-Browser-linux-amd64.deb` | Debian, Ubuntu, Mint: `sudo apt install ./RM-Browser-linux-amd64.deb` |
 | `RM-Browser-linux-x64.tar.gz` | Other Linux: unpack into `/usr/local` or run the program inside |
+| `update.json` | The list the browser reads to find updates. Not for you to download |
 
-For a numbered version, push a tag such as `v0.1.0`. The build then makes a release with that name.
+For a numbered version, push a tag such as `v0.1.0`. The build then makes a release with that name too.
 Run it by hand any time from **Actions, Build RM Browser, Run workflow**.
+
+The Windows installer is not signed, so the first time you open a downloaded copy Windows SmartScreen may say
+"Windows protected your PC". Choose **More info, Run anyway**. (Updates the browser downloads itself do not show this.)
+Uninstalling leaves your bookmarks and settings in your user data folder on purpose, so a reinstall or a cloud restore brings them back.
 
 If Apply Update says it has no permission to push, open **Settings, Actions, General, Workflow permissions** and choose
 **Read and write permissions**.
 
 The first run is also the first real compile of this code, so expect it to fail once or twice. Open the red job, copy the
 error text and send it over.
+
+## Updates
+
+The release called **latest** is the update channel. Every build replaces it, and it holds `update.json` with the build
+number and a SHA-256 for each file. The GitHub build also bakes its own build number and repository name into the
+program, so an installed copy knows what to ask for. A copy built by hand (`cargo build`) has neither and says so.
+
+What the browser does:
+
+- Checks about every 6 hours (first check 20 seconds after it starts), and when you press **Check for updates**
+  under Settings, **About RM Browser**.
+- With **Download updates automatically** on (the default), it downloads a newer build quietly and checks the SHA-256.
+  A file that does not match is deleted.
+- A dot on the menu button and **Restart to finish updating** in the menu tell you it is ready. Your open tabs are
+  saved and opened again after the restart.
+- **Restart to update on idle** (off by default): when the window is not in focus and untouched for 10 minutes, it restarts by itself.
+
+How each system installs it:
+
+| System | What happens |
+| --- | --- |
+| Windows | Runs `RM-Browser-Setup.exe` silently (`/VERYSILENT`). It replaces the files in place and starts the browser again |
+| macOS | Swaps the `.app` for the new one and opens it. The old one is put back if anything fails. Needs the app in a folder you can write to (Applications is fine) |
+| Linux | A `.deb` is installed by the system, so the browser cannot replace itself. The About page shows a download link instead |
+
+Things to know:
+
+- **The repository must be public.** The browser downloads without signing in, so a private repository gives
+  "No published build was found".
+- To turn updates off for a build, build it without `RM_UPDATE_REPO` (that is what happens with a plain `cargo build`).
+- Android and iOS are not covered. Phones update through their own stores or by installing the new file.
+- The macOS swap and the Windows silent install have not been run on a real computer yet.
 
 ### Mobile (Android and iOS)
 
@@ -172,6 +215,7 @@ These two jobs have never been run.
 ## Known limits
 
 - Not compiled or run yet (see below)
+- Updates are one channel (the newest build), with no "stable" and "beta" choice and no way to go back to an older build
 - No find-in-page, no share, no desktop-site switch
 - Back and Forward buttons are always enabled
 - Backup frequency and "Wi-Fi only" are saved but nothing schedules backups yet. Use **Back up now**
@@ -192,5 +236,8 @@ shape depends on the `wry` / `tao` version:
 - `with_new_window_req_handler`, `with_download_started_handler`, `with_on_page_load_handler`, `with_document_title_changed_handler`
 - `tao` user events (`EventLoopBuilder::with_user_event`, `EventLoopProxy::send_event`)
 - `keyring` 3.x feature names
+- Updates: `ureq` 2 `AgentBuilder` timeouts, `Response::header` and `into_reader`, `CommandExt::creation_flags` on Windows
+- The menu fix itself (a menu web view made on open, on top of the tab views) was worked out from how Windows and macOS stack
+  child web views, not tested on a real window. If the menu still does not show, say which system and what happens
 
 `Cargo.toml` pins `tao 0.37` and `wry 0.56`. If a method is missing, check its docs on docs.rs for that version.

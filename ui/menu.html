@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <title>Menu</title>
 <style>
-:root{--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--hover:rgba(27,31,35,.08);color-scheme:light dark}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09)}}
-:root[data-theme="dark"]{--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09)}
+:root{--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--hover:rgba(27,31,35,.08);--accent:#0b6e5f;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09);--accent:#45c2aa}}
+:root[data-theme="dark"]{--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09);--accent:#45c2aa}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--surface);color:var(--fg);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
 .m{height:100%;padding:6px;border:1px solid var(--line);border-radius:12px;overflow:auto}
 button{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer}
+[hidden]{display:none!important}
+.i.upd{color:var(--accent);font-weight:600}
 .i{display:flex;align-items:center;width:100%;min-height:36px;padding:0 10px;border-radius:8px;text-align:left}
 .i:hover,.i:focus-visible{background:var(--hover);outline:0}
 .i .k{margin-left:auto;color:var(--muted);font-size:12px}
@@ -24,6 +26,8 @@ button{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer
 </head>
 <body>
 <div class="m" role="menu">
+  <button class="i upd" id="upd" role="menuitem" data-i="restartUpdate" hidden>Restart to finish updating</button>
+  <div class="s" id="updsep" hidden></div>
   <button class="i" role="menuitem" data-i="newTab">New tab</button>
   <button class="i" role="menuitem" data-i="newPrivate">New private tab</button>
   <button class="i" role="menuitem" data-i="newWindow">New window</button>
@@ -49,10 +53,18 @@ document.addEventListener('click', e => {
 // Leaving the menu (a click on the page or the toolbar) closes it.
 window.addEventListener('blur', () => post({ cmd: 'closeMenu' }));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') post({ cmd: 'closeMenu' }); });
-// Rust calls these.
+// Rust calls this while the menu is open (the zoom buttons).
 window.__zoom = n => { document.getElementById('zv').textContent = n + '%'; };
-window.__sync = on => { document.getElementById('sync').textContent = on ? 'On' : 'Off'; };
-window.__theme = t => { if (t === 'Light') document.documentElement.dataset.theme = 'light'; else if (t === 'Dark') document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme; };
+
+// The menu is built fresh each time it opens, so Rust passes the current values in the address.
+const q = new URLSearchParams(location.hash.slice(1));
+document.getElementById('zv').textContent = (q.get('zoom') || '100') + '%';
+document.getElementById('sync').textContent = q.get('sync') === '1' ? 'On' : 'Off';
+const th = q.get('theme');
+if (th === 'Light') document.documentElement.dataset.theme = 'light';
+else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
+if (q.get('upd') === '1') { document.getElementById('upd').hidden = false; document.getElementById('updsep').hidden = false; }
+window.addEventListener('load', () => { const f = document.querySelector('.i:not([hidden])'); if (f) f.focus(); });
 </script>
 </body>
 </html>

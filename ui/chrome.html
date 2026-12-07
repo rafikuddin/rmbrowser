@@ -24,7 +24,8 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .x:hover,.ib:hover:not(:disabled){background:var(--hover)}
 .plus{width:28px;height:28px;margin-bottom:3px;flex:none}
 .bar{display:flex;align-items:center;gap:4px;height:48px;padding:0 8px;background:var(--surface)}
-.ib{width:36px;height:36px;flex:none}
+.ib{width:36px;height:36px;flex:none;position:relative}
+.ib.upd::after{content:"";position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;background:var(--accent);border:2px solid var(--surface)}
 .ib.on svg{fill:var(--accent);stroke:var(--accent)}
 .addr{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:36px;margin:0 4px;padding:0 4px 0 12px;border:1px solid transparent;border-radius:18px;background:var(--bg)}
 .addr:focus-within{border-color:var(--accent);background:var(--surface)}
@@ -52,7 +53,7 @@ body.pv .tab.on{background:var(--incog);color:var(--incog-fg)}
     <button type="button" class="ib" data-c="star" id="star" aria-label="Bookmark this page"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg></button>
   </form>
   <button class="ib" data-c="sync" id="sync" aria-label="Backup and Sync"><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.2A4.5 4.5 0 0117 18z"/><path id="syncOk" d="M9.5 13l2 2 3.5-3.5"/></svg></button>
-  <button class="ib" data-c="menu" aria-label="Menu" aria-haspopup="menu"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg></button>
+  <button class="ib" data-c="menu" id="menuBtn" aria-label="Menu" aria-haspopup="menu"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg></button>
 </div>
 <div class="bm" id="bm"></div>
 <script>
@@ -80,12 +81,16 @@ window.__state = s => {
   $('#star').hidden = s.internal;
   $('#syncOk').style.display = s.sync ? '' : 'none';
   $('#sync').title = s.sync ? 'Backup is on' : 'Backup is off';
+  $('#menuBtn').classList.toggle('upd', !!s.update);
+  $('#menuBtn').title = s.update ? 'Update ready. Open the menu to restart.' : 'Menu';
   document.body.style.setProperty('--bmh', s.showBar ? '32px' : '0px');
   $('#bm').style.display = s.showBar ? '' : 'none';
   $('#bm').innerHTML = s.bookmarks.map(b =>
     `<button data-go="${esc(b.url)}"><span class="f">${esc((b.title || b.url)[0].toUpperCase())}</span>${esc(b.title || b.url)}</button>`).join('');
 };
 
+// Any press in the toolbar closes an open menu (the menu is a separate view, so it cannot tell by itself).
+document.addEventListener('pointerdown', () => post({ cmd: 'dismiss' }), true);
 document.addEventListener('click', e => {
   const c = e.target.closest('[data-c]'); if (c) return post({ cmd: c.dataset.c });
   const x = e.target.closest('[data-close]'); if (x) return post({ cmd: 'close', id: +x.dataset.close });

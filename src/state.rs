@@ -83,6 +83,20 @@ impl Default for BackupCfg {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct UpdateCfg {
+    pub auto: bool,         // download new versions in the background
+    pub idle_restart: bool, // restart by itself to finish an update while you are away
+    pub last_check: Option<String>,
+}
+
+impl Default for UpdateCfg {
+    fn default() -> Self {
+        Self { auto: true, idle_restart: false, last_check: None }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct State {
@@ -93,6 +107,9 @@ pub struct State {
     pub downloads: Vec<DownloadItem>,
     pub settings: Settings,
     pub backup: BackupCfg,
+    pub updates: UpdateCfg,
+    /// Tabs to open again on the next start (set just before a restart to finish an update).
+    pub restore_tabs: Vec<String>,
 }
 
 fn path() -> PathBuf {

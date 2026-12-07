@@ -4,10 +4,15 @@ use crate::{
     cloud::{self, Payload},
     oauth::{self, Provider},
     state::{now_human, now_iso, DownloadItem, State},
+    update::{self, Status},
     UserEvent,
 };
 use serde_json::{json, Value};
-use std::{borrow::Cow, path::PathBuf, time::Instant};
+use std::{
+    borrow::Cow,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{
     dpi::{LogicalPosition, LogicalSize},
@@ -19,6 +24,10 @@ const CHROME_HTML: &str = include_str!("../ui/chrome.html");
 const MENU_HTML: &str = include_str!("../ui/menu.html");
 const PAGES_HTML: &str = include_str!("../ui/pages.html");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
+
+/// Any web page may send this one message (a click anywhere closes the menu). Nothing else is accepted from outside.
+const DISMISS: &str = r#"{"cmd":"dismissMenu"}"#;
+const DISMISS_JS: &str = r#"window.addEventListener('pointerdown',function(){try{window.ipc.postMessage('{"cmd":"dismissMenu"}')}catch(e){}},true);"#;
 
 const TAB_H: f64 = 40.0;
 const BAR_H: f64 = 48.0;
@@ -130,15 +139,23 @@ struct Tab {
 pub struct Browser {
     tabs: Vec<Tab>,
     chrome: WebView,
-    menu: WebView,
+    /// Only exists while the menu is open (see open_menu).
+    menu: Option<WebView>,
     window: Window,
     surface: Surface,
     proxy: EventLoopProxy<UserEvent>,
     state: State,
     active: u32,
     next_id: u32,
-    menu_open: bool,
     menu_closed: Option<Instant>,
+    update: Status,
+    found: Option<update::Found>,
+    ready: Option<PathBuf>,
+    busy: bool,
+    last_checked: Option<Instant>,
+    last_active: Instant,
+    focused: bool,
+    quit: bool,
 }
 
 impl Browser {
@@ -163,37 +180,49 @@ impl Browser {
             &surface,
         );
 
+        // Once a minute: look for updates, and finish one while the user is away.
         let p = proxy.clone();
-        let menu = attach(
-            WebViewBuilder::new()
-                .with_bounds(rect(size.width - MENU_W - 8.0, TAB_H + BAR_H, MENU_W, MENU_H))
-                .with_url(internal("menu"))
-                .with_custom_protocol("app".into(), |_, req| serve(&req))
-                .with_ipc_handler(move |req: Request<String>| {
-                    if req.uri().to_string().starts_with(origin()) {
-                        let _ = p.send_event(UserEvent::Ipc { from: Source::Menu, msg: req.into_body() });
-                    }
-                }),
-            &window,
-            &surface,
-        );
-        let _ = menu.set_visible(false);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(20));
+            while p.send_event(UserEvent::Tick).is_ok() {
+                std::thread::sleep(Duration::from_secs(60));
+            }
+        });
 
         let mut b = Browser {
             tabs: vec![],
             chrome,
-            menu,
+            menu: None,
             window,
             surface,
             proxy,
             state,
             active: 0,
             next_id: 1,
-            menu_open: false,
             menu_closed: None,
+            update: if update::repo().is_some() { Status::Idle } else { Status::Off },
+            found: None,
+            ready: None,
+            busy: false,
+            last_checked: None,
+            last_active: Instant::now(),
+            focused: true,
+            quit: false,
         };
-        // A first launch opens the "Restore your data?" page instead of the new tab page.
-        b.new_tab_with(internal(if first_run { "welcome" } else { "newtab" }), false);
+        // After a restart that finished an update, the tabs come back.
+        let saved = std::mem::take(&mut b.state.restore_tabs);
+        if saved.is_empty() {
+            // A first launch opens the "Restore your data?" page instead of the new tab page.
+            b.new_tab_with(internal(if first_run { "welcome" } else { "newtab" }), false);
+        } else {
+            for u in saved.into_iter().take(30) {
+                b.new_tab_with(u, false);
+            }
+            b.state.save();
+            if let Some(id) = b.tabs.first().map(|t| t.id) {
+                b.select(id);
+            }
+        }
         b
     }
 
@@ -220,10 +249,56 @@ impl Browser {
             let _ = t.view.set_bounds(rect(0.0, ch, w, h - ch));
             let _ = t.view.set_visible(t.id == self.active);
         }
+        if let Some(m) = &self.menu {
+            let _ = m.set_bounds(self.menu_rect());
+        }
+    }
+
+    fn menu_rect(&self) -> Rect {
+        let (w, h) = self.size();
         let mw = MENU_W.min(w - 16.0);
         let mh = MENU_H.min(h - TAB_H - BAR_H - 8.0);
-        let _ = self.menu.set_bounds(rect(w - mw - 8.0, TAB_H + BAR_H, mw, mh));
-        let _ = self.menu.set_visible(self.menu_open);
+        rect(w - mw - 8.0, TAB_H + BAR_H, mw, mh)
+    }
+
+    /// The menu web view is made each time it opens. A web view made after the tabs sits on top of them;
+    /// one made before them would be hidden behind the page.
+    fn open_menu(&mut self) {
+        if self.menu.is_some() {
+            return;
+        }
+        let zoom = self.active_tab().map(|t| (t.zoom * 100.0).round() as i32).unwrap_or(100);
+        let url = format!(
+            "{}#zoom={}&sync={}&theme={}&upd={}",
+            internal("menu"),
+            zoom,
+            self.state.backup.provider.is_some() as u8,
+            self.state.settings.theme,
+            matches!(self.update, Status::Ready { .. }) as u8
+        );
+        let p = self.proxy.clone();
+        let view = attach(
+            WebViewBuilder::new()
+                .with_bounds(self.menu_rect())
+                .with_url(url)
+                .with_custom_protocol("app".into(), |_, req| serve(&req))
+                .with_ipc_handler(move |req: Request<String>| {
+                    if req.uri().to_string().starts_with(origin()) {
+                        let _ = p.send_event(UserEvent::Ipc { from: Source::Menu, msg: req.into_body() });
+                    }
+                }),
+            &self.window,
+            &self.surface,
+        );
+        let _ = view.focus();
+        self.menu = Some(view);
+    }
+
+    /// Closes the menu because the user clicked somewhere else.
+    fn dismiss_menu(&mut self) {
+        if self.menu.take().is_some() {
+            self.menu_closed = Some(Instant::now());
+        }
     }
 
     // ------------------------------------------------------------ tabs
@@ -244,8 +319,11 @@ impl Browser {
             .with_ipc_handler(move |req: Request<String>| {
                 if req.uri().to_string().starts_with(origin()) {
                     let _ = p_ipc.send_event(UserEvent::Ipc { from: Source::Page(id), msg: req.into_body() });
+                } else if req.body().as_str() == DISMISS {
+                    let _ = p_ipc.send_event(UserEvent::CloseMenu);
                 }
             })
+            .with_initialization_script(DISMISS_JS)
             .with_document_title_changed_handler(move |t| {
                 let _ = p_title.send_event(UserEvent::Title(id, t));
             })
@@ -279,7 +357,7 @@ impl Browser {
 
     fn select(&mut self, id: u32) {
         self.active = id;
-        self.menu_open = false;
+        self.menu = None;
         self.layout();
         self.push_chrome();
         if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
@@ -387,13 +465,9 @@ impl Browser {
             "bookmarks": self.state.bookmarks,
             "showBar": self.state.settings.show_bookmarks_bar,
             "theme": self.state.settings.theme,
+            "update": matches!(self.update, Status::Ready { .. }),
         });
         let _ = self.chrome.evaluate_script(&format!("window.__state({v})"));
-        let _ = self.menu.evaluate_script(&format!(
-            "window.__sync({});window.__theme({})",
-            self.state.backup.provider.is_some(),
-            json!(self.state.settings.theme)
-        ));
     }
 
     fn send_page(&self, id: u32, v: Value) {
@@ -407,7 +481,10 @@ impl Browser {
     }
 
     fn push_state(&self, id: u32) {
-        self.send_page(id, json!({ "type": "state", "state": self.state, "os": std::env::consts::OS }));
+        self.send_page(
+            id,
+            json!({ "type": "state", "state": self.state, "os": std::env::consts::OS, "update": self.update_json() }),
+        );
     }
 
     fn push_all_pages(&self) {
@@ -423,6 +500,7 @@ impl Browser {
     pub fn on_event(&mut self, ev: UserEvent) {
         match ev {
             UserEvent::Ipc { from, msg } => {
+                self.touch();
                 if let Ok(v) = serde_json::from_str::<Value>(&msg) {
                     match from {
                         Source::Chrome => self.on_chrome(&v),
@@ -472,11 +550,10 @@ impl Browser {
                 self.state.save();
                 self.push_all_pages();
             }
-            UserEvent::CloseMenu => {
-                self.menu_open = false;
-                self.layout();
-            }
+            UserEvent::CloseMenu => self.dismiss_menu(),
             UserEvent::Cloud(m) => self.on_cloud(m),
+            UserEvent::Update(m) => self.on_update(m),
+            UserEvent::Tick => self.on_tick(),
         }
     }
 
@@ -517,16 +594,17 @@ impl Browser {
             "star" => self.toggle_star(),
             "sync" => self.open_internal("settings#backup"),
             "menu" => {
-                // Clicking the menu button also blurs the open menu; ignore that second toggle.
+                // The press that came just before this click already closed an open menu; do not reopen it.
                 if self.menu_closed.map(|t| t.elapsed().as_millis() < 300).unwrap_or(false) {
                     return;
                 }
-                self.menu_open = !self.menu_open;
-                self.layout();
-                if self.menu_open {
-                    let _ = self.menu.focus();
+                if self.menu.is_some() {
+                    self.menu = None;
+                } else {
+                    self.open_menu();
                 }
             }
+            "dismiss" => self.dismiss_menu(),
             _ => {}
         }
     }
@@ -555,25 +633,23 @@ impl Browser {
             let _ = t.view.zoom(t.zoom);
             label = (t.zoom * 100.0).round() as i32;
         }
-        let _ = self.menu.evaluate_script(&format!("window.__zoom({label})"));
+        if let Some(m) = &self.menu {
+            let _ = m.evaluate_script(&format!("window.__zoom({label})"));
+        }
     }
 
     fn on_menu(&mut self, v: &Value) {
         match v["cmd"].as_str().unwrap_or("") {
-            "closeMenu" => {
-                self.menu_open = false;
-                self.menu_closed = Some(Instant::now());
-                self.layout();
-            }
+            "closeMenu" => self.dismiss_menu(),
             "menuItem" => {
                 let item = v["item"].as_str().unwrap_or("");
                 if item == "zoomIn" || item == "zoomOut" {
                     self.zoom(if item == "zoomIn" { 0.1 } else { -0.1 });
                     return;
                 }
-                self.menu_open = false;
-                self.layout();
+                self.menu = None;
                 match item {
+                    "restartUpdate" => self.apply_update(),
                     "newTab" => {
                         self.new_tab_with(internal("newtab"), false);
                     }
@@ -590,7 +666,7 @@ impl Browser {
                     "downloads" => self.open_internal("downloads"),
                     "sync" => self.open_internal("settings#backup"),
                     "settings" => self.open_internal("settings"),
-                    "help" => self.open_internal("help"),
+                    "help" => self.open_internal("settings#about"),
                     "print" => {
                         if let Some(t) = self.active_tab() {
                             let _ = t.view.print();
@@ -645,6 +721,166 @@ impl Browser {
         }
     }
 
+    // ------------------------------------------------------------ updates
+
+    /// Remembers that the user did something (used to tell when they are away).
+    pub fn touch(&mut self) {
+        self.last_active = Instant::now();
+    }
+
+    pub fn focus_changed(&mut self, focused: bool) {
+        self.focused = focused;
+        self.touch();
+        if !focused {
+            self.dismiss_menu();
+        }
+    }
+
+    pub fn quit_requested(&self) -> bool {
+        self.quit
+    }
+
+    fn update_json(&self) -> Value {
+        json!({
+            "info": self.update,
+            "version": update::VERSION,
+            "build": update::build(),
+            "arch": update::arch_label(),
+            "enabled": update::repo().is_some(),
+            "self": update::can_self_update(),
+        })
+    }
+
+    fn push_updates(&self) {
+        self.push_all_pages();
+        self.push_chrome();
+    }
+
+    /// `user` is true when the person pressed "Check for updates" (a background check fails quietly).
+    fn start_check(&mut self, user: bool) {
+        if update::repo().is_none() {
+            self.update = Status::Off;
+            self.push_updates();
+            return;
+        }
+        if self.busy || matches!(self.update, Status::Ready { .. }) {
+            return;
+        }
+        self.busy = true;
+        self.last_checked = Some(Instant::now());
+        if user {
+            self.update = Status::Checking;
+            self.push_updates();
+        }
+        let px = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = update::check();
+            let _ = px.send_event(UserEvent::Update(update::Msg::Checked { result, user }));
+        });
+    }
+
+    fn start_download(&mut self, f: update::Found) {
+        self.busy = true;
+        self.update = Status::Downloading { version: f.version.clone(), percent: 0 };
+        self.push_updates();
+        let px = self.proxy.clone();
+        std::thread::spawn(move || {
+            let sender = px.clone();
+            let res = update::download(&f, |pct| {
+                let _ = sender.send_event(UserEvent::Update(update::Msg::Progress(pct)));
+            });
+            let _ = px.send_event(UserEvent::Update(update::Msg::Downloaded(res)));
+        });
+    }
+
+    fn on_update(&mut self, m: update::Msg) {
+        match m {
+            update::Msg::Checked { result, user } => {
+                self.busy = false;
+                self.state.updates.last_check = Some(now_human());
+                self.state.save();
+                match result {
+                    Err(message) => {
+                        if user {
+                            self.update = Status::Error { message };
+                        } else if matches!(self.update, Status::Checking) {
+                            self.update = Status::Idle;
+                        }
+                    }
+                    Ok(None) => {
+                        if !matches!(self.update, Status::Ready { .. }) {
+                            self.update = Status::UpToDate;
+                        }
+                    }
+                    Ok(Some(f)) => {
+                        let already = matches!(self.update, Status::Ready { .. })
+                            && self.found.as_ref().map(|x| x.build >= f.build).unwrap_or(false);
+                        if !already {
+                            self.found = Some(f.clone());
+                            if update::can_self_update() && (user || self.state.updates.auto) {
+                                self.start_download(f);
+                            } else {
+                                self.update = Status::Available {
+                                    version: f.version.clone(),
+                                    manual: !update::can_self_update(),
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+            update::Msg::Progress(p) => {
+                if let Status::Downloading { percent, .. } = &mut self.update {
+                    *percent = p;
+                }
+            }
+            update::Msg::Downloaded(res) => {
+                self.busy = false;
+                match res {
+                    Ok(path) => {
+                        let version = self.found.as_ref().map(|f| f.version.clone()).unwrap_or_default();
+                        self.ready = Some(path);
+                        self.update = Status::Ready { version };
+                    }
+                    Err(message) => self.update = Status::Error { message },
+                }
+            }
+        }
+        self.push_updates();
+    }
+
+    /// Runs once a minute.
+    fn on_tick(&mut self) {
+        // Look for an update about every 6 hours.
+        let due = self.last_checked.map(|t| t.elapsed() >= Duration::from_secs(6 * 3600)).unwrap_or(true);
+        let quiet = matches!(self.update, Status::Idle | Status::UpToDate | Status::Error { .. });
+        if due && quiet && self.state.updates.auto && update::repo().is_some() {
+            self.start_check(false);
+        }
+        // Finish a downloaded update while the user is away.
+        let away = !self.focused && self.last_active.elapsed() >= Duration::from_secs(10 * 60);
+        if away && self.state.updates.idle_restart && matches!(self.update, Status::Ready { .. }) {
+            self.apply_update();
+        }
+    }
+
+    /// Starts the installer and quits. The open tabs come back on the next start.
+    fn apply_update(&mut self) {
+        let Some(path) = self.ready.clone() else { return };
+        self.state.restore_tabs =
+            self.tabs.iter().filter(|t| !t.private && !is_internal(&t.url)).map(|t| t.url.clone()).collect();
+        self.state.save();
+        match update::apply(&path) {
+            Ok(()) => self.quit = true,
+            Err(message) => {
+                self.state.restore_tabs.clear();
+                self.state.save();
+                self.update = Status::Error { message };
+                self.push_updates();
+            }
+        }
+    }
+
     fn spawn_cloud<F>(&self, page: u32, work: F)
     where
         F: FnOnce() -> Result<CloudMsg, String> + Send + 'static,
@@ -661,6 +897,27 @@ impl Browser {
         let flag = v["value"].as_bool().unwrap_or(false);
         match v["cmd"].as_str().unwrap_or("") {
             "getState" => self.push_state(id),
+            "checkUpdate" => self.start_check(true),
+            "downloadUpdate" => {
+                if let Some(f) = self.found.clone() {
+                    if !update::can_self_update() {
+                        let _ = open::that(&f.url);
+                    } else if !self.busy {
+                        self.start_download(f);
+                    }
+                }
+            }
+            "restartUpdate" => self.apply_update(),
+            "setUpdateAuto" => {
+                self.state.updates.auto = flag;
+                self.state.save();
+                self.push_all_pages();
+            }
+            "setUpdateIdle" => {
+                self.state.updates.idle_restart = flag;
+                self.state.save();
+                self.push_all_pages();
+            }
             "search" | "openUrl" => {
                 let text = s("text");
                 self.go_in(id, &text);

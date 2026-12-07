@@ -8,6 +8,7 @@ mod browser;
 mod cloud;
 mod oauth;
 mod state;
+mod update;
 
 use tao::{
     dpi::LogicalSize,
@@ -18,13 +19,19 @@ use tao::{
 
 /// Everything that reaches the main thread from web views and worker threads.
 pub enum UserEvent {
-    Ipc { from: browser::Source, msg: String },
+    Ipc {
+        from: browser::Source,
+        msg: String,
+    },
     Url(u32, String),
     Title(u32, String),
     OpenTab(String),
     Download(String),
     CloseMenu,
     Cloud(browser::CloudMsg),
+    Update(update::Msg),
+    /// Once a minute: time to look for updates, or to finish one while the user is away.
+    Tick,
 }
 
 fn main() {
@@ -52,8 +59,18 @@ fn main() {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. }
-            | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => app.layout(),
-            Event::UserEvent(ev) => app.on_event(ev),
+            | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
+                app.touch();
+                app.layout();
+            }
+            Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => app.focus_changed(focused),
+            Event::UserEvent(ev) => {
+                app.on_event(ev);
+                if app.quit_requested() {
+                    app.shutdown();
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
             _ => {}
         }
     });
