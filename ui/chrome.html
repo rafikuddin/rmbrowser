@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>RM Browser</title>
 <style>
-:root{--chrome:#dfe4e1;--surface:#fff;--bg:#edf0ee;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--accent:#0b6e5f;--hover:rgba(27,31,35,.09);--incog:#2b2f3a;--incog-fg:#e9e9f2;--sidew:232px;color-scheme:light dark}
+:root{--chrome:#dfe4e1;--surface:#fff;--bg:#edf0ee;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--accent:#0b6e5f;--hover:rgba(27,31,35,.09);--incog:#2b2f3a;--incog-fg:#e9e9f2;--sidew:232px;--edge:5px;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--chrome:#141a19;--surface:#1b2221;--bg:#0f1514;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--accent:#45c2aa;--hover:rgba(255,255,255,.1)}}
 :root[data-theme="dark"]{--chrome:#141a19;--surface:#1b2221;--bg:#0f1514;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--accent:#45c2aa;--hover:rgba(255,255,255,.1)}
 *{box-sizing:border-box}
@@ -52,6 +52,30 @@ body.vt .lbl{display:inline}
 .hc{position:absolute;top:38px;z-index:5;width:260px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 6px 18px rgba(0,0,0,.25);pointer-events:none}
 .hc b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hc span{display:block;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* No system title bar (Windows): the tab strip is the top of the window. The empty part of it moves the window, the
+   three buttons at the right minimize, maximize and close, and a thin frame round the window is the resize handle. */
+.drag{flex:1 1 0;min-width:24px;align-self:stretch}
+.caps{display:flex;flex:none;align-self:flex-start;margin-right:-8px}
+.cap{width:46px;height:34px;display:grid;place-items:center;border-radius:0;color:var(--fg)}
+.cap svg{width:10px;height:10px;stroke-width:1}
+.cap:hover{background:var(--hover)}
+.cap.cl:hover{background:#c42b1c;color:#fff}
+body.mx .tabs .caps{margin-top:-6px}
+body.mx .tabs .caps .cap{height:40px}
+.bar .drag{flex:0 0 32px;height:36px}
+#capsV{display:contents}
+body.fl:not(.mx):not(.vt) #root{padding:0 var(--edge)}
+body.fl:not(.mx).vt #root{padding-right:var(--edge)}
+.rz{display:none;position:fixed;z-index:50}
+body.fl:not(.mx) .rz{display:block}
+.rz[data-dir=North]{top:0;left:8px;right:8px;height:var(--edge);cursor:ns-resize}
+.rz[data-dir=South]{bottom:0;left:8px;right:8px;height:var(--edge);cursor:ns-resize}
+.rz[data-dir=West]{left:0;top:8px;bottom:8px;width:var(--edge);cursor:ew-resize}
+.rz[data-dir=East]{right:0;top:8px;bottom:8px;width:var(--edge);cursor:ew-resize}
+.rz[data-dir=NorthWest]{top:0;left:0;width:8px;height:8px;cursor:nwse-resize}
+.rz[data-dir=SouthEast]{bottom:0;right:0;width:8px;height:8px;cursor:nwse-resize}
+.rz[data-dir=NorthEast]{top:0;right:0;width:8px;height:8px;cursor:nesw-resize}
+.rz[data-dir=SouthWest]{bottom:0;left:0;width:8px;height:8px;cursor:nesw-resize}
 :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 [hidden]{display:none!important}
 </style>
@@ -72,11 +96,14 @@ body.vt .lbl{display:inline}
       </form>
       <button class="ib" data-c="sync" id="sync" aria-label="Backup and Sync"><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.2A4.5 4.5 0 0117 18z"/><path id="syncOk" d="M9.5 13l2 2 3.5-3.5"/></svg></button>
       <button class="ib" data-c="menu" id="menuBtn" aria-label="Menu" aria-haspopup="menu"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg></button>
+      <span id="capsV"></span>
     </div>
     <div class="bm" id="bm"></div>
   </div>
 </div>
 <div class="hc" id="hc" hidden></div>
+<div class="rz" data-dir="North"></div><div class="rz" data-dir="South"></div><div class="rz" data-dir="West"></div><div class="rz" data-dir="East"></div>
+<div class="rz" data-dir="NorthWest"></div><div class="rz" data-dir="NorthEast"></div><div class="rz" data-dir="SouthWest"></div><div class="rz" data-dir="SouthEast"></div>
 <script>
 const $ = s => document.querySelector(s);
 const post = m => window.ipc.postMessage(JSON.stringify(m));
@@ -85,11 +112,23 @@ const X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const name = t => t.title || (t.url === 'about:newtab' ? 'New tab' : t.url);
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, '') || u; } catch (_) { return u; } };
 let hover = false;   // show a card when the pointer rests on a tab
+const CAP = {
+  min: '<svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg>',
+  max: '<svg viewBox="0 0 10 10"><rect x="0.6" y="0.6" width="8.8" height="8.8"/></svg>',
+  rest: '<svg viewBox="0 0 10 10"><path d="M2.5 2.5V0.6h6.9v6.9H7.5M0.6 2.5h6.9v6.9H0.6z"/></svg>',
+  cl: '<svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg>',
+};
+const caps = mx =>
+  `<div class="caps"><button class="cap" data-c="winMin" aria-label="Minimize" title="Minimize">${CAP.min}</button>` +
+  `<button class="cap" data-c="winMax" aria-label="${mx ? 'Restore' : 'Maximize'}" title="${mx ? 'Restore' : 'Maximize'}">${mx ? CAP.rest : CAP.max}</button>` +
+  `<button class="cap cl" data-c="winClose" aria-label="Close" title="Close">${CAP.cl}</button></div>`;
 
 window.__state = s => {
   const act = s.tabs.find(t => t.active) || { url: '', private: false };
   document.body.classList.toggle('pv', !!act.private);
   document.body.classList.toggle('vt', !!s.vertical);
+  document.body.classList.toggle('fl', !!s.frameless);
+  document.body.classList.toggle('mx', !!s.maximized);
   hover = !!s.hover;
   hideCard();
   if (s.theme === 'Light') document.documentElement.dataset.theme = 'light';
@@ -102,7 +141,9 @@ window.__state = s => {
       `<div class="tab${t.active ? ' on' : ''}${t.private ? ' pv' : ''}" role="tab" aria-selected="${t.active}" data-sel="${t.id}">` +
       `<span class="f">${t.private ? 'P' : esc(name(t)[0].toUpperCase())}</span><span class="tt">${esc(t.private ? 'Private: ' + name(t) : name(t))}</span>` +
       `<button class="x" data-close="${t.id}" aria-label="Close tab">${X}</button></div>`).join('') +
-    `<button class="ib plus" data-c="new" aria-label="New tab" title="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New tab</span></button>`;
+    `<button class="ib plus" data-c="new" aria-label="New tab" title="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New tab</span></button>` +
+    (s.frameless && !s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : '');
+  $('#capsV').innerHTML = s.frameless && s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : '';
   window.__tabs = s.tabs;
 
   $('#home').hidden = !s.home;
@@ -150,6 +191,19 @@ document.addEventListener('click', e => {
 });
 $('#form').addEventListener('submit', e => { e.preventDefault(); post({ cmd: 'go', text: $('#addr').value }); $('#addr').blur(); });
 $('#addr').addEventListener('focus', e => e.target.select());
+// No title bar: drag the empty part of the strip or bar to move the window (a double press maximizes or restores it),
+// and the thin frame round the window to resize it.
+document.addEventListener('mousedown', e => {
+  if (e.button !== 0 || !document.body.classList.contains('fl')) return;
+  const rz = e.target.closest('.rz');
+  if (rz) { e.preventDefault(); post({ cmd: 'winResize', dir: rz.dataset.dir }); return; }
+  const vt = document.body.classList.contains('vt');
+  const t = e.target;
+  if (t.closest('.drag') || t.classList.contains('bar') || (!vt && t.id === 'tabs')) {
+    e.preventDefault();
+    post({ cmd: e.detail === 2 ? 'winMax' : 'winDrag' });
+  }
+});
 document.addEventListener('auxclick', e => { const t = e.target.closest('[data-sel]'); if (t && e.button === 1) post({ cmd: 'close', id: +t.dataset.sel }); });
 </script>
 </body>

@@ -13,7 +13,10 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use tao::{event_loop::EventLoopProxy, window::Window};
+use tao::{
+    event_loop::EventLoopProxy,
+    window::{ResizeDirection, Window},
+};
 use wry::{
     dpi::{LogicalPosition, LogicalSize},
     http::{Request, Response},
@@ -43,6 +46,9 @@ const TABS_W: f64 = 380.0;
 const TABS_H: f64 = 440.0;
 /// Width of the tab list when tabs are on the side. Must match --sidew in ui/chrome.html.
 const SIDE_W: f64 = 232.0;
+/// Without a title bar the window has no border to grab, so a thin frame of toolbar colour is left round the
+/// pages and the toolbar view draws the resize handles in it. Must match --edge in ui/chrome.html.
+const EDGE: f64 = 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MenuKind {
@@ -189,6 +195,7 @@ pub struct Browser {
     last_active: Instant,
     focused: bool,
     quit: bool,
+    was_max: bool,
 }
 
 impl Browser {
@@ -250,6 +257,7 @@ impl Browser {
             last_active: Instant::now(),
             focused: true,
             quit: false,
+            was_max: false,
         };
         // After a restart that finished an update, the tabs come back.
         let saved = std::mem::take(&mut b.state.restore_tabs);
@@ -283,19 +291,54 @@ impl Browser {
         self.active_tab().map(|t| t.url.starts_with(&internal("newtab"))).unwrap_or(true)
     }
 
+    /// True when the system title bar is hidden (Windows, unless Settings, Appearance keeps it).
+    fn frameless(&self) -> bool {
+        cfg!(target_os = "windows") && !self.state.settings.system_titlebar
+    }
+
+    /// Width of the frame left round the pages: only without a title bar, and not when the window is maximized.
+    fn edge(&self) -> f64 {
+        if self.frameless() && !self.window.is_maximized() {
+            EDGE
+        } else {
+            0.0
+        }
+    }
+
     /// Where the page of a tab goes: x, y, width, height.
     fn content_rect(&self) -> (f64, f64, f64, f64) {
         let (w, h) = self.size();
+        let e = self.edge();
         let top = top_height(&self.state.settings, self.on_newtab());
-        let x = if self.state.settings.vertical_tabs { SIDE_W.min(w * 0.6) } else { 0.0 };
-        (x, top, (w - x).max(1.0), (h - top).max(1.0))
+        let x = if self.state.settings.vertical_tabs { SIDE_W.min(w * 0.6) } else { e };
+        (x, top, (w - x - e).max(1.0), (h - top - e).max(1.0))
+    }
+
+    /// The window changed size, or was maximized or restored.
+    pub fn on_resized(&mut self) {
+        self.layout();
+        let m = self.window.is_maximized();
+        if m != self.was_max {
+            self.was_max = m;
+            self.push_chrome();
+        }
+    }
+
+    /// Makes the window's title bar match the setting.
+    fn apply_frame(&self) {
+        let want = !self.frameless();
+        if self.window.is_decorated() != want {
+            self.window.set_decorations(want);
+        }
     }
 
     pub fn layout(&self) {
         let (w, h) = self.size();
         let (x, y, cw, ch) = self.content_rect();
-        // With tabs on the side the toolbar view spans the whole window and the pages sit on top of it.
-        let chrome = if self.state.settings.vertical_tabs { rect(0.0, 0.0, w, h) } else { rect(0.0, 0.0, w, y) };
+        // With tabs on the side, or no title bar, the toolbar view spans the whole window and the pages sit on top
+        // of it (so the frame round the pages is the toolbar view showing through).
+        let full = self.state.settings.vertical_tabs || self.frameless();
+        let chrome = if full { rect(0.0, 0.0, w, h) } else { rect(0.0, 0.0, w, y) };
         let _ = self.chrome.set_bounds(chrome);
         for t in &self.tabs {
             let _ = t.view.set_bounds(rect(x, y, cw, ch));
@@ -574,6 +617,8 @@ impl Browser {
             "bookmarks": self.state.bookmarks,
             "showBar": bm_height(st, self.on_newtab()) > 0.0,
             "vertical": st.vertical_tabs,
+            "frameless": self.frameless(),
+            "maximized": self.window.is_maximized(),
             "home": st.show_home,
             "syncBtn": st.show_sync_button,
             "tabSearch": st.show_tab_search,
@@ -730,6 +775,29 @@ impl Browser {
             "nextTab" => self.cycle_tab(false),
             "prevTab" => self.cycle_tab(true),
             "dismiss" => self.dismiss_menu(),
+            // The window buttons and the drag and resize areas, drawn by the toolbar view when there is no title bar.
+            "winDrag" if self.frameless() => {
+                let _ = self.window.drag_window();
+            }
+            "winMin" if self.frameless() => self.window.set_minimized(true),
+            "winMax" if self.frameless() => self.window.set_maximized(!self.window.is_maximized()),
+            "winClose" if self.frameless() => self.quit = true,
+            "winResize" if self.frameless() && !self.window.is_maximized() => {
+                let dir = match v["dir"].as_str().unwrap_or("") {
+                    "North" => Some(ResizeDirection::North),
+                    "South" => Some(ResizeDirection::South),
+                    "East" => Some(ResizeDirection::East),
+                    "West" => Some(ResizeDirection::West),
+                    "NorthEast" => Some(ResizeDirection::NorthEast),
+                    "NorthWest" => Some(ResizeDirection::NorthWest),
+                    "SouthEast" => Some(ResizeDirection::SouthEast),
+                    "SouthWest" => Some(ResizeDirection::SouthWest),
+                    _ => None,
+                };
+                if let Some(d) = dir {
+                    let _ = self.window.drag_resize_window(d);
+                }
+            }
             _ => {}
         }
     }
@@ -1129,11 +1197,15 @@ impl Browser {
                         "ctrl_tab_recent" => st.ctrl_tab_recent = flag,
                         "hover_cards" => st.hover_cards = flag,
                         "page_zoom" => st.page_zoom = text.trim().parse::<u32>().unwrap_or(100).clamp(25, 300),
+                        "system_titlebar" => st.system_titlebar = flag,
                         _ => {}
                     }
                 }
                 if key == "page_zoom" {
                     self.apply_page_zoom();
+                }
+                if key == "system_titlebar" {
+                    self.apply_frame();
                 }
                 self.menu = None;
                 self.state.save();
@@ -1328,6 +1400,7 @@ impl Browser {
                     self.state.settings = s;
                     self.state.settings.migrate();
                     self.apply_page_zoom();
+                    self.apply_frame();
                 }
                 if let Some(urls) = payload.tabs {
                     for u in urls.into_iter().take(10) {

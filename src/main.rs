@@ -43,13 +43,23 @@ fn main() {
     // 128 x 128 RGBA pixels of the RM shield (assets/icon-128.rgba).
     let icon = Icon::from_rgba(include_bytes!("../assets/icon-128.rgba").to_vec(), 128, 128).ok();
 
-    let window = WindowBuilder::new()
+    // On Windows the system title bar is hidden: the tabs go to the very top and the browser draws its own
+    // minimize, maximize and close buttons. Settings, Appearance can bring the system title bar back.
+    let frameless = cfg!(target_os = "windows") && !state::system_titlebar_pref();
+
+    let builder = WindowBuilder::new()
         .with_title("RM Browser")
         .with_window_icon(icon)
+        .with_decorations(!frameless)
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
-        .with_min_inner_size(LogicalSize::new(480.0, 360.0))
-        .build(&event_loop)
-        .expect("could not create the window");
+        .with_min_inner_size(LogicalSize::new(480.0, 360.0));
+    // a soft shadow round the window, which a window without a title bar would not otherwise have
+    #[cfg(target_os = "windows")]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_undecorated_shadow(true)
+    };
+    let window = builder.build(&event_loop).expect("could not create the window");
 
     let mut app = browser::Browser::new(window, proxy);
 
@@ -63,7 +73,7 @@ fn main() {
             Event::WindowEvent { event: WindowEvent::Resized(_), .. }
             | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
                 app.touch();
-                app.layout();
+                app.on_resized();
             }
             Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => app.focus_changed(focused),
             Event::UserEvent(ev) => {

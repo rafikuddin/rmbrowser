@@ -45,6 +45,8 @@ pub struct Settings {
     pub ctrl_tab_recent: bool, // Ctrl+Tab switches between the two most recent tabs
     pub hover_cards: bool,
     pub page_zoom: u32, // percent, for every page
+    /// Windows only: keep the system title bar. Off (the default) hides it and puts the tabs at the very top.
+    pub system_titlebar: bool,
     #[serde(default = "zero")]
     pub version: u32,
     /// Only read, from files saved by older builds (the old on/off switch for the bookmarks bar).
@@ -68,6 +70,7 @@ impl Default for Settings {
             ctrl_tab_recent: false,
             hover_cards: true,
             page_zoom: 100,
+            system_titlebar: false,
             version: SETTINGS_VERSION,
             show_bookmarks_bar: None,
         }
@@ -173,6 +176,15 @@ pub struct State {
 
 fn path() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("rm-browser").join("state.json")
+}
+
+/// Read before the window is made: should it keep the system title bar? (Only Windows hides it.)
+pub fn system_titlebar_pref() -> bool {
+    fs::read_to_string(path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<State>(&s).ok())
+        .map(|st| st.settings.system_titlebar)
+        .unwrap_or(false)
 }
 
 pub fn now_human() -> String {

@@ -25,6 +25,10 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
 - Appearance options like Chrome's: mode (system, light, dark), Home button with a home page (new tab page or an address),
   bookmarks bar (always, only on the new tab page, never), tab position (horizontal or vertical), tab search button,
   Ctrl+Tab between the two most recent tabs, tab hover cards, a backup button on or off, and page zoom for every page
+- **No title bar on Windows.** The tabs go to the very top like Chrome, with minimize, maximize and close buttons at the
+  right. Drag the empty part of the tab strip to move the window (double press to maximize or restore) and drag the thin
+  frame round the window to resize it. If it misbehaves, Settings, Appearance, Window, **Use system title bar** puts the
+  normal Windows title bar back at once. macOS and Linux keep their own title bar.
 - Settings: also HTTPS-only for typed addresses
 - **Backup to Google Drive or OneDrive**
   - Sign in with the account. No passphrase.
@@ -297,6 +301,13 @@ shape depends on the `wry` / `tao` version:
 - `tao` user events (`EventLoopBuilder::with_user_event`, `EventLoopProxy::send_event`)
 - `keyring` 3.x feature names
 - Updates: `ureq` 2 `AgentBuilder` timeouts, `Response::header` and `into_reader`, `CommandExt::creation_flags` on Windows
+- No title bar on Windows (this is new and the most likely thing to need a fix): `with_decorations(false)` with
+  `with_undecorated_shadow(true)`, moving the window with `Window::drag_window`, resizing with `Window::drag_resize_window`
+  from the thin frame, and `set_minimized` / `set_maximized` / `is_maximized` for the buttons. `tao` does not give an
+  undecorated Windows window its own edge resizing, so the resize handles are in the toolbar page. Things to look for:
+  the window does not move or resize, the maximized window runs a few pixels past the screen edge or sits under the
+  taskbar, the drop shadow or rounded corners look off, or double press does not maximize. Any of these: turn on
+  **Use system title bar** in Settings and tell me which one it was
 - Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
   bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)
 - Ctrl+Tab: pages tell the browser about the key through a small script. A web view may keep Ctrl+Tab for itself on
