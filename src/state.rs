@@ -37,6 +37,13 @@ pub struct Settings {
     pub bookmarks_bar: String, // "always" | "newtab" | "never"
     pub https_only: bool,
     pub block_trackers: bool,
+    /// Extensions: the built-in add-ons (see ui/addons.js).
+    pub block_ads: bool,
+    pub block_popups: bool,
+    pub hide_cookie_popups: bool,
+    pub dark_pages: bool,
+    /// Sites where every add-on is paused.
+    pub addon_off_sites: Vec<String>,
     pub show_home: bool,  // Home button in the toolbar
     pub home_url: String, // "" means the new tab page
     pub show_sync_button: bool,
@@ -62,6 +69,11 @@ impl Default for Settings {
             bookmarks_bar: "always".into(),
             https_only: true,
             block_trackers: true,
+            block_ads: true,
+            block_popups: true,
+            hide_cookie_popups: false,
+            dark_pages: false,
+            addon_off_sites: vec![],
             show_home: true,
             home_url: String::new(),
             show_sync_button: true,
@@ -92,6 +104,34 @@ impl Settings {
             self.bookmarks_bar = "always".into();
         }
         self.page_zoom = self.page_zoom.clamp(25, 300);
+        // The list of paused sites ends up inside a script, so only plain host names are kept.
+        let mut seen: Vec<String> = vec![];
+        for h in std::mem::take(&mut self.addon_off_sites) {
+            if let Some(h) = clean_site(&h) {
+                if !seen.contains(&h) {
+                    seen.push(h);
+                }
+            }
+        }
+        seen.truncate(200);
+        self.addon_off_sites = seen;
+    }
+}
+
+/// A site name as the add-ons use it: lower case, no "www.", only letters, digits, dots and dashes.
+pub fn clean_site(raw: &str) -> Option<String> {
+    let mut h = raw.trim().trim_end_matches('.').to_ascii_lowercase();
+    if let Some(rest) = h.strip_prefix("www.") {
+        h = rest.to_string();
+    }
+    let ok = !h.is_empty()
+        && h.len() <= 253
+        && !h.starts_with(|c: char| c == '.' || c == '-')
+        && h.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-');
+    if ok {
+        Some(h)
+    } else {
+        None
     }
 }
 

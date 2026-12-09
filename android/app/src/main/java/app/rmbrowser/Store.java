@@ -108,6 +108,18 @@ final class Store {
         ensure(s, "bookmarks_bar", "always");
         ensure(s, "https_only", true);
         ensure(s, "block_trackers", true);
+        ensure(s, "block_ads", true);
+        ensure(s, "block_popups", true);
+        ensure(s, "hide_cookie_popups", false);
+        ensure(s, "dark_pages", false);
+        // Sites where the add-ons are paused. The list ends up inside a script, so only plain host names are kept.
+        JSONArray off = arr(s, "addon_off_sites");
+        JSONArray cleaned = new JSONArray();
+        for (int i = 0; i < off.length() && cleaned.length() < 200; i++) {
+            String h = Blocker.cleanSite(off.optString(i, ""));
+            if (h != null && !contains(cleaned, h)) cleaned.put(h);
+        }
+        put(s, "addon_off_sites", cleaned);
         ensure(s, "show_home", true);
         ensure(s, "home_url", "");
         ensure(s, "show_sync_button", true);
@@ -191,6 +203,42 @@ final class Store {
 
     int zoom() {
         return Math.max(25, Math.min(300, settings().optInt("page_zoom", 100)));
+    }
+
+    // ------------------------------------------------------------ add-ons: sites where they are paused
+
+    private static boolean contains(JSONArray a, String v) {
+        for (int i = 0; i < a.length(); i++) {
+            if (v.equals(a.optString(i, null))) return true;
+        }
+        return false;
+    }
+
+    String[] offSites() {
+        JSONArray a = arr(settings(), "addon_off_sites");
+        String[] out = new String[a.length()];
+        for (int i = 0; i < out.length; i++) out[i] = a.optString(i, "");
+        return out;
+    }
+
+    /** Pauses the add-ons on a site (off = true) or turns them back on (off = false). The name must be clean. */
+    void setSite(String host, boolean off) {
+        JSONArray old = arr(settings(), "addon_off_sites");
+        JSONArray next = new JSONArray();
+        for (int i = 0; i < old.length(); i++) {
+            String h = old.optString(i, "");
+            if (!h.equals(host)) next.put(h);
+        }
+        if (off && next.length() < 200) next.put(host);
+        put(settings(), "addon_off_sites", next);
+    }
+
+    /** The menu item: pauses the add-ons on a site, or (when a paused site or its parent covers it) turns them back on. */
+    void toggleSite(String host) {
+        String[] off = offSites();
+        int i = Blocker.pausedAt(off, host);
+        if (i >= 0) setSite(off[i], false);
+        else setSite(host, true);
     }
 
     // ------------------------------------------------------------ bookmarks

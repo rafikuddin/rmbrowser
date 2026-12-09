@@ -29,6 +29,12 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
   right. Drag the empty part of the tab strip to move the window (double press to maximize or restore) and drag the thin
   frame round the window to resize it. If it misbehaves, Settings, Appearance, Window, **Use system title bar** puts the
   normal Windows title bar back at once. macOS and Linux keep their own title bar.
+- **Extensions (built-in add-ons).** Settings, **Extensions** (or type `about:extensions`, or use the menu's Extensions
+  item). Five add-ons, each with an on/off switch and a Details button, like Chrome's extensions page:
+  Ad blocker, Tracker blocker, Pop-up blocker, Hide cookie pop-ups, and Dark pages. Ads, trackers and pop-ups are on by
+  default; cookie pop-ups and dark pages are off. The menu shows how many ads and trackers were blocked on the page and has
+  **Pause add-ons on this site** (and the same page in Settings lists paused sites, where you can also add one by name).
+  See "Add-ons" below for how they work and what they cannot do.
 - Settings: also HTTPS-only for typed addresses
 - **Backup to Google Drive or OneDrive**
   - Sign in with the account. No passphrase.
@@ -44,11 +50,12 @@ work the same. The GitHub build makes `RM-Browser-android-test.apk` (or `RM-Brow
 
 What it has: tabs (the number button), address bar (URL or search with the engine you chose), Home button, back and forward,
 bookmarks, history, downloads (through Android's download manager), share, file upload, full-screen video, dark mode,
-HTTPS-only for typed addresses, text size, and opening web links from other apps (you can pick it as the default browser).
+HTTPS-only for typed addresses, text size, the same Extensions add-ons (ad and tracker blocking at the network level),
+and opening web links from other apps (you can pick it as the default browser).
 
 What it does not have yet: **cloud backup** (Google Drive and OneDrive need a different kind of sign-in key on Android),
 private tabs, vertical tabs, tab search, finding text in a page, picking a page's camera or location permission,
-self-updating (install the new `.apk` over the old one), and the "block trackers" option does nothing.
+and self-updating (install the new `.apk` over the old one).
 
 Install: open the `.apk` on the phone (from **Releases**) and allow installing from that source when Android asks.
 **Updating:** a build made without your own key is signed with a throw-away key, so a newer build cannot be installed over it.
@@ -66,6 +73,7 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `android/app/src/main/java/app/rmbrowser/MainActivity.java` | the window: tabs, address bar, menu, downloads, messages from the pages |
 | `.../Store.java` | the saved data (`state.json`, same shape as the computer version) |
 | `.../Pages.java` | address rules, and serving the built-in pages from `https://app.localhost` |
+| `.../Blocker.java` | the block list (`ui/blocklist.txt`) and the rule that decides what to block |
 
 The pages talk to the app through `window.ipc.postMessage`, which exists only on `https://app.localhost` (Android
 `WebMessageListener`), so no website can send the app commands. The built-in pages are sent with a strict content security policy.
@@ -159,7 +167,9 @@ src/cloud.rs     upload, list, download, delete backups (Drive and OneDrive)
 ui/chrome.html   tab strip (or tab list on the side), address bar, bookmarks bar
 ui/tabsearch.html  the "search tabs" list
 ui/menu.html     the menu popup
-ui/pages.html    new tab, settings, history, bookmarks, downloads, help, welcome
+ui/pages.html    new tab, settings (including Extensions), history, bookmarks, downloads, help, welcome
+ui/addons.js     the add-ons: runs at the start of every web page
+ui/blocklist.txt the list of ad and tracker hosts (shared with the Android app)
 assets/          logo files (see below)
 build.rs         Windows icon for the .exe
 packaging/       Windows installer script (Inno Setup), macOS Info.plist, Linux .desktop file, used by the GitHub build
@@ -171,6 +181,49 @@ the page views that are made later). It closes when you click the page, the tab 
 Internal pages are served from `app://localhost/...` (`http://app.localhost/...` on Windows) and talk to Rust with
 `window.ipc.postMessage`. Only those pages are allowed to send commands. The one exception is a web page telling the
 menu to close, which can send exactly `{"cmd":"dismissMenu"}` and nothing else.
+
+## Add-ons
+
+These are built into the browser. You cannot install Chrome Web Store extensions: that needs the whole Chrome extension
+system (manifests, background workers, the `chrome.*` APIs), and the web view this browser is built on does not have it.
+Settings, Extensions says this too. Possible later step: your own small user scripts (a `.js` file that runs on sites you pick).
+
+| Add-on | What it does | Default |
+| --- | --- | --- |
+| Ad blocker | Stops requests to known ad hosts, hides empty ad boxes, and skips video ads on YouTube | on |
+| Tracker blocker | Stops known tracking scripts and pixels (the same switch as Privacy, Block trackers) | on |
+| Pop-up blocker | A page cannot open a window unless you just clicked or pressed a key | on |
+| Hide cookie pop-ups | Hides common cookie banners with CSS (it does not click "accept" or "reject") | off |
+| Dark pages | Turns light pages dark. Pages that are already dark are left alone | off |
+
+**How it works.** `ui/blocklist.txt` lists hosts (`doubleclick.net`) and address rules (`google.com/pagead`) under `[ads]`
+and `[trackers]`. A host rule blocks that host and its subdomains, but only when a page from *another* site asks for it,
+so a site's own files are never blocked by host. An address rule applies on any page. Edit the file to add or remove
+entries. Nothing is blocked by a whole-site rule such as `google.com` or `youtube.com`.
+
+- **Windows, macOS, Linux:** `ui/addons.js` is a script that runs at the start of every web page. It wraps `fetch`,
+  `XMLHttpRequest`, `sendBeacon` and the `src`/`href` of script, image, frame and media elements, and removes ad and tracker
+  tags that appear in the page. The settings are put into each tab's start script when the tab is made.
+  **Changing a setting reloads your open web pages the next time you switch to them** (the current page reloads at once
+  when you pause or resume a site). Private tabs are not rebuilt, so they keep the settings they were opened with.
+- **Android:** requests are answered with an empty "blocked" reply before they are sent (`shouldInterceptRequest`), which is
+  stronger. The same script still runs for the page-level parts (ad boxes, cookie banners, pop-ups, dark pages, YouTube).
+- **Pause on this site** keeps a list of sites (`addon_off_sites` in the saved data). A paused site also covers its
+  subdomains. The list is cleaned when it is loaded, because it ends up inside a script.
+- The count in the menu is the number of requests and tags that were stopped on the current page.
+
+**What it cannot do (be honest about this):**
+
+- On computers the blocker is a script, not a network filter. A script that is written straight into the page's HTML (for
+  example `<script src="https://ads.example/x.js">`) can still start loading before the script can look at it. The
+  element is removed, but the request may already have gone out, and a static script tag may still run. Ads that load
+  later from JavaScript are stopped. Android does not have this gap. A full fix on Windows needs the WebView2
+  resource-request hook, which `wry` does not offer yet.
+- It is not as complete as a big list such as uBlock Origin's: the list is about 140 entries. Some ads and some anti-ad-block
+  walls will get through.
+- Skipping YouTube ads is best effort. YouTube changes its page often, so it may stop working until the script is updated.
+- Dark pages is a colour trick (invert, then flip the hues back, with pictures and video turned the right way again).
+  It is fine for text pages and looks odd on some sites. Turn it off for those with Pause, or switch the add-on off.
 
 ## Logo and icons
 
@@ -273,7 +326,7 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 - No find-in-page, no share, no desktop-site switch
 - Back and Forward buttons are always enabled
 - Backup frequency and "Wi-Fi only" are saved but nothing schedules backups yet. Use **Back up now**
-- "Block trackers" is saved but does nothing yet
+- The add-ons are built in. Chrome Web Store extensions cannot be installed (see "Add-ons")
 - HTTPS-only upgrades only addresses typed in the address bar
 - No password manager, so passwords are not backed up
 - There is no iPhone version, and the BSDs are not wired up
@@ -283,10 +336,11 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 ## Unverified
 
 **Android:** the Java was checked with a compiler against stand-in copies of the Android classes, and its address rules and
-saved-data code were run in a test. It has not been built with the real Android build tools, installed or run on a phone.
+saved-data code were run in a test. The block list rules, the paused-site list and `about:extensions` were part of that test. It has not been built with the real Android build tools, installed or run on a phone.
 The pages were tested at phone width in a desktop browser with the same security policy. Most likely to need a small fix on
 the first build: a Gradle or Android Gradle Plugin setting (`android/app/build.gradle`), the `androidx.webkit` message
-listener (`addWebMessageListener`), the way the page's height and the keyboard are handled with the system bars, and the
+listener (`addWebMessageListener`), the add-on request blocking in `shouldInterceptRequest` (it runs on a background thread, and
+whether a blocked reply for an iframe or image looks right on a real phone), the way the page's height and the keyboard are handled with the system bars, and the
 download manager. If the red Android job shows an error, send the text.
 
 **Computer versions:**
@@ -308,6 +362,11 @@ shape depends on the `wry` / `tao` version:
   the window does not move or resize, the maximized window runs a few pixels past the screen edge or sits under the
   taskbar, the drop shadow or rounded corners look off, or double press does not maximize. Any of these: turn on
   **Use system title bar** in Settings and tell me which one it was
+- Add-ons (new): `with_initialization_script` is now called twice per tab (the old page script, then the add-on script) and
+  the add-on script has to run in the page's frames too; a stale tab is rebuilt (a new web view with the same id) when you
+  switch to it, so check that the page reloads, the right tab ends up shown, and the address bar keeps its text. Also check
+  that the blocked count in the menu goes up on a page with ads, and that **Pause add-ons on this site** reloads the page
+  with ads back. The script was tested in a desktop browser against test pages, not inside the real window
 - Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
   bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)
 - Ctrl+Tab: pages tell the browser about the key through a small script. A web view may keep Ctrl+Tab for itself on

@@ -28,6 +28,11 @@ const MENU_HTML: &str = include_str!("../ui/menu.html");
 const TABSEARCH_HTML: &str = include_str!("../ui/tabsearch.html");
 const PAGES_HTML: &str = include_str!("../ui/pages.html");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
+/// The built-in add-ons (ad blocker and the others) run inside every web page. See ui/addons.js.
+const ADDONS_JS: &str = include_str!("../ui/addons.js");
+const BLOCKLIST: &str = include_str!("../ui/blocklist.txt");
+/// A page may also tell the browser how many things the add-ons blocked on it. Only a plain number is read.
+const BLOCKED_PREFIX: &str = r#"{"cmd":"blocked","n":"#;
 
 /// Any web page may send these three exact messages and nothing else: a click closes the menu, and Ctrl+Tab
 /// (which a web view would otherwise swallow) switches tabs.
@@ -41,7 +46,7 @@ const TAB_H: f64 = 40.0;
 const BAR_H: f64 = 48.0;
 const BM_H: f64 = 32.0;
 const MENU_W: f64 = 300.0;
-const MENU_H: f64 = 520.0;
+const MENU_H: f64 = 610.0;
 const TABS_W: f64 = 380.0;
 const TABS_H: f64 = 440.0;
 /// Width of the tab list when tabs are on the side. Must match --sidew in ui/chrome.html.
@@ -169,6 +174,10 @@ struct Tab {
     title: String,
     private: bool,
     zoom: f64,
+    /// Which version of the add-on settings this tab's web view was made with (see Browser::addons_gen).
+    baked: u32,
+    /// What the add-ons blocked on the current page, as the page last reported it.
+    blocked: u32,
 }
 
 // Fields drop in this order: web views first, then the window they live in.
@@ -196,6 +205,8 @@ pub struct Browser {
     focused: bool,
     quit: bool,
     was_max: bool,
+    /// Goes up whenever an add-on setting changes. A tab made with an older number is made again before it is used.
+    addons_gen: u32,
 }
 
 impl Browser {
@@ -258,6 +269,7 @@ impl Browser {
             focused: true,
             quit: false,
             was_max: false,
+            addons_gen: 0,
         };
         // After a restart that finished an update, the tabs come back.
         let saved = std::mem::take(&mut b.state.restore_tabs);
@@ -387,13 +399,21 @@ impl Browser {
         let (url, init) = match kind {
             MenuKind::Main => {
                 let zoom = self.active_tab().map(|t| (t.zoom * 100.0).round() as i32).unwrap_or(100);
+                // The add-ons item: the site of this page (empty on the browser's own pages), whether the add-ons
+                // are paused on it, and how many things they blocked on it.
+                let site = self.site_of_active();
+                let paused = site.as_deref().map(|h| self.paused_at(h).is_some()).unwrap_or(false);
+                let blocked = self.active_tab().map(|t| t.blocked).unwrap_or(0);
                 let url = format!(
-                    "{}#zoom={}&sync={}&theme={}&upd={}",
+                    "{}#zoom={}&sync={}&theme={}&upd={}&site={}&paused={}&blocked={}",
                     internal("menu"),
                     zoom,
                     self.state.backup.provider.is_some() as u8,
                     theme,
-                    matches!(self.update, Status::Ready { .. }) as u8
+                    matches!(self.update, Status::Ready { .. }) as u8,
+                    site.unwrap_or_default(),
+                    paused as u8,
+                    blocked
                 );
                 (url, String::new())
             }
@@ -446,11 +466,32 @@ impl Browser {
         self.next_id += 1;
         let (x, y, cw, ch) = self.content_rect();
         let zoom = self.state.settings.page_zoom as f64 / 100.0;
+        let view = self.build_view(id, url.clone(), private, rect(x, y, cw, ch), zoom);
+        let baked = self.addons_gen;
+        self.tabs.push(Tab { id, view, url, title: String::new(), private, zoom, baked, blocked: 0 });
+        self.select(id);
+        id
+    }
+
+    /// The add-on script with the settings as they are now. A tab keeps the copy it was made with.
+    fn addon_script(&self) -> String {
+        let s = &self.state.settings;
+        let cfg = json!({
+            "ads": s.block_ads, "trk": s.block_trackers, "pop": s.block_popups,
+            "cookies": s.hide_cookie_popups, "dark": s.dark_pages, "off": s.addon_off_sites,
+        });
+        let list = serde_json::to_string(BLOCKLIST).unwrap_or_else(|_| "\"\"".to_string());
+        format!("window.__RM_CFG={};window.__RM_LIST={};\n{}", cfg, list, ADDONS_JS)
+    }
+
+    /// Makes the web view of one tab: for a new tab, and again when a tab has to be remade (see rebuild_tab).
+    fn build_view(&self, id: u32, url: String, private: bool, bounds: Rect, zoom: f64) -> WebView {
         let (p_ipc, p_title, p_url, p_win, p_dl) =
             (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        let addons = self.addon_script();
         let builder = WebViewBuilder::new()
-            .with_bounds(rect(x, y, cw, ch))
-            .with_url(url.clone())
+            .with_bounds(bounds)
+            .with_url(url)
             .with_incognito(private)
             .with_custom_protocol("app".into(), |_, req| serve(&req))
             // Only the browser's own pages may send commands.
@@ -468,11 +509,17 @@ impl Browser {
                         PREV_TAB => {
                             let _ = p_ipc.send_event(UserEvent::TabKey(id, true));
                         }
+                        // The add-ons report a count: only a short message with a plain number is read.
+                        body if body.starts_with(BLOCKED_PREFIX) && body.len() < 48 => {
+                            let n = body[BLOCKED_PREFIX.len()..].trim_end_matches('}').parse::<u32>().unwrap_or(0);
+                            let _ = p_ipc.send_event(UserEvent::Blocked(id, n.min(99_999)));
+                        }
                         _ => {}
                     }
                 }
             })
             .with_initialization_script(PAGE_JS)
+            .with_initialization_script(addons.as_str())
             .with_document_title_changed_handler(move |t| {
                 let _ = p_title.send_event(UserEvent::Title(id, t));
             })
@@ -502,13 +549,86 @@ impl Browser {
         if (zoom - 1.0).abs() > 0.001 {
             let _ = view.zoom(zoom);
         }
-        self.tabs.push(Tab { id, view, url, title: String::new(), private, zoom });
-        self.select(id);
-        id
+        view
+    }
+
+    /// Makes the web view of a tab again, so it carries the add-on settings as they are now. The page loads again.
+    /// (Private tabs are left alone: remaking one could end its private session.)
+    fn rebuild_tab(&mut self, id: u32, url: Option<String>) {
+        let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let url = url.unwrap_or_else(|| self.tabs[i].url.clone());
+        let (x, y, cw, ch) = self.content_rect();
+        let (private, zoom) = (self.tabs[i].private, self.tabs[i].zoom);
+        let view = self.build_view(id, url.clone(), private, rect(x, y, cw, ch), zoom);
+        let baked = self.addons_gen;
+        let t = &mut self.tabs[i];
+        t.view = view;
+        t.url = url;
+        t.baked = baked;
+        t.blocked = 0;
+    }
+
+    /// True when the tab's web view was made before the last change to the add-on settings.
+    fn stale(&self, id: u32) -> bool {
+        let current = self.addons_gen;
+        self.tabs.iter().any(|t| t.id == id && t.baked != current && !t.private)
+    }
+
+    /// Loads an address in a tab. A tab that is out of date with the add-on settings is made again with it.
+    fn load_in(&mut self, id: u32, url: String) {
+        if self.stale(id) && !is_internal(&url) {
+            self.rebuild_tab(id, Some(url));
+        } else if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            t.url = url.clone();
+            t.blocked = 0;
+            let _ = t.view.load_url(&url);
+        }
+    }
+
+    /// The site of the page in the current tab, for the "pause add-ons on this site" item. None for the browser's own pages.
+    fn site_of_active(&self) -> Option<String> {
+        let t = self.active_tab()?;
+        if is_internal(&t.url) {
+            return None;
+        }
+        let u = url::Url::parse(&t.url).ok()?;
+        if !matches!(u.scheme(), "http" | "https") {
+            return None;
+        }
+        crate::state::clean_site(u.host_str()?)
+    }
+
+    /// The place in the paused list that covers this site (the site itself or a parent such as example.com).
+    fn paused_at(&self, host: &str) -> Option<usize> {
+        self.state.settings.addon_off_sites.iter().position(|o| host == o || host.ends_with(&format!(".{o}")))
+    }
+
+    /// Menu item: pause the add-ons on the site in this tab, or turn them back on. The page loads again.
+    fn toggle_site_addons(&mut self) {
+        let Some(host) = self.site_of_active() else { return };
+        match self.paused_at(&host) {
+            Some(i) => {
+                self.state.settings.addon_off_sites.remove(i);
+            }
+            None => {
+                let list = &mut self.state.settings.addon_off_sites;
+                list.push(host);
+                list.truncate(200);
+            }
+        }
+        self.addons_gen += 1;
+        self.state.save();
+        let id = self.active;
+        self.rebuild_tab(id, None);
+        self.push_all_pages();
     }
 
     fn select(&mut self, id: u32) {
         self.active = id;
+        // A tab made before an add-on setting changed is made again now, as it comes to the front.
+        if self.stale(id) && self.tabs.iter().any(|t| t.id == id && !is_internal(&t.url)) {
+            self.rebuild_tab(id, None);
+        }
         self.recent.retain(|&x| x != id);
         self.recent.insert(0, id);
         self.recent.truncate(30);
@@ -563,7 +683,8 @@ impl Browser {
             return None;
         }
         if let Some(p) = t.strip_prefix("about:") {
-            return Some(internal(p));
+            // about:extensions is the Extensions section of the settings page
+            return Some(internal(if p == "extensions" { "settings#extensions" } else { p }));
         }
         if let Some(rest) = t.strip_prefix("http://") {
             let local = rest.starts_with("localhost") || rest.starts_with("127.0.0.1");
@@ -590,10 +711,8 @@ impl Browser {
 
     fn navigate(&mut self, text: &str) {
         if let Some(url) = self.resolve(text) {
-            if let Some(t) = self.active_tab_mut() {
-                t.url = url.clone();
-                let _ = t.view.load_url(&url);
-            }
+            let id = self.active;
+            self.load_in(id, url);
             self.push_chrome();
         }
     }
@@ -683,6 +802,9 @@ impl Browser {
             UserEvent::Url(id, url) => {
                 let mut record = None;
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    if t.url != url {
+                        t.blocked = 0;
+                    }
                     t.url = url.clone();
                     if !t.private && url.starts_with("http") && !is_internal(&url) {
                         record = Some(url.clone());
@@ -727,6 +849,11 @@ impl Browser {
                     self.cycle_tab(back);
                 }
             }
+            UserEvent::Blocked(id, n) => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    t.blocked = n;
+                }
+            }
             UserEvent::Cloud(m) => self.on_cloud(m),
             UserEvent::Update(m) => self.on_update(m),
             UserEvent::Tick => self.on_tick(),
@@ -741,10 +868,7 @@ impl Browser {
 
     fn go_in(&mut self, id: u32, text: &str) {
         if let Some(url) = self.resolve(text) {
-            if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
-                t.url = url.clone();
-                let _ = t.view.load_url(&url);
-            }
+            self.load_in(id, url);
             self.push_chrome();
         }
     }
@@ -916,6 +1040,8 @@ impl Browser {
                     "history" => self.open_internal("history"),
                     "downloads" => self.open_internal("downloads"),
                     "sync" => self.open_internal("settings#backup"),
+                    "extensions" => self.open_internal("settings#extensions"),
+                    "siteAddons" => self.toggle_site_addons(),
                     "settings" => self.open_internal("settings"),
                     "help" => self.open_internal("settings#about"),
                     "print" => {
@@ -1189,6 +1315,10 @@ impl Browser {
                         }
                         "https_only" => st.https_only = flag,
                         "block_trackers" => st.block_trackers = flag,
+                        "block_ads" => st.block_ads = flag,
+                        "block_popups" => st.block_popups = flag,
+                        "hide_cookie_popups" => st.hide_cookie_popups = flag,
+                        "dark_pages" => st.dark_pages = flag,
                         "show_home" => st.show_home = flag,
                         "home_url" => st.home_url = text.trim().to_string(),
                         "show_sync_button" => st.show_sync_button = flag,
@@ -1204,6 +1334,13 @@ impl Browser {
                 if key == "page_zoom" {
                     self.apply_page_zoom();
                 }
+                // Open tabs are made again with the new add-on settings when they are next used.
+                if matches!(
+                    key.as_str(),
+                    "block_trackers" | "block_ads" | "block_popups" | "hide_cookie_popups" | "dark_pages"
+                ) {
+                    self.addons_gen += 1;
+                }
                 if key == "system_titlebar" {
                     self.apply_frame();
                 }
@@ -1212,6 +1349,30 @@ impl Browser {
                 self.layout();
                 self.push_chrome();
                 self.push_all_pages();
+            }
+            // Pause the add-ons on a site (or turn them back on), from the Extensions section.
+            "addonSite" => {
+                let raw = s("host");
+                let host = if raw.contains("://") {
+                    url::Url::parse(raw.trim()).ok().and_then(|u| u.host_str().map(String::from))
+                } else {
+                    Some(raw)
+                };
+                match host.and_then(|h| crate::state::clean_site(&h)) {
+                    Some(h) => {
+                        let off = v["off"].as_bool().unwrap_or(true);
+                        let list = &mut self.state.settings.addon_off_sites;
+                        list.retain(|x| *x != h);
+                        if off {
+                            list.push(h);
+                        }
+                        list.truncate(200);
+                        self.addons_gen += 1;
+                        self.state.save();
+                        self.push_all_pages();
+                    }
+                    None => self.toast(id, "That is not a site address. Try something like example.com"),
+                }
             }
             "setKeys" => {
                 let before = self.state.keys.clone();
@@ -1399,6 +1560,7 @@ impl Browser {
                 if let Some(s) = payload.settings {
                     self.state.settings = s;
                     self.state.settings.migrate();
+                    self.addons_gen += 1;
                     self.apply_page_zoom();
                     self.apply_frame();
                 }

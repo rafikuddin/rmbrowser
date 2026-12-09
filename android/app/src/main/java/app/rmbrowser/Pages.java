@@ -71,6 +71,11 @@ final class Pages {
         int q = p.indexOf('?');
         if (q >= 0) p = p.substring(0, q);
         p = p.replace("/", "");
+        // about:extensions is the Extensions section of the settings page
+        if (p.equals("extensions")) {
+            p = "settings";
+            hash = "#extensions";
+        }
         if (!known(p)) {
             p = "newtab";
             hash = "";
@@ -143,6 +148,11 @@ final class Pages {
             // fall through to the "not found" answer
         }
         return response("text/plain", 404, "Not Found", new ByteArrayInputStream("Not found".getBytes()), false);
+    }
+
+    /** The answer for a request the add-ons blocked: empty, and not successful, so the page sees it as a failed load. */
+    static WebResourceResponse blocked() {
+        return response("text/plain", 403, "Blocked", new ByteArrayInputStream(new byte[0]), false);
     }
 
     private static WebResourceResponse response(String mime, int code, String reason, InputStream data, boolean page) {

@@ -30,6 +30,8 @@ pub enum UserEvent {
     CloseMenu,
     /// Ctrl+Tab (false) or Ctrl+Shift+Tab (true) pressed in the page of this tab.
     TabKey(u32, bool),
+    /// How many ads and trackers the add-ons have blocked on the page of this tab.
+    Blocked(u32, u32),
     Cloud(browser::CloudMsg),
     Update(update::Msg),
     /// Once a minute: time to look for updates, or to finish one while the user is away.

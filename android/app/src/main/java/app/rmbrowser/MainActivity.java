@@ -60,6 +60,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * RM Browser for Android: one window, one web view per tab, an address bar, a tab list and a menu.
@@ -81,6 +82,8 @@ public class MainActivity extends Activity {
     private static final int M_SETTINGS = 7;
     private static final int M_SHARE = 8;
     private static final int M_ABOUT = 9;
+    private static final int M_EXTENSIONS = 10;
+    private static final int M_SITE = 11;
 
     private static final class Tab {
         final int id;
@@ -89,6 +92,12 @@ public class MainActivity extends Activity {
         String title = "";
         int progress = 100;
         boolean loading;
+        /** The site of the page this tab is loading. Read on background threads, so it is volatile. */
+        volatile String pageHost;
+        /** How many requests the add-ons blocked on the current page. */
+        final AtomicInteger blocked = new AtomicInteger();
+        /** An add-on setting changed after this page loaded: it loads again the next time the tab is used. */
+        boolean stale;
 
         Tab(int id, String url) {
             this.id = id;
@@ -96,7 +105,29 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** The add-on settings as the background threads that answer requests see them. Replaced whole, never changed. */
+    private static final class AddonCfg {
+        final boolean ads;
+        final boolean trk;
+        final boolean pop;
+        final boolean cookies;
+        final boolean dark;
+        final String[] off;
+
+        AddonCfg(boolean ads, boolean trk, boolean pop, boolean cookies, boolean dark, String[] off) {
+            this.ads = ads;
+            this.trk = trk;
+            this.pop = pop;
+            this.cookies = cookies;
+            this.dark = dark;
+            this.off = off;
+        }
+    }
+
     private Store store;
+    private Blocker blocker;
+    private String addonScript = "";
+    private volatile AddonCfg addons;
     private final ArrayList<Tab> tabs = new ArrayList<>();
     private Tab active;
     private int nextId = 1;
@@ -129,6 +160,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         store = new Store(getFilesDir());
+        blocker = Blocker.load(this);
+        addonScript = Blocker.readAsset(this, "addons.js");
+        refreshAddons();
         buildUi();
         applyTheme();
 
@@ -486,7 +520,13 @@ public class MainActivity extends Activity {
         Tab prev = active;
         if (prev != null && prev != t && prev.view != null) prev.view.onPause();
         active = t;
+        boolean fresh = t.view == null;
         ensureView(t);
+        // An add-on setting changed since this page loaded: load it again now that it is shown.
+        if (t.stale) {
+            t.stale = false;
+            if (!fresh && Pages.isWeb(t.url)) t.view.reload();
+        }
         content.removeAllViews();
         content.addView(t.view, new FrameLayout.LayoutParams(MATCH, MATCH));
         t.view.onResume();
@@ -617,6 +657,13 @@ public class MainActivity extends Activity {
         m.add(Menu.NONE, M_BOOKMARKS, Menu.NONE, "Bookmarks");
         m.add(Menu.NONE, M_HISTORY, Menu.NONE, "History");
         m.add(Menu.NONE, M_DOWNLOADS, Menu.NONE, "Downloads");
+        int blockedNow = active.blocked.get();
+        m.add(Menu.NONE, M_EXTENSIONS, Menu.NONE, blockedNow > 0 ? "Extensions (" + blockedNow + " blocked)" : "Extensions");
+        final String site = web ? Blocker.cleanSite(Uri.parse(active.url).getHost()) : null;
+        if (site != null) {
+            boolean paused = Blocker.pausedFor(addons.off, site);
+            m.add(Menu.NONE, M_SITE, Menu.NONE, paused ? "Turn add-ons back on for " + site : "Pause add-ons on " + site);
+        }
         m.add(Menu.NONE, M_SETTINGS, Menu.NONE, "Settings");
         m.add(Menu.NONE, M_ABOUT, Menu.NONE, "Help and About");
         pm.setOnMenuItemClickListener(item -> {
@@ -641,6 +688,12 @@ public class MainActivity extends Activity {
                     break;
                 case M_DOWNLOADS:
                     openPage("downloads");
+                    break;
+                case M_EXTENSIONS:
+                    openPage("settings#extensions");
+                    break;
+                case M_SITE:
+                    if (site != null) toggleSite(site);
                     break;
                 case M_SETTINGS:
                     openPage("settings");
@@ -715,7 +768,26 @@ public class MainActivity extends Activity {
         w.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return Pages.serve(MainActivity.this, request.getUrl());
+                Uri u = request.getUrl();
+                WebResourceResponse own = Pages.serve(MainActivity.this, u);
+                if (own != null) return own;
+                // Ads and trackers: a request on the block list gets an empty answer and never loads.
+                String scheme = u.getScheme();
+                if (!"http".equals(scheme) && !"https".equals(scheme)) return null;
+                String host = u.getHost();
+                if (request.isForMainFrame()) {
+                    t.pageHost = Blocker.cleanSite(host);
+                    return null;
+                }
+                AddonCfg c = addons;
+                if (c == null || blocker == null || (!c.ads && !c.trk)) return null;
+                String page = t.pageHost;
+                if (page != null && Blocker.pausedFor(c.off, page)) return null;
+                if (blocker.blocks(host, u.getPath(), page, c.ads, c.trk)) {
+                    t.blocked.incrementAndGet();
+                    return Pages.blocked();
+                }
+                return null;
             }
 
             @Override
@@ -728,6 +800,9 @@ public class MainActivity extends Activity {
                 t.url = url;
                 t.loading = true;
                 t.progress = 5;
+                t.blocked.set(0);
+                t.pageHost = Pages.isWeb(url) ? Blocker.cleanSite(Uri.parse(url).getHost()) : null;
+                injectAddons(view, url);
                 if (t == active) refreshBar();
             }
 
@@ -735,6 +810,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 t.loading = false;
                 t.progress = 100;
+                injectAddons(view, url); // does nothing when the page already has it
                 if (Pages.isWeb(url)) {
                     store.setHistoryTitle(url, view.getTitle());
                     store.save();
@@ -810,6 +886,56 @@ public class MainActivity extends Activity {
         } else {
             toast("Please update Android System WebView in Google Play. The browser pages need it.");
         }
+    }
+
+    // ------------------------------------------------------------ add-ons
+
+    /** Reads the add-on settings for the threads that answer requests. Call after any change to them. */
+    private void refreshAddons() {
+        addons = new AddonCfg(store.flag("block_ads"), store.flag("block_trackers"), store.flag("block_popups"),
+                store.flag("hide_cookie_popups"), store.flag("dark_pages"), store.offSites());
+    }
+
+    /** Every web page is loaded again when its tab is next used, so it follows the new add-on settings. */
+    private void markAddonsStale() {
+        for (Tab t : tabs) t.stale = true;
+    }
+
+    /**
+     * Runs ui/addons.js in a web page: hides ad boxes and cookie banners, blocks pop-ups, makes dark pages and
+     * skips video ads on YouTube. (Requests are blocked separately, in shouldInterceptRequest.)
+     */
+    private void injectAddons(WebView view, String url) {
+        AddonCfg c = addons;
+        if (c == null || addonScript.isEmpty() || !Pages.isWeb(url)) return;
+        try {
+            JSONObject o = new JSONObject();
+            Store.put(o, "ads", c.ads);
+            Store.put(o, "trk", c.trk);
+            Store.put(o, "pop", c.pop);
+            Store.put(o, "cookies", c.cookies);
+            Store.put(o, "dark", c.dark);
+            JSONArray off = new JSONArray();
+            for (String h : c.off) off.put(h);
+            Store.put(o, "off", off);
+            String js = "window.__RM_CFG=" + o + ";window.__RM_LIST=" + JSONObject.quote(blocker.raw) + ";\n" + addonScript;
+            view.evaluateJavascript(js, null);
+        } catch (RuntimeException e) {
+            // an add-on must never stop a page from loading
+        }
+    }
+
+    /** Menu item: pauses the add-ons on a site, or turns them back on. The page loads again. */
+    private void toggleSite(String site) {
+        store.toggleSite(site);
+        store.save();
+        refreshAddons();
+        markAddonsStale();
+        if (active != null) {
+            active.stale = false;
+            if (active.view != null) active.view.reload();
+        }
+        pushAll();
     }
 
     /** Links that are not web pages (mailto:, tel:, other apps). Web pages load in the tab as usual. */
@@ -970,6 +1096,20 @@ public class MainActivity extends Activity {
             case "setSetting":
                 setSetting(v);
                 break;
+            case "addonSite": {
+                String raw = v.optString("host", "").trim();
+                String host = Blocker.cleanSite(raw.contains("://") ? Uri.parse(raw).getHost() : raw);
+                if (host == null) {
+                    toastPage(t, "That is not a site address. Try something like example.com");
+                    break;
+                }
+                store.setSite(host, v.optBoolean("off", true));
+                store.save();
+                refreshAddons();
+                markAddonsStale();
+                pushAll();
+                break;
+            }
             case "clearHistory":
                 store.clearHistory();
                 store.save();
@@ -1015,6 +1155,10 @@ public class MainActivity extends Activity {
                 break;
             case "https_only":
             case "block_trackers":
+            case "block_ads":
+            case "block_popups":
+            case "hide_cookie_popups":
+            case "dark_pages":
             case "show_home":
             case "show_sync_button":
             case "show_tab_search":
@@ -1040,6 +1184,8 @@ public class MainActivity extends Activity {
                 break;
         }
         store.save();
+        refreshAddons();
+        if (oneOf(key, "block_trackers", "block_ads", "block_popups", "hide_cookie_popups", "dark_pages")) markAddonsStale();
         for (Tab t : tabs) {
             if (t.view != null) t.view.getSettings().setTextZoom(store.zoom());
         }

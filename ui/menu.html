@@ -16,6 +16,8 @@ button{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer
 .i{display:flex;align-items:center;width:100%;min-height:36px;padding:0 10px;border-radius:8px;text-align:left}
 .i:hover,.i:focus-visible{background:var(--hover);outline:0}
 .i .k{margin-left:auto;color:var(--muted);font-size:12px}
+.i .t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.i#site{color:var(--muted);font-size:13px}
 .s{height:1px;margin:6px 4px;background:var(--line)}
 .z{display:flex;align-items:center;gap:4px;padding:2px 4px 2px 10px}
 .z span:first-child{flex:1}
@@ -35,6 +37,8 @@ button{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer
   <button class="i" role="menuitem" data-i="bookmarks">Bookmarks</button>
   <button class="i" role="menuitem" data-i="history">History</button>
   <button class="i" role="menuitem" data-i="downloads">Downloads</button>
+  <button class="i" role="menuitem" data-i="extensions">Extensions <span class="k" id="blk"></span></button>
+  <button class="i" role="menuitem" data-i="siteAddons" id="site" hidden><span class="t" id="sitet"></span></button>
   <button class="i" role="menuitem" data-i="sync">Backup and Sync <span class="k" id="sync">Off</span></button>
   <div class="s"></div>
   <div class="z"><span>Zoom</span><button data-i="zoomOut" aria-label="Zoom out">&minus;</button><b id="zv">100%</b><button data-i="zoomIn" aria-label="Zoom in">+</button></div>
@@ -63,6 +67,20 @@ document.getElementById('sync').textContent = q.get('sync') === '1' ? 'On' : 'Of
 const th = q.get('theme');
 if (th === 'Light') document.documentElement.dataset.theme = 'light';
 else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
+// Add-ons: the number blocked on this page, and a pause switch for this site (not offered on the browser's own pages).
+{
+  const site = q.get('site') || '', paused = q.get('paused') === '1', n = parseInt(q.get('blocked') || '0', 10) || 0;
+  const blk = document.getElementById('blk');
+  if (paused) blk.textContent = 'Paused here';
+  else if (n > 0) blk.textContent = n + ' blocked';
+  if (site) {
+    const b = document.getElementById('site');
+    const label = paused ? 'Turn add-ons back on for ' + site : 'Pause add-ons on ' + site;
+    document.getElementById('sitet').textContent = label;
+    b.title = label;
+    b.hidden = false;
+  }
+}
 if (q.get('upd') === '1') { document.getElementById('upd').hidden = false; document.getElementById('updsep').hidden = false; }
 window.addEventListener('load', () => { const f = document.querySelector('.i:not([hidden])'); if (f) f.focus(); });
 </script>
