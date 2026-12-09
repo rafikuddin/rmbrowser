@@ -120,6 +120,14 @@ final class Store {
             if (h != null && !contains(cleaned, h)) cleaned.put(h);
         }
         put(s, "addon_off_sites", cleaned);
+        // Unblock sites. The address ends up in the web view's proxy rule, so only a plain host and port are kept.
+        ensure(s, "proxy_on", false);
+        put(s, "proxy_kind", ProxyTool.cleanKind(s.optString("proxy_kind", "socks5")));
+        String ph = ProxyTool.cleanHost(s.optString("proxy_host", ""));
+        String pp = ProxyTool.cleanPort(s.optString("proxy_port", ""));
+        put(s, "proxy_host", ph == null ? "" : ph);
+        put(s, "proxy_port", pp == null ? "" : pp);
+        if (ph == null || pp == null) put(s, "proxy_on", false);
         ensure(s, "show_home", true);
         ensure(s, "home_url", "");
         ensure(s, "show_sync_button", true);

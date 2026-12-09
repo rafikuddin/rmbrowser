@@ -7,6 +7,7 @@
 mod browser;
 mod cloud;
 mod oauth;
+mod proxy;
 mod state;
 mod update;
 

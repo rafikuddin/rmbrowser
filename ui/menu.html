@@ -71,8 +71,10 @@ else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
 {
   const site = q.get('site') || '', paused = q.get('paused') === '1', n = parseInt(q.get('blocked') || '0', 10) || 0;
   const blk = document.getElementById('blk');
-  if (paused) blk.textContent = 'Paused here';
-  else if (n > 0) blk.textContent = n + ' blocked';
+  let t = paused ? 'Paused here' : (n > 0 ? n + ' blocked' : '');
+  // Unblock sites: every page of this run goes through a proxy (set in Extensions)
+  if (q.get('proxy') === '1') t = t ? 'Proxy · ' + t : 'Proxy on';
+  blk.textContent = t;
   if (site) {
     const b = document.getElementById('site');
     const label = paused ? 'Turn add-ons back on for ' + site : 'Pause add-ons on ' + site;

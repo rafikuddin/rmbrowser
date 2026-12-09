@@ -49,6 +49,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.ProxyConfig;
+import androidx.webkit.ProxyController;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
@@ -163,6 +165,7 @@ public class MainActivity extends Activity {
         blocker = Blocker.load(this);
         addonScript = Blocker.readAsset(this, "addons.js");
         refreshAddons();
+        applyProxy();
         buildUi();
         applyTheme();
 
@@ -891,6 +894,44 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ add-ons
 
     /** Reads the add-on settings for the threads that answer requests. Call after any change to them. */
+    /** True while every page of this app goes through the saved proxy. */
+    private boolean proxyActive;
+
+    /**
+     * Sends the web views through the saved proxy, or back to a direct connection. Returns null when that worked
+     * and a sentence for the person when it did not.
+     */
+    private String applyProxy() {
+        JSONObject st = store.settings();
+        boolean on = st.optBoolean("proxy_on", false);
+        String host = ProxyTool.cleanHost(st.optString("proxy_host", ""));
+        String port = ProxyTool.cleanPort(st.optString("proxy_port", ""));
+        proxyActive = false;
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            return on ? "This phone's web view cannot use a proxy. Updating Android System WebView may fix that." : null;
+        }
+        java.util.concurrent.Executor now = Runnable::run;
+        try {
+            if (!on || host == null || port == null) {
+                ProxyController.getInstance().clearProxyOverride(now, () -> { });
+                return null;
+            }
+            for (String rule : ProxyTool.rules(st.optString("proxy_kind", "socks5"), host, port)) {
+                try {
+                    ProxyConfig cfg = new ProxyConfig.Builder().addProxyRule(rule).build();
+                    ProxyController.getInstance().setProxyOverride(cfg, now, () -> { });
+                    proxyActive = true;
+                    return null;
+                } catch (IllegalArgumentException e) {
+                    // this web view does not know that form of rule: try the next one
+                }
+            }
+            return "This phone's web view did not accept that proxy.";
+        } catch (UnsupportedOperationException e) {
+            return "This phone's web view cannot use a proxy. Updating Android System WebView may fix that.";
+        }
+    }
+
     private void refreshAddons() {
         addons = new AddonCfg(store.flag("block_ads"), store.flag("block_trackers"), store.flag("block_popups"),
                 store.flag("hide_cookie_popups"), store.flag("dark_pages"), store.offSites());
@@ -1039,7 +1080,12 @@ public class MainActivity extends Activity {
     private void pushState(Tab t) {
         JSONObject msg = new JSONObject();
         Store.put(msg, "type", "state");
-        Store.put(msg, "state", store.pageState());
+        JSONObject st = store.pageState();
+        JSONObject px = new JSONObject();
+        Store.put(px, "active", proxyActive);
+        Store.put(px, "restart", false); // a phone uses a new proxy at once
+        Store.put(st, "proxy", px);
+        Store.put(msg, "state", st);
         Store.put(msg, "os", "android");
         Store.put(msg, "update", updateInfo());
         send(t, msg);
@@ -1096,6 +1142,47 @@ public class MainActivity extends Activity {
             case "setSetting":
                 setSetting(v);
                 break;
+            // Unblock sites: save the proxy and use it at once.
+            case "proxySet": {
+                boolean on = v.optBoolean("on", false);
+                String kind = ProxyTool.cleanKind(v.optString("kind", ""));
+                String host = ProxyTool.cleanHost(v.optString("host", ""));
+                String port = ProxyTool.cleanPort(v.optString("port", ""));
+                if (on && (host == null || port == null)) {
+                    toastPage(t, "Type the proxy address and port first, for example 127.0.0.1 and 9050.");
+                    break;
+                }
+                JSONObject st = store.settings();
+                Store.put(st, "proxy_on", on);
+                Store.put(st, "proxy_kind", kind);
+                if (host != null) Store.put(st, "proxy_host", host);
+                else if (v.optString("host", "").trim().isEmpty()) Store.put(st, "proxy_host", "");
+                if (port != null) Store.put(st, "proxy_port", port);
+                else if (v.optString("port", "").trim().isEmpty()) Store.put(st, "proxy_port", "");
+                String problem = applyProxy();
+                if (problem != null) {
+                    Store.put(st, "proxy_on", false);
+                    applyProxy();
+                    toastPage(t, problem);
+                }
+                store.save();
+                markAddonsStale();
+                pushAll();
+                break;
+            }
+            // "Check": look at the proxy on a worker thread, then answer with a message.
+            case "proxyCheck": {
+                final String kind = v.optString("kind", ""), host = v.optString("host", ""), port = v.optString("port", "");
+                new Thread(() -> {
+                    final String msg = ProxyTool.check(kind, host, port);
+                    runOnUiThread(() -> {
+                        if (t.view != null) toastPage(t, msg);
+                    });
+                }).start();
+                break;
+            }
+            case "proxyRestart":
+                break; // not needed on a phone
             case "addonSite": {
                 String raw = v.optString("host", "").trim();
                 String host = Blocker.cleanSite(raw.contains("://") ? Uri.parse(raw).getHost() : raw);

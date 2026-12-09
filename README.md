@@ -35,6 +35,11 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
   default; cookie pop-ups and dark pages are off. The menu shows how many ads and trackers were blocked on the page and has
   **Pause add-ons on this site** (and the same page in Settings lists paused sites, where you can also add one by name).
   See "Add-ons" below for how they work and what they cannot do.
+- **Unblock sites** (a card on the same page). Sends web pages through a proxy or VPN program you already have, to open
+  sites your network blocks. It is **not a VPN service**: there are no servers behind it. You give it an address and a port
+  (SOCKS5 or HTTP), or press a ready-made fill-in for Tor, Tor or Orbot, or Cloudflare WARP in proxy mode. **Check** tells
+  you whether anything answers there. On Windows, macOS and Linux it is used after a restart (there is a **Restart now**
+  button and your tabs come back). On Android it is used at once. The menu says "Proxy on" while it is in use.
 - Settings: also HTTPS-only for typed addresses
 - **Backup to Google Drive or OneDrive**
   - Sign in with the account. No passphrase.
@@ -74,6 +79,7 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `.../Store.java` | the saved data (`state.json`, same shape as the computer version) |
 | `.../Pages.java` | address rules, and serving the built-in pages from `https://app.localhost` |
 | `.../Blocker.java` | the block list (`ui/blocklist.txt`) and the rule that decides what to block |
+| `.../ProxyTool.java` | Unblock sites: address checks, the proxy rules for the web view, and the Check button |
 
 The pages talk to the app through `window.ipc.postMessage`, which exists only on `https://app.localhost` (Android
 `WebMessageListener`), so no website can send the app commands. The built-in pages are sent with a strict content security policy.
@@ -169,6 +175,7 @@ ui/tabsearch.html  the "search tabs" list
 ui/menu.html     the menu popup
 ui/pages.html    new tab, settings (including Extensions), history, bookmarks, downloads, help, welcome
 ui/addons.js     the add-ons: runs at the start of every web page
+src/proxy.rs     Unblock sites: address checks, the Check button, restarting (standard library only)
 ui/blocklist.txt the list of ad and tracker hosts (shared with the Android app)
 assets/          logo files (see below)
 build.rs         Windows icon for the .exe
@@ -224,6 +231,46 @@ entries. Nothing is blocked by a whole-site rule such as `google.com` or `youtub
 - Skipping YouTube ads is best effort. YouTube changes its page often, so it may stop working until the script is updated.
 - Dark pages is a colour trick (invert, then flip the hues back, with pictures and video turned the right way again).
   It is fine for text pages and looks odd on some sites. Turn it off for those with Pause, or switch the add-on off.
+
+### Unblock sites (proxy)
+
+This is the answer to "an add-on that works like a VPN". Be clear about what it is: **RM Browser cannot be a VPN by itself.**
+A VPN needs servers in other places, they cost money to run, and nothing in a browser's code can replace them. What the
+browser can do is send its pages through a proxy that something else provides. Where that something comes from:
+
+- **Tor** (free): keep Tor Browser open and press *Tor Browser* (127.0.0.1, port 9150), or use the Tor service or Orbot on
+  Android (127.0.0.1, port 9050). Slow, but it opens many blocked sites.
+- **Cloudflare WARP** (free): switch the WARP app to proxy mode and press *Cloudflare WARP* (127.0.0.1, port 40000).
+  Cloudflare names this default port in its documentation; on some versions the command to switch modes is
+  `warp-cli mode proxy`, on older ones `warp-cli set-mode proxy`.
+- **A VPN company's proxy address**, if their account page gives a SOCKS5 or HTTP one **that needs no login**.
+- **Not** free proxy lists from the internet: whoever runs a proxy sees which sites you open.
+
+On a phone the same job is often done by running a VPN app, which covers every app including this one. This add-on is for a
+proxy you want only RM Browser to use.
+
+How it works:
+
+- **Computers:** the address is passed to the web view when it is created (`with_proxy_config`: HTTP CONNECT or SOCKS5).
+  Every web view of one run (the toolbar, the menu, every tab, private tabs too) is made with the same address, because
+  on Windows they share one engine that refuses to start with different options. That is why a change needs a restart.
+  *Restart now* quits and starts the program again after it has exited (PowerShell on Windows, `sh` elsewhere), and the
+  tabs come back. **New window** passes the proxy of the running window on to the new one (`RM_PROXY`).
+- **macOS** needs version 14 or newer, and the `mac-proxy` switch in `Cargo.toml` (it is set for macOS builds only).
+- **Android:** `ProxyController.setProxyOverride` (androidx.webkit). It needs a web view that supports `PROXY_OVERRIDE`;
+  if it does not, the card says so and the switch goes back to off. A SOCKS5 address is tried as `socks5://` first and as
+  `socks://` if the web view refuses that.
+- **A proxy that needs a user name and password does not work yet.** Neither the SOCKS5 setting of the web view nor this
+  page can send one. *Check* says so when the proxy asks for a login.
+- **Fail closed.** While it is on, pages do not load if the proxy stops answering. They do not quietly go direct.
+  The browser's own pages (new tab, settings) are served from inside the program, so they should still open and let you turn it off (not yet tried in the real window).
+- A backup restored from another computer does **not** switch the proxy on or off here.
+- **What Check proves:** that something answers at that address, and for SOCKS5 that it speaks SOCKS5 without a login. It
+  cannot prove that sites will open.
+- It will not beat every block. A proxy hides *where you connect to* from your network. It does not hide what you do from
+  the proxy's owner, and sites can still block known proxy addresses. If a site is blocked only by its name lookup (DNS), a
+  secure DNS setting on the device may be enough (Private DNS on Android, DNS over HTTPS on Windows 11). RM Browser does
+  not change DNS by itself.
 
 ## Logo and icons
 
@@ -367,6 +414,15 @@ shape depends on the `wry` / `tao` version:
   switch to it, so check that the page reloads, the right tab ends up shown, and the address bar keeps its text. Also check
   that the blocked count in the menu goes up on a page with ads, and that **Pause add-ons on this site** reloads the page
   with ads back. The script was tested in a desktop browser against test pages, not inside the real window
+- Unblock sites (new), computers: whether `with_proxy_config` takes effect for every web view on WebView2 (it is passed as a
+  start-up option), whether the browser's own pages and the update check still work with a proxy on, that *Restart now*
+  really restarts (PowerShell waits for this program to exit, then starts it; check it on a path with spaces), that **New
+  window** opens with the same proxy, and that nothing is shown on screen while the helper runs. The Rust is
+  not compiled; the checks of addresses, the Check button and the `RM_PROXY` text are tested on their own. The macOS build
+  with `mac-proxy` has never been built
+- Unblock sites, Android: that `ProxyController` accepts the rules (`socks5://` then `socks://`), that pages really go
+  through it on a phone, and that the pages already open are reloaded when you switch to them. The Java compiled against
+  stand-ins for the Android classes and its logic was tested there; it was never run on a phone
 - Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
   bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)
 - Ctrl+Tab: pages tell the browser about the key through a small script. A web view may keep Ctrl+Tab for itself on

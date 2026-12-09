@@ -3,6 +3,7 @@
 use crate::{
     cloud::{self, Payload},
     oauth::{self, Provider},
+    proxy,
     state::{now_human, now_iso, DownloadItem, Settings, SignInKeys, State},
     update::{self, Status},
     UserEvent,
@@ -20,7 +21,7 @@ use tao::{
 use wry::{
     dpi::{LogicalPosition, LogicalSize},
     http::{Request, Response},
-    NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder,
+    NewWindowResponse, PageLoadEvent, ProxyConfig, ProxyEndpoint, Rect, WebView, WebViewBuilder,
 };
 
 const CHROME_HTML: &str = include_str!("../ui/chrome.html");
@@ -84,12 +85,34 @@ pub enum Source {
 
 /// Results coming back from worker threads that talk to Google Drive or OneDrive.
 pub enum CloudMsg {
-    SignedIn { page: u32, provider: Provider, account: String },
-    BackedUp { page: u32 },
-    Backups { page: u32, list: Vec<cloud::BackupMeta> },
-    Restored { page: u32, payload: Payload },
-    Deleted { page: u32 },
-    Failed { page: u32, error: String },
+    SignedIn {
+        page: u32,
+        provider: Provider,
+        account: String,
+    },
+    BackedUp {
+        page: u32,
+    },
+    Backups {
+        page: u32,
+        list: Vec<cloud::BackupMeta>,
+    },
+    Restored {
+        page: u32,
+        payload: Payload,
+    },
+    Deleted {
+        page: u32,
+    },
+    Failed {
+        page: u32,
+        error: String,
+    },
+    /// A plain message for the page that asked (the answer of "Check the proxy").
+    Notice {
+        page: u32,
+        msg: String,
+    },
 }
 
 // ---------------------------------------------------------------- platform glue
@@ -122,6 +145,14 @@ fn attach(builder: WebViewBuilder, _window: &Window, surface: &Surface) -> WebVi
 #[cfg(not(target_os = "linux"))]
 fn attach(builder: WebViewBuilder, window: &Window, _surface: &Surface) -> WebView {
     builder.build_as_child(window).expect("could not create a web view")
+}
+
+/// Every web view of the program (the toolbar, the menu and each tab) has to be made with the same proxy:
+/// they share one web view engine, and on Windows it refuses to start a second one with other options.
+fn with_proxy(builder: WebViewBuilder, choice: Option<proxy::Choice>) -> WebViewBuilder {
+    let Some((kind, host, port)) = choice else { return builder };
+    let endpoint = ProxyEndpoint { host, port };
+    builder.with_proxy_config(if kind == "http" { ProxyConfig::Http(endpoint) } else { ProxyConfig::Socks5(endpoint) })
 }
 
 // ---------------------------------------------------------------- helpers
@@ -207,6 +238,8 @@ pub struct Browser {
     was_max: bool,
     /// Goes up whenever an add-on setting changes. A tab made with an older number is made again before it is used.
     addons_gen: u32,
+    /// The proxy this run started with. It cannot change until the browser is started again.
+    proxy_boot: Option<proxy::Choice>,
 }
 
 impl Browser {
@@ -221,10 +254,15 @@ impl Browser {
         });
         // Every tab and layout() sets the real size right after the first tab exists.
         let ch = top_height(&state.settings, true);
+        // A browser started by "New window" uses the proxy of the one that started it (see proxy::to_env).
+        let proxy_boot = match std::env::var("RM_PROXY").ok().and_then(|v| proxy::from_env(&v)) {
+            Some(choice) => choice,
+            None => state.settings.proxy_endpoint(),
+        };
 
         let p = proxy.clone();
         let chrome = attach(
-            WebViewBuilder::new()
+            with_proxy(WebViewBuilder::new(), proxy_boot.clone())
                 .with_bounds(rect(0.0, 0.0, size.width, ch))
                 .with_url(internal("chrome"))
                 .with_custom_protocol("app".into(), |_, req| serve(&req))
@@ -270,6 +308,7 @@ impl Browser {
             quit: false,
             was_max: false,
             addons_gen: 0,
+            proxy_boot,
         };
         // After a restart that finished an update, the tabs come back.
         let saved = std::mem::take(&mut b.state.restore_tabs);
@@ -405,7 +444,7 @@ impl Browser {
                 let paused = site.as_deref().map(|h| self.paused_at(h).is_some()).unwrap_or(false);
                 let blocked = self.active_tab().map(|t| t.blocked).unwrap_or(0);
                 let url = format!(
-                    "{}#zoom={}&sync={}&theme={}&upd={}&site={}&paused={}&blocked={}",
+                    "{}#zoom={}&sync={}&theme={}&upd={}&site={}&paused={}&blocked={}&proxy={}",
                     internal("menu"),
                     zoom,
                     self.state.backup.provider.is_some() as u8,
@@ -413,7 +452,8 @@ impl Browser {
                     matches!(self.update, Status::Ready { .. }) as u8,
                     site.unwrap_or_default(),
                     paused as u8,
-                    blocked
+                    blocked,
+                    self.proxy_boot.is_some() as u8
                 );
                 (url, String::new())
             }
@@ -422,7 +462,7 @@ impl Browser {
             }
         };
         let p = self.proxy.clone();
-        let mut builder = WebViewBuilder::new()
+        let mut builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
             .with_bounds(self.menu_rect())
             .with_url(url)
             .with_custom_protocol("app".into(), |_, req| serve(&req))
@@ -489,7 +529,7 @@ impl Browser {
         let (p_ipc, p_title, p_url, p_win, p_dl) =
             (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
         let addons = self.addon_script();
-        let builder = WebViewBuilder::new()
+        let builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
             .with_bounds(bounds)
             .with_url(url)
             .with_incognito(private)
@@ -767,6 +807,11 @@ impl Browser {
             "googleSecret": Provider::Google.secret_set(),
             "microsoft": Provider::OneDrive.key_source(),
         });
+        // A proxy change is used only after a restart: the page shows a button for it.
+        v["proxy"] = json!({
+            "active": self.proxy_boot.is_some(),
+            "restart": self.state.settings.proxy_endpoint() != self.proxy_boot,
+        });
         v
     }
 
@@ -1033,7 +1078,10 @@ impl Browser {
                     }
                     "newWindow" => {
                         if let Ok(exe) = std::env::current_exe() {
-                            let _ = std::process::Command::new(exe).spawn();
+                            // the new window must use the proxy this one uses, not one saved since
+                            let _ = std::process::Command::new(exe)
+                                .env("RM_PROXY", proxy::to_env(&self.proxy_boot))
+                                .spawn();
                         }
                     }
                     "bookmarks" => self.open_internal("bookmarks"),
@@ -1350,6 +1398,49 @@ impl Browser {
                 self.push_chrome();
                 self.push_all_pages();
             }
+            // Unblock sites: save the proxy. On computers it is used after the next start.
+            "proxySet" => {
+                let on = v["on"].as_bool().unwrap_or(false);
+                let kind = proxy::clean_kind(&s("kind"));
+                let host = proxy::clean_host(&s("host"));
+                let port = proxy::clean_port(&s("port"));
+                if on && (host.is_none() || port.is_none()) {
+                    self.toast(id, "Type the proxy address and port first, for example 127.0.0.1 and 9050.");
+                    return;
+                }
+                let st = &mut self.state.settings;
+                st.proxy_on = on;
+                st.proxy_kind = kind.to_string();
+                match host {
+                    Some(h) => st.proxy_host = h,
+                    None if s("host").trim().is_empty() => st.proxy_host.clear(),
+                    None => {}
+                }
+                match port {
+                    Some(p) => st.proxy_port = p,
+                    None if s("port").trim().is_empty() => st.proxy_port.clear(),
+                    None => {}
+                }
+                self.state.save();
+                self.push_all_pages();
+            }
+            // "Check the proxy": look at it on a worker thread, then answer with a message.
+            "proxyCheck" => {
+                let (kind, host, port) = (s("kind"), s("host"), s("port"));
+                let px = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let msg = proxy::check(&kind, &host, &port);
+                    let _ = px.send_event(UserEvent::Cloud(CloudMsg::Notice { page: id, msg }));
+                });
+            }
+            // Quit and start again so that the saved proxy is used. The tabs come back, like after an update.
+            "proxyRestart" => {
+                self.state.restore_tabs =
+                    self.tabs.iter().filter(|t| !t.private && !is_internal(&t.url)).map(|t| t.url.clone()).collect();
+                self.state.save();
+                proxy::relaunch_after_exit();
+                self.quit = true;
+            }
             // Pause the add-ons on a site (or turn them back on), from the Extensions section.
             "addonSite" => {
                 let raw = s("host");
@@ -1558,7 +1649,13 @@ impl Browser {
                     self.state.history.truncate(500);
                 }
                 if let Some(s) = payload.settings {
+                    // The proxy belongs to this computer: a backup from another one must not switch it on or off.
+                    let local = self.state.settings.clone();
                     self.state.settings = s;
+                    self.state.settings.proxy_on = local.proxy_on;
+                    self.state.settings.proxy_kind = local.proxy_kind;
+                    self.state.settings.proxy_host = local.proxy_host;
+                    self.state.settings.proxy_port = local.proxy_port;
                     self.state.settings.migrate();
                     self.addons_gen += 1;
                     self.apply_page_zoom();
@@ -1587,6 +1684,7 @@ impl Browser {
             CloudMsg::Failed { page, error } => {
                 self.send_page(page, json!({ "type": "error", "msg": error }));
             }
+            CloudMsg::Notice { page, msg } => self.toast(page, &msg),
         }
     }
 }

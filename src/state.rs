@@ -1,5 +1,6 @@
 //! Everything the browser remembers, saved as JSON in the user's data folder.
 
+use crate::proxy;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
@@ -44,8 +45,13 @@ pub struct Settings {
     pub dark_pages: bool,
     /// Sites where every add-on is paused.
     pub addon_off_sites: Vec<String>,
-    pub show_home: bool,  // Home button in the toolbar
-    pub home_url: String, // "" means the new tab page
+    /// Unblock sites: send web pages through this proxy. On computers it takes effect after a restart.
+    pub proxy_on: bool,
+    pub proxy_kind: String, // "socks5" | "http"
+    pub proxy_host: String,
+    pub proxy_port: String, // digits, as text
+    pub show_home: bool,    // Home button in the toolbar
+    pub home_url: String,   // "" means the new tab page
     pub show_sync_button: bool,
     pub show_tab_search: bool,
     pub vertical_tabs: bool,
@@ -74,6 +80,10 @@ impl Default for Settings {
             hide_cookie_popups: false,
             dark_pages: false,
             addon_off_sites: vec![],
+            proxy_on: false,
+            proxy_kind: "socks5".into(),
+            proxy_host: String::new(),
+            proxy_port: String::new(),
             show_home: true,
             home_url: String::new(),
             show_sync_button: true,
@@ -115,6 +125,20 @@ impl Settings {
         }
         seen.truncate(200);
         self.addon_off_sites = seen;
+        // The proxy ends up in the web view's start-up options, so it is checked the same way.
+        self.proxy_kind = proxy::clean_kind(&self.proxy_kind).to_string();
+        self.proxy_host = proxy::clean_host(&self.proxy_host).unwrap_or_default();
+        self.proxy_port = proxy::clean_port(&self.proxy_port).unwrap_or_default();
+    }
+
+    /// The proxy to use right now: None when it is off or the address is not filled in properly.
+    pub fn proxy_endpoint(&self) -> Option<proxy::Choice> {
+        if !self.proxy_on {
+            return None;
+        }
+        let host = proxy::clean_host(&self.proxy_host)?;
+        let port = proxy::clean_port(&self.proxy_port)?;
+        Some((proxy::clean_kind(&self.proxy_kind).to_string(), host, port))
     }
 }
 

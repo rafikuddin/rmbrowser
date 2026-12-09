@@ -129,6 +129,18 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 .xm li{margin:4px 0}
 .xf{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:auto}
 .xf .btn{height:36px}
+.xw{margin-top:12px}
+.pxf{display:grid;grid-template-columns:150px minmax(0,1fr) 120px;gap:10px}
+.pxf label{display:grid;gap:4px;font-size:12px;color:var(--muted);min-width:0}
+.pxf .inp,.pxf .sel{width:100%;max-width:none}
+.pxr{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pxr .btn{height:36px}
+.pxs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--hover);font-size:13px}
+.pxs.warn{background:var(--tint)}
+#pxhelp summary{cursor:pointer;color:var(--accent);font-weight:600;font-size:13px}
+#pxhelp ul{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px}
+#pxhelp li{margin:5px 0}
+@media(max-width:560px){.pxf{grid-template-columns:minmax(0,1fr)}}
 #xlist{margin-bottom:10px}
 details.how summary{cursor:pointer;color:var(--accent);font-weight:600}
 details.how ol{margin:8px 0 8px 18px;padding:0}
@@ -172,7 +184,7 @@ function toast(msg) {
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+  toastTimer = setTimeout(() => { t.hidden = true; }, Math.max(3500, String(msg).length * 60));
 }
 
 // ---------------------------------------------------------------- state
@@ -530,6 +542,7 @@ const XI = {
   pop: ico('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/><path d="M10 12.5l4 4M14 12.5l-4 4"/>'),
   cook: ico('<path d="M12 3a9 9 0 109 9 4 4 0 01-4-4 4 4 0 01-5-5z"/><circle cx="9" cy="11" r=".7"/><circle cx="14" cy="15" r=".7"/><circle cx="9.5" cy="15.5" r=".7"/>'),
   dark: ico('<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>'),
+  px: ico('<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/>'),
 };
 const ADDONS = [
   { key: 'block_ads', name: 'Ad blocker', icon: XI.ads, desc: 'Blocks ads and hides the empty boxes they leave on web pages. Also skips video ads on YouTube.',
@@ -553,7 +566,8 @@ const ADDONS = [
 function xcards() {
   const q = (F.xq || '').trim().toLowerCase();
   const list = ADDONS.filter(a => !q || (a.name + ' ' + a.desc).toLowerCase().includes(q));
-  if (!list.length) return empty('No add-ons match', 'Try another word.');
+  const showPx = !q || PX_WORDS.includes(q) || q.split(/\s+/).some(w => w.length > 1 && PX_WORDS.includes(w));
+  if (!list.length && !showPx) return empty('No add-ons match', 'Try another word.');
   F.xopen = F.xopen || {};
   return `<div class="xgrid">` + list.map(a => {
     const on = !!S.settings[a.key], open = !!F.xopen[a.key];
@@ -562,7 +576,47 @@ function xcards() {
       (open ? `<ul class="xm">${a.more.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '') +
       `<div class="xf"><button class="btn" data-a="xdet" data-k="${a.key}" aria-expanded="${open}">${open ? 'Hide details' : 'Details'}</button>` +
       `<button class="sw" role="switch" aria-checked="${on}" aria-label="${esc(a.name)}" data-a="tog" data-k="${a.key}"><i></i></button></div></section>`;
-  }).join('') + `</div>`;
+  }).join('') + `</div>` + (showPx ? xproxy() : '');
+}
+
+// Unblock sites: send web pages through a proxy that the person already has (this is not a VPN service).
+const PX_WORDS = 'unblock sites blocked blocks proxy vpn tor warp socks socks5 http banned censorship';
+const PRESETS = [
+  { id: 'torb', label: 'Tor Browser', kind: 'socks5', host: '127.0.0.1', port: '9150' },
+  { id: 'tor', label: 'Tor or Orbot', kind: 'socks5', host: '127.0.0.1', port: '9050' },
+  { id: 'warp', label: 'Cloudflare WARP', kind: 'socks5', host: '127.0.0.1', port: '40000' },
+];
+// what is typed in the form, or else what is saved
+const pxv = (id, key) => (F[id] !== undefined ? F[id] : (S.settings[key] || ''));
+const pxMsg = on => ({ cmd: 'proxySet', on, kind: pxv('pxk', 'proxy_kind'), host: pxv('pxh', 'proxy_host'), port: pxv('pxp', 'proxy_port') });
+
+function xproxy() {
+  const st = S.settings, px = S.proxy || {}, on = !!st.proxy_on;
+  const kind = pxv('pxk', 'proxy_kind') === 'http' ? 'http' : 'socks5';
+  const status = px.restart
+    ? `<div class="pxs warn" role="status"><span>Saved. Restart RM Browser to ${on ? 'start using' : 'stop using'} the proxy. Your tabs come back.</span><button class="btn pri" data-a="pxrestart">Restart now</button></div>`
+    : (px.active ? `<div class="pxs" role="status">On. Web pages go through the ${st.proxy_kind === 'http' ? 'HTTP' : 'SOCKS5'} proxy at ${esc(st.proxy_host)}:${esc(st.proxy_port)}.</div>` : '');
+  return `<section class="xc xw" aria-label="Unblock sites"><div class="xh"><span class="badge">${XI.px}</span><div class="tx">` +
+    `<div class="xn"><b>Unblock sites</b><span class="pill gray">Needs a proxy</span></div>` +
+    `<div class="sub">Opens sites that your network blocks, by sending web pages through a proxy or VPN program that you already have. ` +
+    `RM Browser is not a VPN and has no servers of its own.</div></div>` +
+    `<button class="sw" role="switch" aria-checked="${on}" aria-label="Unblock sites" data-a="pxtog"><i></i></button></div>` +
+    status +
+    `<div class="pxf"><label>Type<select class="sel" id="pxk" data-keep="1"><option value="socks5"${kind === 'socks5' ? ' selected' : ''}>SOCKS5</option><option value="http"${kind === 'http' ? ' selected' : ''}>HTTP</option></select></label>` +
+    `<label>Address<input class="inp" id="pxh" data-keep="1" placeholder="127.0.0.1" autocomplete="off" spellcheck="false" inputmode="url" value="${esc(pxv('pxh', 'proxy_host'))}"></label>` +
+    `<label>Port<input class="inp" id="pxp" data-keep="1" placeholder="9050" autocomplete="off" inputmode="numeric" value="${esc(pxv('pxp', 'proxy_port'))}"></label></div>` +
+    `<div class="pxr"><span class="sub">Fill in for:</span>` +
+    PRESETS.map(p => `<button class="btn" data-a="pxpre" data-k="${p.id}">${esc(p.label)}</button>`).join('') + `</div>` +
+    `<div class="pxr"><button class="btn" data-a="pxcheck">Check</button><button class="btn pri" data-a="pxsave">Save</button></div>` +
+    `<details id="pxhelp"${F.pxhelpOpen ? ' open' : ''}><summary>Where do I get a proxy?</summary><ul>` +
+    `<li><b>Tor</b> is free. Install and open Tor Browser and keep it open, then press Tor Browser above. It is slow, but it opens many blocked sites. On Android use the Orbot app and press Tor or Orbot.</li>` +
+    `<li><b>Cloudflare WARP</b> is free. Install the WARP app, switch it to proxy mode (in a terminal: warp-cli mode proxy, called set-mode in older versions), connect, then press Cloudflare WARP.</li>` +
+    `<li>Some VPN companies give a SOCKS5 or HTTP proxy address in your account. Type it above. RM Browser cannot send a user name and password yet, so it needs one without a login.</li>` +
+    `<li>Do not use free proxy lists from the internet. The person who runs a proxy can see which sites you open.</li>` +
+    `<li>If a site is blocked only by its name lookup, a secure DNS setting on your device may be enough: Private DNS on Android, DNS over HTTPS on Windows 11.</li>` +
+    `<li>Check only tells you that something answers at that address. It cannot tell that sites will open.</li>` +
+    `</ul></details>` +
+    `<p class="note" style="margin:0">${isAndroid() ? 'The proxy is used by RM Browser right away.' : 'On computers the proxy is used after RM Browser is restarted. Every page and every private tab then goes through it. If it stops answering, pages stop loading: turn this off to go back.'}</p></section>`;
 }
 
 function secExtensions() {
@@ -701,6 +755,11 @@ function act(a, d) {
     case 'wifi': post({ cmd: 'setWifi', value: !S.backup.wifi_only }); break;
     case 'xdet': F.xopen = F.xopen || {}; F.xopen[d.k] = !F.xopen[d.k]; render(); break;
     case 'xon': post({ cmd: 'addonSite', host: d.h, off: false }); break;
+    case 'pxpre': { const p = PRESETS.find(x => x.id === d.k); if (p) { F.pxk = p.kind; F.pxh = p.host; F.pxp = p.port; render(); } break; }
+    case 'pxtog': post(pxMsg(!S.settings.proxy_on)); break;
+    case 'pxsave': post(pxMsg(!!S.settings.proxy_on)); break;
+    case 'pxcheck': post(Object.assign(pxMsg(false), { cmd: 'proxyCheck' })); break;
+    case 'pxrestart': post({ cmd: 'proxyRestart' }); break;
     case 'clearHist': post({ cmd: 'clearHistory' }); break;
     case 'rmBm': post({ cmd: 'removeBookmark', url: d.u }); break;
     case 'openDl': post({ cmd: 'openDownloads' }); break;
@@ -777,7 +836,7 @@ document.addEventListener('submit', e => {
   if (t) post({ cmd: 'search', text: t });
 });
 
-document.addEventListener('toggle', e => { if (e.target.id === 'keyhelp') F.helpOpen = e.target.open; }, true);
+document.addEventListener('toggle', e => { if (e.target.id === 'keyhelp') F.helpOpen = e.target.open; else if (e.target.id === 'pxhelp') F.pxhelpOpen = e.target.open; }, true);
 
 document.addEventListener('input', e => {
   if (e.target.dataset && e.target.dataset.keep) {
