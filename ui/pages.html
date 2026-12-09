@@ -580,43 +580,54 @@ function xcards() {
 }
 
 // Unblock sites: send web pages through a proxy that the person already has (this is not a VPN service).
-const PX_WORDS = 'unblock sites blocked blocks proxy vpn tor warp socks socks5 http banned censorship';
-const PRESETS = [
-  { id: 'torb', label: 'Tor Browser', kind: 'socks5', host: '127.0.0.1', port: '9150' },
-  { id: 'tor', label: 'Tor or Orbot', kind: 'socks5', host: '127.0.0.1', port: '9050' },
-  { id: 'warp', label: 'Cloudflare WARP', kind: 'socks5', host: '127.0.0.1', port: '40000' },
-];
-// what is typed in the form, or else what is saved
-const pxv = (id, key) => (F[id] !== undefined ? F[id] : (S.settings[key] || ''));
-const pxMsg = on => ({ cmd: 'proxySet', on, kind: pxv('pxk', 'proxy_kind'), host: pxv('pxh', 'proxy_host'), port: pxv('pxp', 'proxy_port') });
+const PX_WORDS = 'unblock sites blocked blocks proxy vpn cloudflare warp socks socks5 http banned censorship';
+// Cloudflare WARP's local proxy is the default address
+const PX_DEFAULT = { proxy_kind: 'socks5', proxy_host: '127.0.0.1', proxy_port: '40000' };
+const PX_DOCS = 'https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/warp/configure-warp/warp-modes/';
+// what is typed in the form, or else what is saved, or else the Cloudflare WARP default
+const pxv = (id, key) => (F[id] !== undefined ? F[id] : (S.settings[key] || PX_DEFAULT[key] || ''));
+const pxStrict = () => (F.pxs !== undefined ? F.pxs === 'stop' : !!S.settings.proxy_strict);
+const pxMsg = on => ({ cmd: 'proxySet', on, strict: pxStrict(), kind: pxv('pxk', 'proxy_kind'), host: pxv('pxh', 'proxy_host'), port: pxv('pxp', 'proxy_port') });
 
 function xproxy() {
-  const st = S.settings, px = S.proxy || {}, on = !!st.proxy_on;
+  const st = S.settings, px = S.proxy || {}, on = !!st.proxy_on, android = isAndroid();
   const kind = pxv('pxk', 'proxy_kind') === 'http' ? 'http' : 'socks5';
-  const status = px.restart
-    ? `<div class="pxs warn" role="status"><span>Saved. Restart RM Browser to ${on ? 'start using' : 'stop using'} the proxy. Your tabs come back.</span><button class="btn pri" data-a="pxrestart">Restart now</button></div>`
-    : (px.active ? `<div class="pxs" role="status">On. Web pages go through the ${st.proxy_kind === 'http' ? 'HTTP' : 'SOCKS5'} proxy at ${esc(st.proxy_host)}:${esc(st.proxy_port)}.</div>` : '');
+  const addr = `${esc(st.proxy_host)}:${esc(st.proxy_port)}`;
+  let status = '';
+  if (px.fellBack) {
+    status = `<div class="pxs warn" role="status"><span>RM Browser could not reach the proxy at ${addr} ${android ? 'when it was switched on' : 'when it started'}, so pages open directly and do not go through it. ` +
+      `Start Cloudflare WARP in Local proxy mode, then ${android ? 'press Save' : 'press Restart now'}.</span>` +
+      (android ? '' : '<button class="btn pri" data-a="pxrestart">Restart now</button>') + `</div>`;
+  } else if (px.restart) {
+    status = `<div class="pxs warn" role="status"><span>Saved. Restart RM Browser to ${on ? 'start using' : 'stop using'} the proxy. Your tabs come back.</span><button class="btn pri" data-a="pxrestart">Restart now</button></div>`;
+  } else if (px.active) {
+    status = `<div class="pxs" role="status">On. Web pages go through the ${st.proxy_kind === 'http' ? 'HTTP' : 'SOCKS5'} proxy at ${addr}.</div>`;
+  }
+  const strict = pxStrict();
   return `<section class="xc xw" aria-label="Unblock sites"><div class="xh"><span class="badge">${XI.px}</span><div class="tx">` +
-    `<div class="xn"><b>Unblock sites</b><span class="pill gray">Needs a proxy</span></div>` +
-    `<div class="sub">Opens sites that your network blocks, by sending web pages through a proxy or VPN program that you already have. ` +
+    `<div class="xn"><b>Unblock sites</b><span class="pill gray">Cloudflare WARP</span></div>` +
+    `<div class="sub">Opens sites that your network blocks, by sending web pages through Cloudflare WARP on ${android ? 'this phone' : 'this computer'}. ` +
     `RM Browser is not a VPN and has no servers of its own.</div></div>` +
     `<button class="sw" role="switch" aria-checked="${on}" aria-label="Unblock sites" data-a="pxtog"><i></i></button></div>` +
     status +
     `<div class="pxf"><label>Type<select class="sel" id="pxk" data-keep="1"><option value="socks5"${kind === 'socks5' ? ' selected' : ''}>SOCKS5</option><option value="http"${kind === 'http' ? ' selected' : ''}>HTTP</option></select></label>` +
     `<label>Address<input class="inp" id="pxh" data-keep="1" placeholder="127.0.0.1" autocomplete="off" spellcheck="false" inputmode="url" value="${esc(pxv('pxh', 'proxy_host'))}"></label>` +
-    `<label>Port<input class="inp" id="pxp" data-keep="1" placeholder="9050" autocomplete="off" inputmode="numeric" value="${esc(pxv('pxp', 'proxy_port'))}"></label></div>` +
-    `<div class="pxr"><span class="sub">Fill in for:</span>` +
-    PRESETS.map(p => `<button class="btn" data-a="pxpre" data-k="${p.id}">${esc(p.label)}</button>`).join('') + `</div>` +
-    `<div class="pxr"><button class="btn" data-a="pxcheck">Check</button><button class="btn pri" data-a="pxsave">Save</button></div>` +
-    `<details id="pxhelp"${F.pxhelpOpen ? ' open' : ''}><summary>Where do I get a proxy?</summary><ul>` +
-    `<li><b>Tor</b> is free. Install and open Tor Browser and keep it open, then press Tor Browser above. It is slow, but it opens many blocked sites. On Android use the Orbot app and press Tor or Orbot.</li>` +
-    `<li><b>Cloudflare WARP</b> is free. Install the WARP app, switch it to proxy mode (in a terminal: warp-cli mode proxy, called set-mode in older versions), connect, then press Cloudflare WARP.</li>` +
-    `<li>Some VPN companies give a SOCKS5 or HTTP proxy address in your account. Type it above. RM Browser cannot send a user name and password yet, so it needs one without a login.</li>` +
+    `<label>Port<input class="inp" id="pxp" data-keep="1" placeholder="40000" autocomplete="off" inputmode="numeric" value="${esc(pxv('pxp', 'proxy_port'))}"></label></div>` +
+    `<div class="pxf" style="grid-template-columns:minmax(0,1fr)"><label>If the proxy does not answer ${android ? 'when it is switched on' : 'when RM Browser starts'}` +
+    `<select class="sel" id="pxs" data-keep="1"><option value="direct"${strict ? '' : ' selected'}>Open pages directly (recommended)</option><option value="stop"${strict ? ' selected' : ''}>Stop loading pages</option></select></label></div>` +
+    `<div class="pxr"><button class="btn" data-a="pxpre">Reset to Cloudflare WARP</button><button class="btn" data-a="pxcheck">Check</button><button class="btn pri" data-a="pxsave">Save</button></div>` +
+    `<details id="pxhelp"${F.pxhelpOpen ? ' open' : ''}><summary>How do I set up Cloudflare WARP?</summary><ul>` +
+    (android
+      ? `<li>On Android the Cloudflare WARP app (1.1.1.1) is a VPN for the whole phone. Turn it on there and RM Browser uses it with no setup. This add-on is only for a proxy that runs on the phone.</li>`
+      : `<li>Cloudflare WARP has to be running on this computer in <b>Local proxy mode</b>. Cloudflare sets it up in Cloudflare One (Device profiles, Service mode, Local proxy mode) and says the default port is 40000. ` +
+        `<a href="${PX_DOCS}" target="_blank" rel="noopener noreferrer">Cloudflare's page about modes</a>. It is not certain that the free 1.1.1.1 app has this mode. If nothing answers, Check will say so.</li>`) +
+    `<li>To use a different proxy, type its address and port above. It must be SOCKS5 or HTTP and must not ask for a user name and password: RM Browser cannot send one yet.</li>` +
     `<li>Do not use free proxy lists from the internet. The person who runs a proxy can see which sites you open.</li>` +
     `<li>If a site is blocked only by its name lookup, a secure DNS setting on your device may be enough: Private DNS on Android, DNS over HTTPS on Windows 11.</li>` +
     `<li>Check only tells you that something answers at that address. It cannot tell that sites will open.</li>` +
     `</ul></details>` +
-    `<p class="note" style="margin:0">${isAndroid() ? 'The proxy is used by RM Browser right away.' : 'On computers the proxy is used after RM Browser is restarted. Every page and every private tab then goes through it. If it stops answering, pages stop loading: turn this off to go back.'}</p></section>`;
+    `<p class="note" style="margin:0">${android ? 'The proxy is used by RM Browser right away.' : 'On computers the proxy is used after RM Browser is restarted. Every page and every private tab then goes through it.'} ` +
+    `${strict ? 'If it does not answer, pages stop loading: turn this off to go back.' : 'If it does not answer, pages open directly and this card says so.'}</p></section>`;
 }
 
 function secExtensions() {
@@ -755,7 +766,7 @@ function act(a, d) {
     case 'wifi': post({ cmd: 'setWifi', value: !S.backup.wifi_only }); break;
     case 'xdet': F.xopen = F.xopen || {}; F.xopen[d.k] = !F.xopen[d.k]; render(); break;
     case 'xon': post({ cmd: 'addonSite', host: d.h, off: false }); break;
-    case 'pxpre': { const p = PRESETS.find(x => x.id === d.k); if (p) { F.pxk = p.kind; F.pxh = p.host; F.pxp = p.port; render(); } break; }
+    case 'pxpre': F.pxk = PX_DEFAULT.proxy_kind; F.pxh = PX_DEFAULT.proxy_host; F.pxp = PX_DEFAULT.proxy_port; render(); break;
     case 'pxtog': post(pxMsg(!S.settings.proxy_on)); break;
     case 'pxsave': post(pxMsg(!!S.settings.proxy_on)); break;
     case 'pxcheck': post(Object.assign(pxMsg(false), { cmd: 'proxyCheck' })); break;

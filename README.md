@@ -36,10 +36,13 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
   **Pause add-ons on this site** (and the same page in Settings lists paused sites, where you can also add one by name).
   See "Add-ons" below for how they work and what they cannot do.
 - **Unblock sites** (a card on the same page). Sends web pages through a proxy or VPN program you already have, to open
-  sites your network blocks. It is **not a VPN service**: there are no servers behind it. You give it an address and a port
-  (SOCKS5 or HTTP), or press a ready-made fill-in for Tor, Tor or Orbot, or Cloudflare WARP in proxy mode. **Check** tells
-  you whether anything answers there. On Windows, macOS and Linux it is used after a restart (there is a **Restart now**
-  button and your tabs come back). On Android it is used at once. The menu says "Proxy on" while it is in use.
+  sites your network blocks. It is **not a VPN service**: there are no servers behind it. It comes filled in for
+  **Cloudflare WARP** (127.0.0.1, port 40000), which is the only ready-made choice; the type, address and port can still be
+  changed. **Check** tells you whether anything answers there. When the browser starts (Android: when you switch it on) it
+  looks at the proxy, and if nothing answers it **opens pages directly** and says so, instead of leaving you offline; a
+  setting makes it stop loading pages instead. On Windows, macOS and Linux a change is used after a restart (there is a
+  **Restart now** button and your tabs come back). On Android it is used at once. The menu says "Proxy on", or
+  "Proxy down" when it fell back to direct.
 - Settings: also HTTPS-only for typed addresses
 - **Backup to Google Drive or OneDrive**
   - Sign in with the account. No passphrase.
@@ -238,12 +241,15 @@ This is the answer to "an add-on that works like a VPN". Be clear about what it 
 A VPN needs servers in other places, they cost money to run, and nothing in a browser's code can replace them. What the
 browser can do is send its pages through a proxy that something else provides. Where that something comes from:
 
-- **Tor** (free): keep Tor Browser open and press *Tor Browser* (127.0.0.1, port 9150), or use the Tor service or Orbot on
-  Android (127.0.0.1, port 9050). Slow, but it opens many blocked sites.
-- **Cloudflare WARP** (free): switch the WARP app to proxy mode and press *Cloudflare WARP* (127.0.0.1, port 40000).
-  Cloudflare names this default port in its documentation; on some versions the command to switch modes is
-  `warp-cli mode proxy`, on older ones `warp-cli set-mode proxy`.
-- **A VPN company's proxy address**, if their account page gives a SOCKS5 or HTTP one **that needs no login**.
+- **Cloudflare WARP** (the default, address 127.0.0.1, port 40000). Cloudflare's documentation describes this as *local
+  proxy mode*: WARP listens on that port on your own computer as a SOCKS5 or HTTP proxy. In their documentation it is a
+  setting of a Cloudflare One (Zero Trust) device profile ("Service mode" set to "Local proxy mode"), and 40000 is the
+  default port. **I could not confirm that the free 1.1.1.1 / WARP app on Windows offers this mode.** If it does not, the
+  Check button will say that nothing answers, and pages open directly. Cloudflare's page:
+  <https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/warp/configure-warp/warp-modes/>.
+  On a phone, the 1.1.1.1 app with WARP is a VPN for the whole phone and needs no proxy address at all, so leave this
+  add-on off there.
+- **Any other proxy** you type in, if it is SOCKS5 or HTTP **and needs no login**.
 - **Not** free proxy lists from the internet: whoever runs a proxy sees which sites you open.
 
 On a phone the same job is often done by running a VPN app, which covers every app including this one. This add-on is for a
@@ -262,8 +268,14 @@ How it works:
   `socks://` if the web view refuses that.
 - **A proxy that needs a user name and password does not work yet.** Neither the SOCKS5 setting of the web view nor this
   page can send one. *Check* says so when the proxy asks for a login.
-- **Fail closed.** While it is on, pages do not load if the proxy stops answering. They do not quietly go direct.
-  The browser's own pages (new tab, settings) are served from inside the program, so they should still open and let you turn it off (not yet tried in the real window).
+- **If the proxy is not there.** By default the browser looks at the proxy when it starts (computers; waits up to 1.5
+  seconds) or when you switch it on (Android). If nothing answers, or it is not a SOCKS5 proxy without a login, pages open
+  **directly**, the card shows a warning, and the menu says "Proxy down". Start the proxy and restart (Android: press
+  Save) to use it. The other choice, **Stop loading pages**, keeps the proxy on whatever happens, so pages fail with
+  "proxy connection failed" until it is back; use it only if going direct would be unsafe for you. The proxy is looked at
+  only at that moment: if it stops answering later in the same run, pages fail until the next restart.
+  The browser's own pages (new tab, settings) are served from inside the program, so they should still open and let you
+  turn it off (not yet tried in the real window).
 - A backup restored from another computer does **not** switch the proxy on or off here.
 - **What Check proves:** that something answers at that address, and for SOCKS5 that it speaks SOCKS5 without a login. It
   cannot prove that sites will open.
@@ -414,14 +426,16 @@ shape depends on the `wry` / `tao` version:
   switch to it, so check that the page reloads, the right tab ends up shown, and the address bar keeps its text. Also check
   that the blocked count in the menu goes up on a page with ads, and that **Pause add-ons on this site** reloads the page
   with ads back. The script was tested in a desktop browser against test pages, not inside the real window
-- Unblock sites (new), computers: whether `with_proxy_config` takes effect for every web view on WebView2 (it is passed as a
-  start-up option), whether the browser's own pages and the update check still work with a proxy on, that *Restart now*
+- Unblock sites (new), computers: whether the free Cloudflare WARP app has a local proxy mode at all (see above), whether
+  `with_proxy_config` takes effect for every web view on WebView2 (it is passed as a
+  start-up option), whether the browser's own pages and the update check still work with a proxy on, that the start-up
+  look and the fall back to direct work in the real window (the look itself is tested on its own), that *Restart now*
   really restarts (PowerShell waits for this program to exit, then starts it; check it on a path with spaces), that **New
   window** opens with the same proxy, and that nothing is shown on screen while the helper runs. The Rust is
   not compiled; the checks of addresses, the Check button and the `RM_PROXY` text are tested on their own. The macOS build
   with `mac-proxy` has never been built
 - Unblock sites, Android: that `ProxyController` accepts the rules (`socks5://` then `socks://`), that pages really go
-  through it on a phone, and that the pages already open are reloaded when you switch to them. The Java compiled against
+  through it on a phone, that the fall back to direct shows its warning, and that the pages already open are reloaded when you switch to them. The Java compiled against
   stand-ins for the Android classes and its logic was tested there; it was never run on a phone
 - Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
   bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)

@@ -70,10 +70,11 @@ pub fn from_env(v: &str) -> Option<Option<Choice>> {
     Some(Some((k.to_string(), clean_host(h)?, clean_port(p)?)))
 }
 
-/// Looks at the proxy for a few seconds and says in plain words what it found. Run it on a worker thread.
-pub fn check(kind: &str, host: &str, port: &str) -> String {
+/// Looks at the proxy and says in plain words what it found, plus whether it can be used. `wait_ms` is how long to
+/// wait for each step. Run it off the main thread when it is long.
+pub fn probe(kind: &str, host: &str, port: &str, wait_ms: u64) -> (bool, String) {
     let (Some(host), Some(port)) = (clean_host(host), clean_port(port)) else {
-        return "Type the address and the port of the proxy first.".to_string();
+        return (false, "Type the address and the port of the proxy first.".to_string());
     };
     let target = format!("{host}:{port}");
     let addr = match target.to_socket_addrs() {
@@ -81,33 +82,50 @@ pub fn check(kind: &str, host: &str, port: &str) -> String {
         Err(_) => None,
     };
     let Some(addr) = addr else {
-        return format!("Cannot find {host}. Check the address.");
+        return (false, format!("Cannot find {host}. Check the address."));
     };
-    let mut s = match TcpStream::connect_timeout(&addr, Duration::from_secs(4)) {
+    let wait = Duration::from_millis(wait_ms);
+    let mut s = match TcpStream::connect_timeout(&addr, wait) {
         Ok(s) => s,
         Err(_) => {
-            return format!(
+            return (
+                false,
+                format!(
                 "Nothing answered at {target}. Start the proxy or VPN program first, then check the address and port."
+            ),
             )
         }
     };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(4)));
-    let _ = s.set_write_timeout(Some(Duration::from_secs(4)));
+    let _ = s.set_read_timeout(Some(wait));
+    let _ = s.set_write_timeout(Some(wait));
     if clean_kind(kind) == "http" {
-        return format!("Connected to {target}. Whether it lets pages through cannot be checked from here.");
+        return (true, format!("Connected to {target}. Whether it lets pages through cannot be checked from here."));
     }
     // SOCKS5 greeting: version 5, one method, "no login".
     if s.write_all(&[5, 1, 0]).is_err() {
-        return format!("{target} closed the connection. Is it a SOCKS5 proxy?");
+        return (false, format!("{target} closed the connection. Is it a SOCKS5 proxy?"));
     }
     let mut reply = [0u8; 2];
     match s.read_exact(&mut reply) {
-        Ok(()) if reply == [5, 0] => format!("{target} answered like a SOCKS5 proxy. It is ready to use."),
-        Ok(()) if reply[0] == 5 => "This proxy asks for a user name and password, which RM Browser cannot send yet. \
-Use one that needs no login, such as Tor or WARP in proxy mode."
-            .to_string(),
-        _ => format!("Something answered at {target}, but it is not a SOCKS5 proxy. Try the HTTP type."),
+        Ok(()) if reply == [5, 0] => (true, format!("{target} answered like a SOCKS5 proxy. It is ready to use.")),
+        Ok(()) if reply[0] == 5 => (
+            false,
+            "This proxy asks for a user name and password, which RM Browser cannot send yet. \
+Use one that needs no login."
+                .to_string(),
+        ),
+        _ => (false, format!("Something answered at {target}, but it is not a SOCKS5 proxy. Try the HTTP type.")),
     }
+}
+
+/// The "Check" button: a few seconds, one sentence.
+pub fn check(kind: &str, host: &str, port: &str) -> String {
+    probe(kind, host, port, 4000).1
+}
+
+/// The quick look when the browser starts: is the saved proxy there and usable?
+pub fn answers(c: &Choice) -> bool {
+    probe(&c.0, &c.1, &c.2, 1500).0
 }
 
 /// Starts this program again once the running one has quit. Two copies of the web view engine cannot run with

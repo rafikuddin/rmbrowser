@@ -122,6 +122,9 @@ final class Store {
         put(s, "addon_off_sites", cleaned);
         // Unblock sites. The address ends up in the web view's proxy rule, so only a plain host and port are kept.
         ensure(s, "proxy_on", false);
+        ensure(s, "proxy_strict", false);
+        ensure(s, "proxy_host", "127.0.0.1"); // Cloudflare WARP's local proxy is the default address
+        ensure(s, "proxy_port", "40000");
         put(s, "proxy_kind", ProxyTool.cleanKind(s.optString("proxy_kind", "socks5")));
         String ph = ProxyTool.cleanHost(s.optString("proxy_host", ""));
         String pp = ProxyTool.cleanPort(s.optString("proxy_port", ""));

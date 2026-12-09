@@ -240,6 +240,8 @@ pub struct Browser {
     addons_gen: u32,
     /// The proxy this run started with. It cannot change until the browser is started again.
     proxy_boot: Option<proxy::Choice>,
+    /// The saved proxy did not answer when the browser started, so this run opens pages directly.
+    proxy_fell_back: bool,
 }
 
 impl Browser {
@@ -255,9 +257,18 @@ impl Browser {
         // Every tab and layout() sets the real size right after the first tab exists.
         let ch = top_height(&state.settings, true);
         // A browser started by "New window" uses the proxy of the one that started it (see proxy::to_env).
+        let mut proxy_fell_back = false;
         let proxy_boot = match std::env::var("RM_PROXY").ok().and_then(|v| proxy::from_env(&v)) {
             Some(choice) => choice,
-            None => state.settings.proxy_endpoint(),
+            None => match state.settings.proxy_endpoint() {
+                // A proxy that is not there would leave every page failing. Unless the person asked for that
+                // ("strict"), look first and open pages directly when nothing answers.
+                Some(c) if !state.settings.proxy_strict && !proxy::answers(&c) => {
+                    proxy_fell_back = true;
+                    None
+                }
+                other => other,
+            },
         };
 
         let p = proxy.clone();
@@ -309,6 +320,7 @@ impl Browser {
             was_max: false,
             addons_gen: 0,
             proxy_boot,
+            proxy_fell_back,
         };
         // After a restart that finished an update, the tabs come back.
         let saved = std::mem::take(&mut b.state.restore_tabs);
@@ -453,7 +465,14 @@ impl Browser {
                     site.unwrap_or_default(),
                     paused as u8,
                     blocked,
-                    self.proxy_boot.is_some() as u8
+                    // 1: pages go through the proxy, 2: it did not answer at start-up so they go direct
+                    if self.proxy_boot.is_some() {
+                        1
+                    } else if self.proxy_fell_back && self.state.settings.proxy_on {
+                        2
+                    } else {
+                        0
+                    }
                 );
                 (url, String::new())
             }
@@ -811,6 +830,7 @@ impl Browser {
         v["proxy"] = json!({
             "active": self.proxy_boot.is_some(),
             "restart": self.state.settings.proxy_endpoint() != self.proxy_boot,
+            "fellBack": self.proxy_fell_back && self.state.settings.proxy_on,
         });
         v
     }
@@ -1405,11 +1425,12 @@ impl Browser {
                 let host = proxy::clean_host(&s("host"));
                 let port = proxy::clean_port(&s("port"));
                 if on && (host.is_none() || port.is_none()) {
-                    self.toast(id, "Type the proxy address and port first, for example 127.0.0.1 and 9050.");
+                    self.toast(id, "Type the proxy address and port first, for example 127.0.0.1 and 40000.");
                     return;
                 }
                 let st = &mut self.state.settings;
                 st.proxy_on = on;
+                st.proxy_strict = v["strict"].as_bool().unwrap_or(false);
                 st.proxy_kind = kind.to_string();
                 match host {
                     Some(h) => st.proxy_host = h,
@@ -1656,6 +1677,7 @@ impl Browser {
                     self.state.settings.proxy_kind = local.proxy_kind;
                     self.state.settings.proxy_host = local.proxy_host;
                     self.state.settings.proxy_port = local.proxy_port;
+                    self.state.settings.proxy_strict = local.proxy_strict;
                     self.state.settings.migrate();
                     self.addons_gen += 1;
                     self.apply_page_zoom();

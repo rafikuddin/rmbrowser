@@ -74,6 +74,8 @@ else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
   let t = paused ? 'Paused here' : (n > 0 ? n + ' blocked' : '');
   // Unblock sites: every page of this run goes through a proxy (set in Extensions)
   if (q.get('proxy') === '1') t = t ? 'Proxy · ' + t : 'Proxy on';
+  // 2: it did not answer when the browser started, so pages open directly
+  if (q.get('proxy') === '2') t = t ? 'Proxy down · ' + t : 'Proxy down';
   blk.textContent = t;
   if (site) {
     const b = document.getElementById('site');

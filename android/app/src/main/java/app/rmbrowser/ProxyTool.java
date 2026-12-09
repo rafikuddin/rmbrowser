@@ -50,27 +50,39 @@ final class ProxyTool {
         return new String[] {"socks5://" + host + ":" + port, "socks://" + host + ":" + port};
     }
 
-    /** Looks at the proxy for a few seconds and says in plain words what it found. Run it off the main thread. */
-    static String check(String kind, String rawHost, String rawPort) {
+    /** What a look at the proxy found: whether it can be used, and a sentence about it. */
+    static final class Probe {
+        final boolean ok;
+        final String msg;
+
+        Probe(boolean ok, String msg) {
+            this.ok = ok;
+            this.msg = msg;
+        }
+    }
+
+    /** Looks at the proxy and says in plain words what it found. Run it off the main thread. */
+    static Probe probe(String kind, String rawHost, String rawPort, int waitMs) {
         String host = cleanHost(rawHost), port = cleanPort(rawPort);
-        if (host == null || port == null) return "Type the address and the port of the proxy first.";
+        if (host == null || port == null) return new Probe(false, "Type the address and the port of the proxy first.");
         String target = host + ":" + port;
         Socket s = new Socket();
         try {
             try {
-                s.connect(new InetSocketAddress(host, Integer.parseInt(port)), 4000);
+                s.connect(new InetSocketAddress(host, Integer.parseInt(port)), waitMs);
             } catch (java.net.UnknownHostException e) {
-                return "Cannot find " + host + ". Check the address.";
+                return new Probe(false, "Cannot find " + host + ". Check the address.");
             } catch (java.io.IOException e) {
-                return "Nothing answered at " + target + ". Start the proxy or VPN program first, then check the address and port.";
+                return new Probe(false, "Nothing answered at " + target
+                        + ". Start the proxy or VPN program first, then check the address and port.");
             }
             try {
-                s.setSoTimeout(4000);
+                s.setSoTimeout(waitMs);
             } catch (java.net.SocketException e) {
                 // the answer below then waits for as long as the system allows
             }
             if (cleanKind(kind).equals("http")) {
-                return "Connected to " + target + ". Whether it lets pages through cannot be checked from here.";
+                return new Probe(true, "Connected to " + target + ". Whether it lets pages through cannot be checked from here.");
             }
             try {
                 OutputStream out = s.getOutputStream();
@@ -78,15 +90,15 @@ final class ProxyTool {
                 out.flush();
                 InputStream in = s.getInputStream();
                 int a = in.read(), b = in.read();
-                if (a == 5 && b == 0) return target + " answered like a SOCKS5 proxy. It is ready to use.";
+                if (a == 5 && b == 0) return new Probe(true, target + " answered like a SOCKS5 proxy. It is ready to use.");
                 if (a == 5) {
-                    return "This proxy asks for a user name and password, which RM Browser cannot send yet. "
-                            + "Use one that needs no login, such as Tor or WARP in proxy mode.";
+                    return new Probe(false, "This proxy asks for a user name and password, which RM Browser cannot send yet. "
+                            + "Use one that needs no login.");
                 }
             } catch (java.io.IOException e) {
                 // falls through to the answer below
             }
-            return "Something answered at " + target + ", but it is not a SOCKS5 proxy. Try the HTTP type.";
+            return new Probe(false, "Something answered at " + target + ", but it is not a SOCKS5 proxy. Try the HTTP type.");
         } finally {
             try {
                 s.close();
@@ -94,5 +106,15 @@ final class ProxyTool {
                 // nothing to do
             }
         }
+    }
+
+    /** The "Check" button: a few seconds, one sentence. */
+    static String check(String kind, String host, String port) {
+        return probe(kind, host, port, 4000).msg;
+    }
+
+    /** The quick look before the proxy is switched on: is it there and usable? */
+    static boolean answers(String kind, String host, String port) {
+        return probe(kind, host, port, 1500).ok;
     }
 }

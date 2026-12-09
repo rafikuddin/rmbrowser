@@ -50,8 +50,10 @@ pub struct Settings {
     pub proxy_kind: String, // "socks5" | "http"
     pub proxy_host: String,
     pub proxy_port: String, // digits, as text
-    pub show_home: bool,    // Home button in the toolbar
-    pub home_url: String,   // "" means the new tab page
+    /// true: if the proxy does not answer when the browser starts, pages do not load. false: they open directly.
+    pub proxy_strict: bool,
+    pub show_home: bool,  // Home button in the toolbar
+    pub home_url: String, // "" means the new tab page
     pub show_sync_button: bool,
     pub show_tab_search: bool,
     pub vertical_tabs: bool,
@@ -82,8 +84,10 @@ impl Default for Settings {
             addon_off_sites: vec![],
             proxy_on: false,
             proxy_kind: "socks5".into(),
-            proxy_host: String::new(),
-            proxy_port: String::new(),
+            // Cloudflare WARP's local proxy is the default address
+            proxy_host: "127.0.0.1".into(),
+            proxy_port: "40000".into(),
+            proxy_strict: false,
             show_home: true,
             home_url: String::new(),
             show_sync_button: true,

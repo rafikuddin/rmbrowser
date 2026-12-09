@@ -896,6 +896,21 @@ public class MainActivity extends Activity {
     /** Reads the add-on settings for the threads that answer requests. Call after any change to them. */
     /** True while every page of this app goes through the saved proxy. */
     private boolean proxyActive;
+    /** The saved proxy did not answer when it was switched on, so pages open directly. */
+    private boolean proxyFellBack;
+
+    /** Looks at the proxy on a helper thread so that the main thread is never in the network code. */
+    private boolean proxyAnswers(final String kind, final String host, final String port) {
+        final java.util.concurrent.atomic.AtomicBoolean ok = new java.util.concurrent.atomic.AtomicBoolean(false);
+        Thread th = new Thread(() -> ok.set(ProxyTool.answers(kind, host, port)));
+        th.start();
+        try {
+            th.join(2500);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return ok.get();
+    }
 
     /**
      * Sends the web views through the saved proxy, or back to a direct connection. Returns null when that worked
@@ -907,6 +922,7 @@ public class MainActivity extends Activity {
         String host = ProxyTool.cleanHost(st.optString("proxy_host", ""));
         String port = ProxyTool.cleanPort(st.optString("proxy_port", ""));
         proxyActive = false;
+        proxyFellBack = false;
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             return on ? "This phone's web view cannot use a proxy. Updating Android System WebView may fix that." : null;
         }
@@ -916,7 +932,16 @@ public class MainActivity extends Activity {
                 ProxyController.getInstance().clearProxyOverride(now, () -> { });
                 return null;
             }
-            for (String rule : ProxyTool.rules(st.optString("proxy_kind", "socks5"), host, port)) {
+            String kind = st.optString("proxy_kind", "socks5");
+            // A proxy that is not there would leave every page failing. Unless the person asked for that
+            // ("strict"), look first and open pages directly when nothing answers.
+            if (!st.optBoolean("proxy_strict", false) && !proxyAnswers(kind, host, port)) {
+                ProxyController.getInstance().clearProxyOverride(now, () -> { });
+                proxyFellBack = true;
+                return "The proxy at " + host + ":" + port + " did not answer, so pages open directly for now. "
+                        + "Start it, then press Save.";
+            }
+            for (String rule : ProxyTool.rules(kind, host, port)) {
                 try {
                     ProxyConfig cfg = new ProxyConfig.Builder().addProxyRule(rule).build();
                     ProxyController.getInstance().setProxyOverride(cfg, now, () -> { });
@@ -1083,6 +1108,7 @@ public class MainActivity extends Activity {
         JSONObject st = store.pageState();
         JSONObject px = new JSONObject();
         Store.put(px, "active", proxyActive);
+        Store.put(px, "fellBack", proxyFellBack && store.settings().optBoolean("proxy_on", false));
         Store.put(px, "restart", false); // a phone uses a new proxy at once
         Store.put(st, "proxy", px);
         Store.put(msg, "state", st);
@@ -1149,11 +1175,12 @@ public class MainActivity extends Activity {
                 String host = ProxyTool.cleanHost(v.optString("host", ""));
                 String port = ProxyTool.cleanPort(v.optString("port", ""));
                 if (on && (host == null || port == null)) {
-                    toastPage(t, "Type the proxy address and port first, for example 127.0.0.1 and 9050.");
+                    toastPage(t, "Type the proxy address and port first, for example 127.0.0.1 and 40000.");
                     break;
                 }
                 JSONObject st = store.settings();
                 Store.put(st, "proxy_on", on);
+                Store.put(st, "proxy_strict", v.optBoolean("strict", false));
                 Store.put(st, "proxy_kind", kind);
                 if (host != null) Store.put(st, "proxy_host", host);
                 else if (v.optString("host", "").trim().isEmpty()) Store.put(st, "proxy_host", "");
@@ -1161,8 +1188,12 @@ public class MainActivity extends Activity {
                 else if (v.optString("port", "").trim().isEmpty()) Store.put(st, "proxy_port", "");
                 String problem = applyProxy();
                 if (problem != null) {
-                    Store.put(st, "proxy_on", false);
-                    applyProxy();
+                    // an unanswered proxy stays switched on (pages open directly and the card says so);
+                    // a web view that cannot use a proxy at all switches it off
+                    if (!proxyFellBack) {
+                        Store.put(st, "proxy_on", false);
+                        applyProxy();
+                    }
                     toastPage(t, problem);
                 }
                 store.save();
