@@ -108,9 +108,10 @@ pub enum CloudMsg {
         page: u32,
         error: String,
     },
-    /// A plain message for the page that asked (the answer of "Check the proxy").
-    Notice {
+    /// What the last look at the proxy found ("Check" and "Turn on Cloudflare proxy"): shown in the settings card.
+    ProxyDiag {
         page: u32,
+        ok: bool,
         msg: String,
     },
 }
@@ -242,6 +243,9 @@ pub struct Browser {
     proxy_boot: Option<proxy::Choice>,
     /// The saved proxy did not answer when the browser started, so this run opens pages directly.
     proxy_fell_back: bool,
+    /// The answer of the last "Check" or "Turn on Cloudflare proxy", and how many answers there have been.
+    proxy_diag: Option<(bool, String)>,
+    proxy_diag_n: u32,
 }
 
 impl Browser {
@@ -321,6 +325,8 @@ impl Browser {
             addons_gen: 0,
             proxy_boot,
             proxy_fell_back,
+            proxy_diag: None,
+            proxy_diag_n: 0,
         };
         // After a restart that finished an update, the tabs come back.
         let saved = std::mem::take(&mut b.state.restore_tabs);
@@ -831,6 +837,9 @@ impl Browser {
             "active": self.proxy_boot.is_some(),
             "restart": self.state.settings.proxy_endpoint() != self.proxy_boot,
             "fellBack": self.proxy_fell_back && self.state.settings.proxy_on,
+            // Is the Cloudflare WARP tool here (then the page can offer to switch its proxy on), and what the last look found.
+            "warp": proxy::warp_cli().is_some(),
+            "diag": self.proxy_diag.as_ref().map(|(ok, msg)| json!({ "ok": ok, "msg": msg, "n": self.proxy_diag_n })),
         });
         v
     }
@@ -1442,6 +1451,7 @@ impl Browser {
                     None if s("port").trim().is_empty() => st.proxy_port.clear(),
                     None => {}
                 }
+                self.proxy_diag = None; // it was about the old address
                 self.state.save();
                 self.push_all_pages();
             }
@@ -1450,8 +1460,28 @@ impl Browser {
                 let (kind, host, port) = (s("kind"), s("host"), s("port"));
                 let px = self.proxy.clone();
                 std::thread::spawn(move || {
-                    let msg = proxy::check(&kind, &host, &port);
-                    let _ = px.send_event(UserEvent::Cloud(CloudMsg::Notice { page: id, msg }));
+                    let (ok, msg) = proxy::probe(&kind, &host, &port, 4000);
+                    let _ = px.send_event(UserEvent::Cloud(CloudMsg::ProxyDiag { page: id, ok, msg }));
+                });
+            }
+            // "Turn on Cloudflare proxy": WARP's own command-line tool switches it to proxy mode and connects. It can take
+            // many seconds, so it runs on a worker thread; the answer comes back like the one of "Check".
+            "proxyWarp" => {
+                let (kind, host, port) = (s("kind"), s("host"), s("port"));
+                let px = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let (ok, msg) = match (proxy::warp_cli(), proxy::clean_host(&host), proxy::clean_port(&port)) {
+                        (None, _, _) => (
+                            false,
+                            "Cloudflare WARP does not seem to be installed here. Install it from one.one.one.one, open it once and switch it on."
+                                .to_string(),
+                        ),
+                        (Some(cli), Some(h), Some(p)) => {
+                            proxy::warp_setup(&cli, &(proxy::clean_kind(&kind).to_string(), h, p), 10_000, 8_000)
+                        }
+                        _ => (false, "Type the address and the port of the proxy first.".to_string()),
+                    };
+                    let _ = px.send_event(UserEvent::Cloud(CloudMsg::ProxyDiag { page: id, ok, msg }));
                 });
             }
             // Quit and start again so that the saved proxy is used. The tabs come back, like after an update.
@@ -1706,7 +1736,11 @@ impl Browser {
             CloudMsg::Failed { page, error } => {
                 self.send_page(page, json!({ "type": "error", "msg": error }));
             }
-            CloudMsg::Notice { page, msg } => self.toast(page, &msg),
+            CloudMsg::ProxyDiag { page: _, ok, msg } => {
+                self.proxy_diag_n += 1;
+                self.proxy_diag = Some((ok, msg));
+                self.push_all_pages();
+            }
         }
     }
 }

@@ -250,6 +250,16 @@ browser can do is send its pages through a proxy that something else provides. W
   setting. (The same mode is also a Cloudflare One device-profile setting.)
 - **The easier way, no proxy needed:** switch the WARP app on in its normal mode. Then the whole computer, RM Browser
   included, goes through WARP, and Unblock sites can stay off. On a phone the 1.1.1.1 app with WARP works the same way.
+- **Turn on Cloudflare proxy** (computers only, shown when the WARP app is found): runs WARP's own command-line tool,
+  `warp-cli`, with `mode proxy` (older versions: `set-mode proxy`) and then `connect`, and waits up to 8 seconds for the
+  proxy to answer. It looks for the tool in the usual install folder (Windows: `C:\Program Files\Cloudflare\Cloudflare
+  WARP\warp-cli.exe`). It changes WARP's mode, so WARP then stops covering the whole computer until you switch it back in
+  the WARP app, and it does **not** accept WARP's terms for you: the WARP app has to have been opened and switched on once.
+  If a command fails, the card shows the first line the tool printed. **This was only tested against fake tools**, never
+  against a real WARP.
+- The answer of **Check** and of that button now stays in the card (before, it was a message that disappeared). When the
+  proxy did not answer at start-up, the card offers *Restart now* only after a check shows that it answers, because a
+  restart with nothing listening just shows the same warning again.
 - **Neither way works if the network blocks WARP itself**, and nothing in RM Browser can tell that in advance. Whether a
   Grameenphone block can be got round this way has not been tested.
 - **Any other proxy** you type in, if it is SOCKS5 or HTTP **and needs no login**.
@@ -432,7 +442,9 @@ shape depends on the `wry` / `tao` version:
 - Unblock sites (new), computers: that the free Cloudflare WARP app's *Configure Proxy* steps (see above) work as Cloudflare's guide says, and whether Cloudflare WARP works at all on your network, whether
   `with_proxy_config` takes effect for every web view on WebView2 (it is passed as a
   start-up option), whether the browser's own pages and the update check still work with a proxy on, that the start-up
-  look and the fall back to direct work in the real window (the look itself is tested on its own), that *Restart now*
+  look and the fall back to direct work in the real window, that *Turn on Cloudflare proxy* finds `warp-cli` and that its
+  commands (`mode proxy` or `set-mode proxy`, `connect`) do what is expected on a real WARP install (the Rust is tested only
+  against fake scripts; the Windows window-hiding flag is not compiled here) (the look itself is tested on its own), that *Restart now*
   really restarts (PowerShell waits for this program to exit, then starts it; check it on a path with spaces), that **New
   window** opens with the same proxy, and that nothing is shown on screen while the helper runs. The Rust is
   not compiled; the checks of addresses, the Check button and the `RM_PROXY` text are tested on their own. The macOS build

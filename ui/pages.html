@@ -137,6 +137,9 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 .pxr .btn{height:36px}
 .pxs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--hover);font-size:13px}
 .pxs.warn{background:var(--tint)}
+.pxd{padding:9px 12px;border-radius:10px;background:var(--hover);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.pxd.ok{background:var(--tint)}
+.pxd.bad{border:1px solid var(--danger)}
 #pxhelp summary{cursor:pointer;color:var(--accent);font-weight:600;font-size:13px}
 #pxhelp ul{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px}
 #pxhelp li{margin:5px 0}
@@ -594,10 +597,24 @@ function xproxy() {
   const kind = pxv('pxk', 'proxy_kind') === 'http' ? 'http' : 'socks5';
   const addr = `${esc(st.proxy_host)}:${esc(st.proxy_port)}`;
   let status = '';
+  const diag = px.diag || null;
+  // waiting for the answer of Check or "Turn on Cloudflare proxy" (the desktop browser answers into the card)
+  if (F.pxbusy && (diag ? diag.n : 0) !== F.pxn) { F.pxbusy = ''; clearTimeout(F.pxt); } // the answer has come
+  const busy = android ? '' : F.pxbusy || '';
   if (px.fellBack) {
-    status = `<div class="pxs warn" role="status"><span>RM Browser could not reach the proxy at ${addr} ${android ? 'when it was switched on' : 'when it started'}, so pages open directly and do not go through it. ` +
-      `Start Cloudflare WARP in Local proxy mode, then ${android ? 'press Save' : 'press Restart now'}.</span>` +
-      (android ? '' : '<button class="btn pri" data-a="pxrestart">Restart now</button>') + `</div>`;
+    if (android) {
+      status = `<div class="pxs warn" role="status"><span>RM Browser could not reach the proxy at ${addr} when it was switched on, so pages open directly and do not go through it. ` +
+        `Start Cloudflare WARP in Local proxy mode, then press Save.</span></div>`;
+    } else {
+      const answers = !!(diag && diag.ok);
+      status = `<div class="pxs warn" role="status"><span>Nothing answered at ${addr} when RM Browser started, so pages open directly and nothing is being unblocked. ` +
+        (answers ? 'It answers now, so a restart will use it.'
+          : 'Restarting will not change that until the proxy is running.' +
+            (px.warp ? '' : ' Cloudflare WARP does not seem to be installed on this computer: install it from one.one.one.one, open it once and switch it on.')) + `</span>` +
+        (answers ? '<button class="btn pri" data-a="pxrestart">Restart now</button>'
+          : (px.warp ? `<button class="btn pri" data-a="pxwarp"${busy ? ' disabled' : ''}>Turn on Cloudflare proxy</button>` : '') +
+            `<button class="btn" data-a="pxcheck"${busy ? ' disabled' : ''}>Check again</button>`) + `</div>`;
+    }
   } else if (px.restart) {
     status = `<div class="pxs warn" role="status"><span>Saved. Restart RM Browser to ${on ? 'start using' : 'stop using'} the proxy. Your tabs come back.</span><button class="btn pri" data-a="pxrestart">Restart now</button></div>`;
   } else if (px.active) {
@@ -615,13 +632,18 @@ function xproxy() {
     `<label>Port<input class="inp" id="pxp" data-keep="1" placeholder="40000" autocomplete="off" inputmode="numeric" value="${esc(pxv('pxp', 'proxy_port'))}"></label></div>` +
     `<div class="pxf" style="grid-template-columns:minmax(0,1fr)"><label>If the proxy does not answer ${android ? 'when it is switched on' : 'when RM Browser starts'}` +
     `<select class="sel" id="pxs" data-keep="1"><option value="direct"${strict ? '' : ' selected'}>Open pages directly (recommended)</option><option value="stop"${strict ? ' selected' : ''}>Stop loading pages</option></select></label></div>` +
-    `<div class="pxr"><button class="btn" data-a="pxpre">Reset to Cloudflare WARP</button><button class="btn" data-a="pxcheck">Check</button><button class="btn pri" data-a="pxsave">Save</button></div>` +
+    `<div class="pxr"><button class="btn" data-a="pxpre">Reset to Cloudflare WARP</button>` +
+    (!android && px.warp ? `<button class="btn" data-a="pxwarp"${busy ? ' disabled' : ''}>Turn on Cloudflare proxy</button>` : '') +
+    `<button class="btn" data-a="pxcheck"${busy ? ' disabled' : ''}>Check</button><button class="btn pri" data-a="pxsave">Save</button></div>` +
+    (busy ? `<div class="pxd" role="status">${busy === 'warp' ? 'Turning on Cloudflare proxy. This can take up to 30 seconds.' : 'Checking.'}</div>`
+      : diag ? `<div class="pxd ${diag.ok ? 'ok' : 'bad'}" role="status">${esc(diag.msg)}</div>` : '') +
     `<details id="pxhelp"${F.pxhelpOpen ? ' open' : ''}><summary>How do I set up Cloudflare WARP?</summary><ul>` +
     (android
       ? `<li>On Android the Cloudflare WARP app (1.1.1.1) is a VPN for the whole phone. Turn it on there and RM Browser uses it with no setup. This add-on is only for a proxy that runs on the phone.</li>`
       : `<li><b>Easiest:</b> install the Cloudflare WARP app (one.one.one.one) and switch it on in its normal mode. Then your whole computer, RM Browser too, goes through it, and you do not need this add-on: turn <b>Unblock sites</b> off.</li>` +
         `<li><b>To use this add-on instead:</b> in the WARP app click the cog, then <b>Preferences</b>, <b>Advanced</b>, <b>Configure Proxy</b>. Tick the box and keep port <b>40000</b>. A <b>Local proxy</b> choice appears in WARP's settings. Choose it and connect, then press <b>Check</b> here and restart RM Browser. ` +
         `These are the steps in <a href="${PX_DOCS}" target="_blank" rel="noopener noreferrer">Cloudflare's guide</a>. Newer versions of the app may have moved them, and I could not try them on a real computer.</li>` +
+        `<li><b>Turn on Cloudflare proxy</b> (shown when the WARP app is found) runs WARP's own command-line tool: it sets WARP to proxy mode and connects. That changes WARP's mode, so WARP stops covering your whole computer until you switch it back in the WARP app. It asks for nothing else and does not accept WARP's terms for you: open the WARP app once first.</li>` +
         `<li>Neither way helps if your network blocks WARP itself. Check cannot tell.</li>`) +
     `<li>To use a different proxy, type its address and port above. It must be SOCKS5 or HTTP and must not ask for a user name and password: RM Browser cannot send one yet.</li>` +
     `<li>Do not use free proxy lists from the internet. The person who runs a proxy can see which sites you open.</li>` +
@@ -771,7 +793,17 @@ function act(a, d) {
     case 'pxpre': F.pxk = PX_DEFAULT.proxy_kind; F.pxh = PX_DEFAULT.proxy_host; F.pxp = PX_DEFAULT.proxy_port; render(); break;
     case 'pxtog': post(pxMsg(!S.settings.proxy_on)); break;
     case 'pxsave': post(pxMsg(!!S.settings.proxy_on)); break;
-    case 'pxcheck': post(Object.assign(pxMsg(false), { cmd: 'proxyCheck' })); break;
+    case 'pxcheck': case 'pxwarp': {
+      if (!isAndroid()) {
+        F.pxbusy = a === 'pxwarp' ? 'warp' : 'check';
+        F.pxn = S.proxy && S.proxy.diag ? S.proxy.diag.n : 0;
+        clearTimeout(F.pxt);
+        F.pxt = setTimeout(() => { F.pxbusy = ''; render(); }, 45000); // never wait for ever
+        render();
+      }
+      post(Object.assign(pxMsg(false), { cmd: a === 'pxwarp' ? 'proxyWarp' : 'proxyCheck' }));
+      break;
+    }
     case 'pxrestart': post({ cmd: 'proxyRestart' }); break;
     case 'clearHist': post({ cmd: 'clearHistory' }); break;
     case 'rmBm': post({ cmd: 'removeBookmark', url: d.u }); break;
