@@ -182,7 +182,7 @@ final class Store {
         }
     }
 
-    /** What the pages receive: the state, plus the sign-in key fields they expect (always "not set" here). */
+    /** What the pages receive: a copy of the state. */
     JSONObject pageState() {
         JSONObject copy;
         try {
@@ -190,11 +190,6 @@ final class Store {
         } catch (JSONException e) {
             copy = new JSONObject();
         }
-        JSONObject keys = new JSONObject();
-        put(keys, "google", "none");
-        put(keys, "googleSecret", false);
-        put(keys, "microsoft", "none");
-        put(copy, "keys", keys);
         return copy;
     }
 

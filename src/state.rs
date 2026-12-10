@@ -181,7 +181,7 @@ impl Default for BackupItems {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct BackupCfg {
-    pub provider: Option<String>, // "Google Drive" | "OneDrive"
+    pub provider: Option<String>, // "OneDrive" (older files may still say "Google Drive")
     pub account: Option<String>,
     pub last_backup: Option<String>,
     pub items: BackupItems,
@@ -216,16 +216,6 @@ impl Default for UpdateCfg {
     }
 }
 
-/// Client IDs for signing in to Google and Microsoft. They stay in state.json on this computer and are
-/// never part of a backup. (The page only ever learns whether each one is set, not its value.)
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-#[serde(default)]
-pub struct SignInKeys {
-    pub google_id: String,
-    pub google_secret: String,
-    pub ms_id: String,
-}
-
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct State {
@@ -237,7 +227,6 @@ pub struct State {
     pub settings: Settings,
     pub backup: BackupCfg,
     pub updates: UpdateCfg,
-    pub keys: SignInKeys,
     /// Tabs to open again on the next start (set just before a restart to finish an update).
     pub restore_tabs: Vec<String>,
 }

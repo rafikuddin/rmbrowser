@@ -44,7 +44,7 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
   **Restart now** button and your tabs come back). On Android it is used at once. The menu says "Proxy on", or
   "Proxy down" when it fell back to direct.
 - Settings: also HTTPS-only for typed addresses
-- **Backup to Google Drive or OneDrive**
+- **Backup to OneDrive** (Google Drive backup was removed)
   - Sign in with the account. No passphrase.
   - One backup file per device, kept in an app-only folder.
   - On a fresh install, sign in and choose which device's backup to restore.
@@ -61,7 +61,7 @@ bookmarks, history, downloads (through Android's download manager), share, file 
 HTTPS-only for typed addresses, text size, the same Extensions add-ons (ad and tracker blocking at the network level),
 and opening web links from other apps (you can pick it as the default browser).
 
-What it does not have yet: **cloud backup** (Google Drive and OneDrive need a different kind of sign-in key on Android),
+What it does not have yet: **cloud backup** (OneDrive needs a different kind of sign-in key on Android),
 private tabs, vertical tabs, tab search, finding text in a page, picking a page's camera or location permission,
 and self-updating (install the new `.apk` over the old one).
 
@@ -104,57 +104,33 @@ cargo run            # debug build
 cargo build --release
 ```
 
-## Turn on cloud backup
+## Cloud backup (OneDrive)
 
-Backup needs a "sign-in key" from each provider (an OAuth app). They are free and take a few minutes. The app only asks
-for access to its **own private folder**, never your other files. You can only do this part yourself, because the keys
-belong to your Google and Microsoft accounts.
+Backup goes to **OneDrive** only. Google Drive backup was removed. Nothing has to be typed in: RM Browser comes with its
+Microsoft application (client) ID built in (`5ec681a8-7ac2-41b6-ad32-dca011f0bb83`, in `src/oauth.rs`). That ID is a public
+identifier, not a secret: it is part of every sign-in address. There is no "Sign-in keys" section in the settings any more.
+Press **Connect** under Backup and Sync, sign in to your Microsoft account in the normal browser, and that is all.
 
-There are two ways to give the browser the keys. Use either one.
-
-**A. Type them in the browser (easiest).** Open **Settings, Backup and Sync, Sign-in keys**, paste the keys, press **Save keys**,
-then press **Connect**. They are saved in `state.json` on that computer only and are never part of a backup. The page
-has a short "How do I get these keys?" guide.
-
-**B. Build them in.** In the GitHub repository open **Settings, Secrets and variables, Actions, New repository secret** and add
-`RM_GOOGLE_CLIENT_ID`, `RM_GOOGLE_CLIENT_SECRET` and `RM_MS_CLIENT_ID` (only the ones you need). Every build then has
-them inside, so nobody has to type anything. Note: the keys end up inside the released files. For a desktop app Google
-does not treat the client secret as confidential, but do not use keys that you also use for something private.
-
-If a key is typed in the browser it is used first, then a built-in one, then the environment variables below.
-
-### Google Drive
-
-1. In the [Google Cloud console](https://console.cloud.google.com/) create a project and enable the **Google Drive API**.
-2. Set up the OAuth consent screen (External) and add the scope `drive.appdata`.
-3. Press **Publish app** so the status is "In production". If it stays on "Testing", Google ends your sign-in after 7 days.
-   (`drive.appdata` is not a sensitive scope, so no review is needed.)
-4. Create credentials, **OAuth client ID**, type **Desktop app**.
-5. Copy the client ID and secret into the browser (A or B above), or set environment variables:
-
-```sh
-export RM_GOOGLE_CLIENT_ID="...apps.googleusercontent.com"
-export RM_GOOGLE_CLIENT_SECRET="..."
-```
-
-Scope used: `drive.appdata` (a hidden app folder). Redirect: `http://127.0.0.1:<random port>`, which desktop clients allow without registering.
-
-### OneDrive
-
-1. In the [Entra admin center](https://entra.microsoft.com/) go to App registrations, **New registration**.
-2. Supported account types: **Personal Microsoft accounts only** (or "any directory and personal accounts").
-3. Add a platform: **Mobile and desktop applications**, redirect URI `http://localhost`.
-4. Under Authentication, allow **public client flows**.
-5. API permissions (delegated): `Files.ReadWrite.AppFolder`, `User.Read`, `offline_access`.
-
-```sh
-export RM_MS_CLIENT_ID="00000000-0000-0000-0000-000000000000"
-```
-
+The app only asks for access to its **own private folder** in OneDrive (`Files.ReadWrite.AppFolder`), never your other files.
 Files go in `Apps/<your app name>` in OneDrive.
 
-On Windows PowerShell use `$env:RM_GOOGLE_CLIENT_ID = "..."` instead of `export`.
-Without keys the browser still works. Pressing Connect just says which key is missing.
+**The app registration has to stay as it is for sign-in to work.** In the [Entra admin center](https://entra.microsoft.com/)
+(App registrations) the application with that ID needs:
+
+1. Supported account types that include **personal Microsoft accounts**.
+2. A platform **Mobile and desktop applications** with the redirect address `http://localhost`.
+3. Under Authentication, **public client flows** allowed.
+4. API permissions (delegated): `Files.ReadWrite.AppFolder`, `User.Read`, `offline_access`.
+
+To try a different registration while developing, set the environment variable `RM_MS_CLIENT_ID` when starting the
+browser (on Windows PowerShell: `$env:RM_MS_CLIENT_ID = "..."`).
+
+**If this computer was connected to Google Drive before:** the next start drops that connection and removes its saved
+sign-in from the system keychain. Old backups in Google Drive are not touched or deleted, but this browser can no
+longer read them. Typed keys that older builds saved in `state.json` are ignored.
+
+The old GitHub secrets `RM_GOOGLE_CLIENT_ID`, `RM_GOOGLE_CLIENT_SECRET` and `RM_MS_CLIENT_ID` are no longer read by the
+build, so they can be deleted from the repository settings. `build.yml` does not need to change.
 
 ### Where things are stored
 
@@ -162,7 +138,7 @@ Without keys the browser still works. Pressing Connect just says which key is mi
 | --- | --- |
 | Bookmarks, history, settings | `state.json` in your user data folder, under `rm-browser/` |
 | Cloud sign-in (refresh token) | The system keychain: Windows Credential Manager, macOS Keychain, Secret Service on Linux |
-| Backups | Google Drive app-data folder, or OneDrive app folder: `rm-<device id>` per device |
+| Backups | OneDrive app folder: `rm-<device id>~<name>~<os>~<codes>.json`, one file per device |
 
 ## How the code is laid out
 
@@ -172,7 +148,7 @@ src/browser.rs   tabs, layout, menu, IPC between the pages and Rust
 src/state.rs     saved data (JSON)
 src/oauth.rs     sign-in in the system browser (PKCE, loopback), token refresh
 src/update.rs    looks for a newer build on GitHub, downloads and checks it, starts the install
-src/cloud.rs     upload, list, download, delete backups (Drive and OneDrive)
+src/cloud.rs     upload, list, download, delete backups (OneDrive)
 ui/chrome.html   tab strip (or tab list on the side), address bar, bookmarks bar
 ui/tabsearch.html  the "search tabs" list
 ui/menu.html     the menu popup

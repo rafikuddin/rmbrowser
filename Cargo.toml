@@ -2,7 +2,7 @@
 name = "rm-browser"
 version = "0.1.0"
 edition = "2021"
-description = "Multi-OS browser shell with cloud backup to Google Drive or OneDrive"
+description = "Multi-OS browser shell with cloud backup to OneDrive"
 
 [dependencies]
 tao = "0.37"

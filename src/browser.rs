@@ -4,7 +4,7 @@ use crate::{
     cloud::{self, Payload},
     oauth::{self, Provider},
     proxy,
-    state::{now_human, now_iso, DownloadItem, Settings, SignInKeys, State},
+    state::{now_human, now_iso, DownloadItem, Settings, State},
     update::{self, Status},
     UserEvent,
 };
@@ -83,7 +83,7 @@ pub enum Source {
     Page(u32),
 }
 
-/// Results coming back from worker threads that talk to Google Drive or OneDrive.
+/// Results coming back from worker threads that talk to OneDrive.
 pub enum CloudMsg {
     SignedIn {
         page: u32,
@@ -250,14 +250,16 @@ pub struct Browser {
 
 impl Browser {
     pub fn new(window: Window, proxy: EventLoopProxy<UserEvent>) -> Self {
-        let (state, first_run) = State::load();
+        let (mut state, first_run) = State::load();
+        // Google Drive backup was removed: a computer that was connected to it is simply not connected any more.
+        if matches!(state.backup.provider.as_deref(), Some(p) if Provider::parse(p).is_none()) {
+            oauth::forget_google();
+            state.backup.provider = None;
+            state.backup.account = None;
+            state.save();
+        }
         let surface = make_surface(&window);
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-        oauth::set_keys(oauth::Keys {
-            google_id: state.keys.google_id.clone(),
-            google_secret: state.keys.google_secret.clone(),
-            ms_id: state.keys.ms_id.clone(),
-        });
         // Every tab and layout() sets the real size right after the first tab exists.
         let ch = top_height(&state.settings, true);
         // A browser started by "New window" uses the proxy of the one that started it (see proxy::to_env).
@@ -824,14 +826,9 @@ impl Browser {
         self.send_page(id, json!({ "type": "toast", "msg": msg }));
     }
 
-    /// The state the pages see. The sign-in keys themselves stay here: pages only learn where each one comes from.
+    /// The state the pages see.
     fn state_json(&self) -> Value {
         let mut v = serde_json::to_value(&self.state).unwrap_or(Value::Null);
-        v["keys"] = json!({
-            "google": Provider::Google.key_source(),
-            "googleSecret": Provider::Google.secret_set(),
-            "microsoft": Provider::OneDrive.key_source(),
-        });
         // A proxy change is used only after a restart: the page shows a button for it.
         v["proxy"] = json!({
             "active": self.proxy_boot.is_some(),
@@ -1033,15 +1030,6 @@ impl Browser {
             t.zoom = z;
             let _ = t.view.zoom(z);
         }
-    }
-
-    fn apply_keys(&self) {
-        let k = &self.state.keys;
-        oauth::set_keys(oauth::Keys {
-            google_id: k.google_id.clone(),
-            google_secret: k.google_secret.clone(),
-            ms_id: k.ms_id.clone(),
-        });
     }
 
     fn toggle_star(&mut self) {
@@ -1515,47 +1503,6 @@ impl Browser {
                     }
                     None => self.toast(id, "That is not a site address. Try something like example.com"),
                 }
-            }
-            "setKeys" => {
-                let before = self.state.keys.clone();
-                {
-                    let k = &mut self.state.keys;
-                    if let Some(x) = v["google_id"].as_str() {
-                        k.google_id = x.trim().to_string();
-                    }
-                    if let Some(x) = v["google_secret"].as_str() {
-                        k.google_secret = x.trim().to_string();
-                    }
-                    if let Some(x) = v["ms_id"].as_str() {
-                        k.ms_id = x.trim().to_string();
-                    }
-                }
-                let k = &self.state.keys;
-                let odd_google = !k.google_id.is_empty() && !k.google_id.ends_with(".apps.googleusercontent.com");
-                let odd_ms = !k.ms_id.is_empty() && k.ms_id.len() != 36;
-                let changed = before.google_id != k.google_id
-                    || before.google_secret != k.google_secret
-                    || before.ms_id != k.ms_id;
-                self.apply_keys();
-                self.state.save();
-                self.push_all_pages();
-                let msg = if odd_google {
-                    "Saved. A Google client ID normally ends in .apps.googleusercontent.com, so check it."
-                } else if odd_ms {
-                    "Saved. A Microsoft application ID is 36 characters with dashes, so check it."
-                } else if changed {
-                    "Sign-in keys saved"
-                } else {
-                    "Nothing changed"
-                };
-                self.toast(id, msg);
-            }
-            "clearKeys" => {
-                self.state.keys = SignInKeys::default();
-                self.apply_keys();
-                self.state.save();
-                self.push_all_pages();
-                self.toast(id, "Saved sign-in keys removed");
             }
             "nextTab" => self.cycle_tab(false),
             "prevTab" => self.cycle_tab(true),

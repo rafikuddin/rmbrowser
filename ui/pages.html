@@ -269,7 +269,7 @@ function backupCard() {
   const b = S.backup;
   if (!b.provider) {
     return `<div class="card"><span class="badge">${I.cloud}</span><div class="tx"><b>Keep your data safe</b>` +
-      `<div class="sub">Back up bookmarks and settings to Google Drive or OneDrive. They survive an uninstall.</div></div>` +
+      `<div class="sub">Back up bookmarks and settings to OneDrive. They survive an uninstall.</div></div>` +
       `<button class="btn pri" data-a="about" data-p="settings#backup">Set up</button></div>`;
   }
   return `<div class="card"><span class="badge">${I.cloudOk}</span><div class="tx"><b>Backup is on</b>` +
@@ -410,7 +410,7 @@ function aboutBlock() {
       `<div class="gl">About</div><div class="grp">` +
       `<div class="row"><div class="tx">Page engine</div><span class="sub">Android System WebView</span></div>` +
       `<div class="row"><div class="tx">This device</div><span class="sub">${esc(S.device_name)} · ${esc(osName(OS))}</span></div></div>` +
-      `<div class="gl">Backup</div><div class="grp"><div class="row"><div class="tx">Not on Android yet<div class="sub">Backup to Google Drive or OneDrive works in the desktop app. The phone app does not have it yet.</div></div></div></div>` +
+      `<div class="gl">Backup</div><div class="grp"><div class="row"><div class="tx">Not on Android yet<div class="sub">Backup to OneDrive works in the desktop app. The phone app does not have it yet.</div></div></div></div>` +
       `<div class="gl">Where things are</div><div class="grp"><div class="row"><div class="tx">Bookmarks, history, downloads and settings are in the ⋮ menu at the top right.</div></div></div>`;
   }
   return updateCard() +
@@ -419,7 +419,7 @@ function aboutBlock() {
     `<div class="row"><div class="tx">Page engine</div><span class="sub">${esc(OS === 'windows' ? 'WebView2' : OS === 'macos' ? 'WebKit' : 'WebKitGTK')}</span></div>` +
     `<div class="row"><div class="tx">This device</div><span class="sub">${esc(S.device_name)} · ${esc(osName(OS))}</span></div></div>` +
     `<div class="gl">How backup works</div><div class="grp">` +
-    `<div class="row"><div class="tx">Where it goes<div class="sub">An app-only folder in your own Google Drive or OneDrive. It is not shared with anyone.</div></div></div>` +
+    `<div class="row"><div class="tx">Where it goes<div class="sub">An app-only folder in your own OneDrive. It is not shared with anyone.</div></div></div>` +
     `<div class="row"><div class="tx">How you get it back<div class="sub">Sign in to the same account on a new install. No passphrase. If several devices saved a backup, you pick one.</div></div></div>` +
     `<div class="row"><div class="tx">What is left out<div class="sub">Passwords. This browser has no password manager yet.</div></div></div></div>` +
     `<div class="gl">Where things are</div><div class="grp"><div class="row"><div class="tx">Bookmarks, history, downloads and settings are all in the ⋮ menu at the top right.</div></div></div>`;
@@ -510,31 +510,6 @@ function provRow(name, hint) {
     `<div class="sub">${on ? esc(S.backup.account || 'Connected') : hint}</div></div>` +
     (on ? `<button class="btn" data-a="disconnect">Disconnect</button>`
         : `<button class="btn" data-a="connect" data-p="${name}" data-flow="connect">Connect</button>`) + `</div>`;
-}
-
-function keysBlock() {
-  const k = S.keys || {};
-  const src = v => v === 'typed' ? 'Saved on this computer' : v === 'built' ? 'Built into this app' : v === 'env' ? 'Set by your system' : 'Not set';
-  const fld = (id, label, ph, type, status) =>
-    `<div class="row"><div class="tx"><label for="${id}">${label}</label><div class="sub">${status}</div></div>` +
-    `<input id="${id}" class="inp" type="${type}" data-keep="1" placeholder="${ph}" value="${esc(F[id] || '')}" autocomplete="off" spellcheck="false"></div>`;
-  const typedAny = k.google === 'typed' || k.microsoft === 'typed' || k.googleSecret;
-  return `<div class="gl">Sign-in keys</div><div class="grp">` +
-    fld('k-gid', 'Google client ID', 'ends in .apps.googleusercontent.com', 'text', src(k.google)) +
-    fld('k-gsec', 'Google client secret', k.googleSecret ? 'Saved. Type to replace' : 'starts with GOCSPX-', 'password', k.googleSecret ? 'Set' : 'Not set') +
-    fld('k-ms', 'Microsoft application (client) ID', 'looks like 00000000-0000-0000-0000-000000000000', 'text', src(k.microsoft)) +
-    `<div class="row"><button class="btn pri" data-a="saveKeys">Save keys</button>` +
-    (typedAny ? `<button class="btn dng" data-a="clearKeys">Remove saved keys</button>` : '') + `</div></div>` +
-    `<p class="note">Connect needs these once. They stay on this computer and are never part of a backup.</p>` +
-    `<details class="how" id="keyhelp"${F.helpOpen ? ' open' : ''}><summary>How do I get these keys?</summary>` +
-    `<b>Google Drive</b><ol>` +
-    `<li>Open <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a>, make a project, and turn on the <b>Google Drive API</b>.</li>` +
-    `<li>Set up the consent screen as <b>External</b>, add the scope <b>drive.appdata</b>, then press <b>Publish app</b> so it is "In production". Left in Testing, your sign-in stops working after 7 days.</li>` +
-    `<li>Create credentials, <b>OAuth client ID</b>, type <b>Desktop app</b>. Copy the client ID and the client secret into the boxes above.</li></ol>` +
-    `<b>OneDrive</b><ol>` +
-    `<li>Open <a href="https://entra.microsoft.com/" target="_blank" rel="noopener">entra.microsoft.com</a>, App registrations, New registration. Account type: personal Microsoft accounts.</li>` +
-    `<li>Add a platform, <b>Mobile and desktop applications</b>, with the address <b>http://localhost</b>. Under Authentication allow public client flows.</li>` +
-    `<li>API permissions (delegated): <b>Files.ReadWrite.AppFolder</b>, <b>User.Read</b>, <b>offline_access</b>. Copy the Application (client) ID into the box above.</li></ol></details>`;
 }
 
 // ---------------------------------------------------------------- extensions
@@ -674,8 +649,7 @@ function secBackup() {
   let h = `<div class="card"><span class="badge">${on ? I.cloudOk : I.cloud}</span><div class="tx"><b>${on ? 'Backup is on' : 'Backup is off'}</b>` +
     `<div class="sub">${on ? esc(b.provider) + ' · ' + esc(b.account || '') + '<br>' + (b.last_backup ? 'Last backup ' + esc(b.last_backup) : 'No backup made yet') : 'Sign in to keep your data after an uninstall.'}</div></div>` +
     (on ? `<button class="btn pri" data-a="backup"${W.busy ? ' disabled' : ''}>${W.busy ? 'Backing up…' : 'Back up now'}</button>` : '') + `</div>`;
-  h += keysBlock();
-  h += `<div class="gl">Account</div><div class="grp">${provRow('Google Drive', 'Not connected')}${provRow('OneDrive', 'Not connected')}</div>` +
+  h += `<div class="gl">Account</div><div class="grp">${provRow('OneDrive', 'Not connected')}</div>` +
     `<p class="note">Signing in opens your normal browser. Sign-in is all it takes to get a backup back later. There is no passphrase.</p>`;
   h += `<div class="gl">What to back up</div><div class="grp">` +
     toggle('item', 'bookmarks', it.bookmarks, 'Bookmarks') +
@@ -704,8 +678,7 @@ function pageSettings() {
 
 // ---------------------------------------------------------------- dialogs
 const provButtons = (fresh) =>
-  `<div class="acts"><button class="btn pri" data-a="connect" data-p="Google Drive">Continue with Google Drive</button>` +
-  `<button class="btn" data-a="connect" data-p="OneDrive">Continue with OneDrive</button>` +
+  `<div class="acts"><button class="btn pri" data-a="connect" data-p="OneDrive">Continue with OneDrive</button>` +
   (fresh ? `<button class="btn txt" data-a="fresh">Start fresh</button>` : `<button class="btn txt" data-a="close">Cancel</button>`) + `</div>`;
 
 function dialogBody() {
@@ -715,7 +688,7 @@ function dialogBody() {
   switch (W.step) {
     case 'provider':
       return `<h2 id="dt">${welcome ? 'Bring your data back' : 'Sign in to restore'}</h2>` +
-        `<p class="mut">Sign in to the account that holds your backup. That is all it takes. There is no passphrase.</p>${provButtons(welcome)}`;
+        `<p class="mut">Sign in to the Microsoft account that holds your backup. That is all it takes. There is no passphrase.</p>${provButtons(welcome)}`;
     case 'wait':
       return `<h2 id="dt">Finish signing in</h2><p class="mut">A sign-in page opened in your normal browser. Choose your account there, then come back here.</p>` +
         `<span class="prog" role="progressbar" aria-label="Waiting for sign-in"><i></i></span><div class="acts"><button class="btn txt" data-a="cancel">Cancel</button></div>`;
@@ -810,18 +783,6 @@ function act(a, d) {
     case 'openDl': post({ cmd: 'openDownloads' }); break;
     case 'homeNtp': F.homeCustom = false; F.homeurl = null; post({ cmd: 'setSetting', key: 'home_url', value: '' }); break;
     case 'homeCustom': F.homeCustom = true; render(); { const el = $('#homeurl'); if (el) el.focus(); } break;
-    case 'saveKeys': {
-      const m = { cmd: 'setKeys' };
-      for (const [id, key] of [['k-gid', 'google_id'], ['k-gsec', 'google_secret'], ['k-ms', 'ms_id']]) {
-        const el = $('#' + id);
-        if (el && el.value.trim()) m[key] = el.value.trim();
-      }
-      if (Object.keys(m).length === 1) { toast('Type a key first.'); break; }
-      F['k-gid'] = F['k-gsec'] = F['k-ms'] = '';
-      post(m);
-      break;
-    }
-    case 'clearKeys': F['k-gid'] = F['k-gsec'] = F['k-ms'] = ''; post({ cmd: 'clearKeys' }); break;
     case 'checkUpdate': post({ cmd: 'checkUpdate' }); break;
     case 'downloadUpdate': post({ cmd: 'downloadUpdate' }); break;
     case 'restartUpdate': post({ cmd: 'restartUpdate' }); break;
@@ -881,7 +842,7 @@ document.addEventListener('submit', e => {
   if (t) post({ cmd: 'search', text: t });
 });
 
-document.addEventListener('toggle', e => { if (e.target.id === 'keyhelp') F.helpOpen = e.target.open; else if (e.target.id === 'pxhelp') F.pxhelpOpen = e.target.open; }, true);
+document.addEventListener('toggle', e => { if (e.target.id === 'pxhelp') F.pxhelpOpen = e.target.open; }, true);
 
 document.addEventListener('input', e => {
   if (e.target.dataset && e.target.dataset.keep) {

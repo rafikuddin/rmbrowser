@@ -1,54 +1,27 @@
-//! Sign-in for Google Drive and OneDrive using the system browser (OAuth 2.0 + PKCE).
-//! The user only logs in to their account. No extra password is involved.
+//! Sign-in for OneDrive using the system browser (OAuth 2.0 + PKCE).
+//! The user only logs in to their Microsoft account. No extra password is involved.
 //! Refresh tokens live in the operating system keychain, never in state.json.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use rand::RngCore;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{sync::Mutex, time::Duration};
+use std::time::Duration;
 
-/// Sign-in keys typed into the app (Settings, Backup and Sync). Set at start and whenever they change.
-static KEYS: Mutex<Keys> =
-    Mutex::new(Keys { google_id: String::new(), google_secret: String::new(), ms_id: String::new() });
+/// The Microsoft application (client) ID of RM Browser, built in so nobody has to type anything. It is a public
+/// identifier, not a secret: it is part of every sign-in address. A developer who wants to try their own app
+/// registration can set the environment variable `RM_MS_CLIENT_ID` when starting the browser.
+const MS_CLIENT_ID: &str = "5ec681a8-7ac2-41b6-ad32-dca011f0bb83";
 
-#[derive(Clone, Default)]
-pub struct Keys {
-    pub google_id: String,
-    pub google_secret: String,
-    pub ms_id: String,
-}
-
-pub fn set_keys(k: Keys) {
-    if let Ok(mut g) = KEYS.lock() {
-        *g = k;
-    }
-}
-
-fn typed(p: Provider, secret: bool) -> String {
-    let Ok(g) = KEYS.lock() else { return String::new() };
-    let v = match (p, secret) {
-        (Provider::Google, false) => &g.google_id,
-        (Provider::Google, true) => &g.google_secret,
-        (Provider::OneDrive, _) => &g.ms_id,
-    };
-    v.trim().to_string()
-}
-
-fn clean(v: Option<&'static str>) -> Option<String> {
-    v.map(str::trim).filter(|s| !s.is_empty()).map(String::from)
-}
-
+/// Where backups can be kept. Google Drive used to be one of them and was removed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Provider {
-    Google,
     OneDrive,
 }
 
 impl Provider {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
-            "Google Drive" => Some(Self::Google),
             "OneDrive" => Some(Self::OneDrive),
             _ => None,
         }
@@ -56,99 +29,25 @@ impl Provider {
 
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Google => "Google Drive",
             Self::OneDrive => "OneDrive",
         }
     }
 
-    fn env_id(&self) -> &'static str {
-        match self {
-            Self::Google => "RM_GOOGLE_CLIENT_ID",
-            Self::OneDrive => "RM_MS_CLIENT_ID",
-        }
-    }
-
-    /// Put in when the program was built (GitHub secrets), so nobody has to type it.
-    fn built_in_id(&self) -> Option<String> {
-        match self {
-            Self::Google => clean(option_env!("RM_GOOGLE_CLIENT_ID")),
-            Self::OneDrive => clean(option_env!("RM_MS_CLIENT_ID")),
-        }
-    }
-
-    fn built_in_secret(&self) -> Option<String> {
-        match self {
-            Self::Google => clean(option_env!("RM_GOOGLE_CLIENT_SECRET")),
-            Self::OneDrive => None,
-        }
-    }
-
-    /// Where the key comes from: "typed" (in the app), "built" (put in when built), "env" (environment variable) or "none".
-    pub fn key_source(&self) -> &'static str {
-        if !typed(*self, false).is_empty() {
-            "typed"
-        } else if self.built_in_id().is_some() {
-            "built"
-        } else if std::env::var(self.env_id()).map(|v| !v.trim().is_empty()).unwrap_or(false) {
-            "env"
-        } else {
-            "none"
-        }
-    }
-
-    pub fn secret_set(&self) -> bool {
-        self.client_secret().is_some()
-    }
-
-    /// Typed in the app first, then built in, then the environment variable.
     fn client_id(&self) -> Result<String, String> {
-        let t = typed(*self, false);
-        if !t.is_empty() {
-            return Ok(t);
-        }
-        if let Some(b) = self.built_in_id() {
-            return Ok(b);
-        }
-        if let Ok(e) = std::env::var(self.env_id()) {
-            if !e.trim().is_empty() {
-                return Ok(e.trim().to_string());
-            }
-        }
-        Err(format!(
-            "{} needs a sign-in key first. Open Settings, Backup and Sync, then Sign-in keys, and paste it there.",
-            self.name()
-        ))
-    }
-
-    /// Google's installed-app clients also expect a client secret (it is not confidential).
-    fn client_secret(&self) -> Option<String> {
-        match self {
-            Self::Google => {
-                let t = typed(*self, true);
-                if !t.is_empty() {
-                    return Some(t);
-                }
-                self.built_in_secret().or_else(|| {
-                    std::env::var("RM_GOOGLE_CLIENT_SECRET")
-                        .ok()
-                        .map(|v| v.trim().to_string())
-                        .filter(|v| !v.is_empty())
-                })
-            }
-            Self::OneDrive => None,
+        match std::env::var("RM_MS_CLIENT_ID") {
+            Ok(e) if !e.trim().is_empty() => Ok(e.trim().to_string()),
+            _ => Ok(MS_CLIENT_ID.to_string()),
         }
     }
 
     fn auth_url(&self) -> &'static str {
         match self {
-            Self::Google => "https://accounts.google.com/o/oauth2/v2/auth",
             Self::OneDrive => "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
         }
     }
 
     fn token_url(&self) -> &'static str {
         match self {
-            Self::Google => "https://oauth2.googleapis.com/token",
             Self::OneDrive => "https://login.microsoftonline.com/common/oauth2/v2.0/token",
         }
     }
@@ -156,7 +55,6 @@ impl Provider {
     /// App-folder scopes only: the browser can never see the rest of the user's files.
     fn scope(&self) -> &'static str {
         match self {
-            Self::Google => "openid email https://www.googleapis.com/auth/drive.appdata",
             Self::OneDrive => "offline_access User.Read Files.ReadWrite.AppFolder",
         }
     }
@@ -202,9 +100,8 @@ pub fn sign_in(p: Provider) -> Result<Login, String> {
     let client_id = p.client_id()?;
     let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = server.server_addr().to_ip().ok_or("Could not open a local port")?.port();
-    // Microsoft expects the registered "http://localhost" loopback; Google accepts 127.0.0.1.
-    let host = if p == Provider::OneDrive { "localhost" } else { "127.0.0.1" };
-    let redirect = format!("http://{host}:{port}");
+    // Microsoft expects the registered "http://localhost" loopback.
+    let redirect = format!("http://localhost:{port}");
 
     let verifier = rand_b64(48);
     let challenge = B64.encode(Sha256::digest(verifier.as_bytes()));
@@ -220,9 +117,6 @@ pub fn sign_in(p: Provider) -> Result<Login, String> {
             .append_pair("state", &state)
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
-        if p == Provider::Google {
-            q.append_pair("access_type", "offline").append_pair("prompt", "consent");
-        }
     }
     open::that(auth.as_str()).map_err(|e| format!("Could not open your browser: {e}"))?;
 
@@ -244,41 +138,25 @@ pub fn sign_in(p: Provider) -> Result<Login, String> {
     };
     reply(req, "You are signed in");
 
-    let mut form = vec![
+    let form = vec![
         ("client_id", client_id.as_str()),
         ("grant_type", "authorization_code"),
         ("code", code.as_str()),
         ("redirect_uri", redirect.as_str()),
         ("code_verifier", verifier.as_str()),
     ];
-    let secret = p.client_secret();
-    if let Some(s) = secret.as_deref() {
-        form.push(("client_secret", s));
-    }
     let tokens: Tokens =
         ureq::post(p.token_url()).send_form(&form).map_err(http_err)?.into_json().map_err(|e| e.to_string())?;
 
     let bearer = format!("Bearer {}", tokens.access_token);
-    let account = match p {
-        Provider::Google => {
-            let v: serde_json::Value = ureq::get("https://openidconnect.googleapis.com/v1/userinfo")
-                .set("Authorization", &bearer)
-                .call()
-                .map_err(http_err)?
-                .into_json()
-                .map_err(|e| e.to_string())?;
-            v["email"].as_str().unwrap_or("Google account").to_string()
-        }
-        Provider::OneDrive => {
-            let v: serde_json::Value = ureq::get("https://graph.microsoft.com/v1.0/me")
-                .set("Authorization", &bearer)
-                .call()
-                .map_err(http_err)?
-                .into_json()
-                .map_err(|e| e.to_string())?;
-            v["mail"].as_str().or_else(|| v["userPrincipalName"].as_str()).unwrap_or("Microsoft account").to_string()
-        }
-    };
+    let v: serde_json::Value = ureq::get("https://graph.microsoft.com/v1.0/me")
+        .set("Authorization", &bearer)
+        .call()
+        .map_err(http_err)?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+    let account =
+        v["mail"].as_str().or_else(|| v["userPrincipalName"].as_str()).unwrap_or("Microsoft account").to_string();
     Ok(Login { tokens, account })
 }
 
@@ -286,15 +164,12 @@ pub fn sign_in(p: Provider) -> Result<Login, String> {
 pub fn access_token(p: Provider) -> Result<String, String> {
     let refresh = load_refresh(p)?;
     let client_id = p.client_id()?;
-    let mut form =
-        vec![("client_id", client_id.as_str()), ("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())];
-    let secret = p.client_secret();
-    if let Some(s) = secret.as_deref() {
-        form.push(("client_secret", s));
-    }
-    if p == Provider::OneDrive {
-        form.push(("scope", p.scope()));
-    }
+    let form = vec![
+        ("client_id", client_id.as_str()),
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh.as_str()),
+        ("scope", p.scope()),
+    ];
     let tokens: Tokens =
         ureq::post(p.token_url()).send_form(&form).map_err(http_err)?.into_json().map_err(|e| e.to_string())?;
     Ok(tokens.access_token)
@@ -314,6 +189,13 @@ pub fn load_refresh(p: Provider) -> Result<String, String> {
 
 pub fn forget(p: Provider) {
     if let Ok(e) = entry(p) {
+        let _ = e.delete_credential();
+    }
+}
+
+/// Google Drive backup was removed. If a computer was connected to it, the saved sign-in is removed from the keychain.
+pub fn forget_google() {
+    if let Ok(e) = keyring::Entry::new("rm-browser", "Google Drive") {
         let _ = e.delete_credential();
     }
 }

@@ -1,10 +1,10 @@
-//! Backup storage. One file per device, kept in the app-only folder of Google Drive or OneDrive.
+//! Backup storage. One file per device, kept in the app-only folder of OneDrive.
 //! Listing the files gives the "choose a backup" screen its rows.
 
 use crate::oauth::{self, http_err, Provider};
 use crate::state::{Bookmark, HistoryItem, Settings};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Payload {
@@ -40,113 +40,25 @@ fn json_err(e: std::io::Error) -> String {
 
 pub fn upload(p: Provider, payload: &Payload) -> Result<(), String> {
     let at = oauth::access_token(p)?;
-    match p {
-        Provider::Google => g_upload(&at, payload),
-        Provider::OneDrive => m_upload(&at, payload),
-    }
+    m_upload(&at, payload)
 }
 
 pub fn list(p: Provider) -> Result<Vec<BackupMeta>, String> {
     let at = oauth::access_token(p)?;
-    let mut items = match p {
-        Provider::Google => g_list(&at)?,
-        Provider::OneDrive => m_list(&at)?,
-    };
+    let mut items = m_list(&at)?;
     items.sort_by(|a, b| b.created.cmp(&a.created)); // newest first
     Ok(items)
 }
 
 pub fn download(p: Provider, id: &str) -> Result<Payload, String> {
     let at = oauth::access_token(p)?;
-    match p {
-        Provider::Google => ureq::get(&format!("https://www.googleapis.com/drive/v3/files/{id}"))
-            .set("Authorization", &bearer(&at))
-            .query("alt", "media")
-            .call()
-            .map_err(http_err)?
-            .into_json()
-            .map_err(json_err),
-        Provider::OneDrive => m_download(&at, id),
-    }
+    m_download(&at, id)
 }
 
 /// Removes the backup that belongs to this device. Other devices' backups stay.
 pub fn delete_device(p: Provider, device_id: &str) -> Result<(), String> {
     let at = oauth::access_token(p)?;
-    match p {
-        Provider::Google => {
-            for m in g_list(&at)?.into_iter().filter(|m| m.device_id == device_id) {
-                ureq::delete(&format!("https://www.googleapis.com/drive/v3/files/{}", m.id))
-                    .set("Authorization", &bearer(&at))
-                    .call()
-                    .map_err(http_err)?;
-            }
-            Ok(())
-        }
-        Provider::OneDrive => m_delete_device(&at, device_id),
-    }
-}
-
-// ---------------------------------------------------------------- Google Drive
-
-fn g_list(at: &str) -> Result<Vec<BackupMeta>, String> {
-    let v: Value = ureq::get("https://www.googleapis.com/drive/v3/files")
-        .set("Authorization", &bearer(at))
-        .query("spaces", "appDataFolder")
-        .query("pageSize", "100")
-        .query("fields", "files(id,name,appProperties)")
-        .call()
-        .map_err(http_err)?
-        .into_json()
-        .map_err(json_err)?;
-    let mut out = vec![];
-    for f in v["files"].as_array().cloned().unwrap_or_default() {
-        let props = &f["appProperties"];
-        let s = |k: &str| props[k].as_str().unwrap_or("").to_string();
-        if s("device_id").is_empty() {
-            continue;
-        }
-        out.push(BackupMeta {
-            id: f["id"].as_str().unwrap_or("").to_string(),
-            device_id: s("device_id"),
-            device_name: s("device_name"),
-            os: s("os"),
-            created: s("created"),
-            contents: s("contents").split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
-        });
-    }
-    Ok(out)
-}
-
-fn g_upload(at: &str, pl: &Payload) -> Result<(), String> {
-    let existing = g_list(at)?.into_iter().find(|m| m.device_id == pl.device_id).map(|m| m.id);
-    let mut meta = json!({
-        "name": format!("rm-{}.json", pl.device_id),
-        "mimeType": "application/json",
-        "appProperties": {
-            "device_id": pl.device_id, "device_name": pl.device_name, "os": pl.os,
-            "created": pl.created, "contents": pl.contents.join(",")
-        }
-    });
-    let (method, url) = match &existing {
-        Some(id) => ("PATCH", format!("https://www.googleapis.com/upload/drive/v3/files/{id}?uploadType=multipart")),
-        None => {
-            meta["parents"] = json!(["appDataFolder"]);
-            ("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart".to_string())
-        }
-    };
-    let data = serde_json::to_string(pl).map_err(|e| e.to_string())?;
-    let b = "rm_boundary_8f3a1c";
-    let body = format!(
-        "--{b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n\
-         --{b}\r\nContent-Type: application/json\r\n\r\n{data}\r\n--{b}--"
-    );
-    ureq::request(method, &url)
-        .set("Authorization", &bearer(at))
-        .set("Content-Type", &format!("multipart/related; boundary={b}"))
-        .send_string(&body)
-        .map_err(http_err)?;
-    Ok(())
+    m_delete_device(&at, device_id)
 }
 
 // ---------------------------------------------------------------- OneDrive
