@@ -241,14 +241,17 @@ This is the answer to "an add-on that works like a VPN". Be clear about what it 
 A VPN needs servers in other places, they cost money to run, and nothing in a browser's code can replace them. What the
 browser can do is send its pages through a proxy that something else provides. Where that something comes from:
 
-- **Cloudflare WARP** (the default, address 127.0.0.1, port 40000). Cloudflare's documentation describes this as *local
-  proxy mode*: WARP listens on that port on your own computer as a SOCKS5 or HTTP proxy. In their documentation it is a
-  setting of a Cloudflare One (Zero Trust) device profile ("Service mode" set to "Local proxy mode"), and 40000 is the
-  default port. **I could not confirm that the free 1.1.1.1 / WARP app on Windows offers this mode.** If it does not, the
-  Check button will say that nothing answers, and pages open directly. Cloudflare's page:
-  <https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/warp/configure-warp/warp-modes/>.
-  On a phone, the 1.1.1.1 app with WARP is a VPN for the whole phone and needs no proxy address at all, so leave this
-  add-on off there.
+- **Cloudflare WARP** (the default, address 127.0.0.1, port 40000). Nothing is listening there until you switch WARP's
+  local proxy on, which is why the card warns that pages open directly. Cloudflare's guide for the desktop WARP app
+  (<https://developers.cloudflare.com/warp-client/warp-modes/>) says to click the cog, then *Preferences*, *Advanced*,
+  *Configure Proxy*, tick the box and choose a port (40000 is Cloudflare's usual one); a *Local proxy* choice then
+  appears in WARP's settings. The guide covers the Windows, macOS and Linux apps. **I could not try these steps on a real
+  computer**, the guide is a saved copy that may be out of date, and newer versions of the app may have moved the
+  setting. (The same mode is also a Cloudflare One device-profile setting.)
+- **The easier way, no proxy needed:** switch the WARP app on in its normal mode. Then the whole computer, RM Browser
+  included, goes through WARP, and Unblock sites can stay off. On a phone the 1.1.1.1 app with WARP works the same way.
+- **Neither way works if the network blocks WARP itself**, and nothing in RM Browser can tell that in advance. Whether a
+  Grameenphone block can be got round this way has not been tested.
 - **Any other proxy** you type in, if it is SOCKS5 or HTTP **and needs no login**.
 - **Not** free proxy lists from the internet: whoever runs a proxy sees which sites you open.
 
@@ -426,7 +429,7 @@ shape depends on the `wry` / `tao` version:
   switch to it, so check that the page reloads, the right tab ends up shown, and the address bar keeps its text. Also check
   that the blocked count in the menu goes up on a page with ads, and that **Pause add-ons on this site** reloads the page
   with ads back. The script was tested in a desktop browser against test pages, not inside the real window
-- Unblock sites (new), computers: whether the free Cloudflare WARP app has a local proxy mode at all (see above), whether
+- Unblock sites (new), computers: that the free Cloudflare WARP app's *Configure Proxy* steps (see above) work as Cloudflare's guide says, and whether Cloudflare WARP works at all on your network, whether
   `with_proxy_config` takes effect for every web view on WebView2 (it is passed as a
   start-up option), whether the browser's own pages and the update check still work with a proxy on, that the start-up
   look and the fall back to direct work in the real window (the look itself is tested on its own), that *Restart now*

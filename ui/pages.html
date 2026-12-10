@@ -583,7 +583,7 @@ function xcards() {
 const PX_WORDS = 'unblock sites blocked blocks proxy vpn cloudflare warp socks socks5 http banned censorship';
 // Cloudflare WARP's local proxy is the default address
 const PX_DEFAULT = { proxy_kind: 'socks5', proxy_host: '127.0.0.1', proxy_port: '40000' };
-const PX_DOCS = 'https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/warp/configure-warp/warp-modes/';
+const PX_DOCS = 'https://developers.cloudflare.com/warp-client/warp-modes/';
 // what is typed in the form, or else what is saved, or else the Cloudflare WARP default
 const pxv = (id, key) => (F[id] !== undefined ? F[id] : (S.settings[key] || PX_DEFAULT[key] || ''));
 const pxStrict = () => (F.pxs !== undefined ? F.pxs === 'stop' : !!S.settings.proxy_strict);
@@ -619,8 +619,10 @@ function xproxy() {
     `<details id="pxhelp"${F.pxhelpOpen ? ' open' : ''}><summary>How do I set up Cloudflare WARP?</summary><ul>` +
     (android
       ? `<li>On Android the Cloudflare WARP app (1.1.1.1) is a VPN for the whole phone. Turn it on there and RM Browser uses it with no setup. This add-on is only for a proxy that runs on the phone.</li>`
-      : `<li>Cloudflare WARP has to be running on this computer in <b>Local proxy mode</b>. Cloudflare sets it up in Cloudflare One (Device profiles, Service mode, Local proxy mode) and says the default port is 40000. ` +
-        `<a href="${PX_DOCS}" target="_blank" rel="noopener noreferrer">Cloudflare's page about modes</a>. It is not certain that the free 1.1.1.1 app has this mode. If nothing answers, Check will say so.</li>`) +
+      : `<li><b>Easiest:</b> install the Cloudflare WARP app (one.one.one.one) and switch it on in its normal mode. Then your whole computer, RM Browser too, goes through it, and you do not need this add-on: turn <b>Unblock sites</b> off.</li>` +
+        `<li><b>To use this add-on instead:</b> in the WARP app click the cog, then <b>Preferences</b>, <b>Advanced</b>, <b>Configure Proxy</b>. Tick the box and keep port <b>40000</b>. A <b>Local proxy</b> choice appears in WARP's settings. Choose it and connect, then press <b>Check</b> here and restart RM Browser. ` +
+        `These are the steps in <a href="${PX_DOCS}" target="_blank" rel="noopener noreferrer">Cloudflare's guide</a>. Newer versions of the app may have moved them, and I could not try them on a real computer.</li>` +
+        `<li>Neither way helps if your network blocks WARP itself. Check cannot tell.</li>`) +
     `<li>To use a different proxy, type its address and port above. It must be SOCKS5 or HTTP and must not ask for a user name and password: RM Browser cannot send one yet.</li>` +
     `<li>Do not use free proxy lists from the internet. The person who runs a proxy can see which sites you open.</li>` +
     `<li>If a site is blocked only by its name lookup, a secure DNS setting on your device may be enough: Private DNS on Android, DNS over HTTPS on Windows 11.</li>` +
