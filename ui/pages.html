@@ -162,6 +162,7 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 .dlx{flex:none;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--muted)}
 .dlx:hover{background:var(--hover);color:var(--fg)}
 .dlbad{color:var(--danger)}
+.lnk{padding:0;border:0;background:none;color:var(--accent);text-decoration:underline;font:inherit}
 @media (max-width:760px){.dlp{grid-template-columns:minmax(0,1fr);gap:16px}.dlcats{flex-direction:row;overflow-x:auto;gap:8px;padding-bottom:4px}.dlcat{width:auto;flex:none;height:36px;padding:0 14px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}.dlcat svg{display:none}.dlcat[aria-current=true]{border-color:transparent}}
 .vdiv{align-self:stretch;width:1px;margin:8px 0;background:var(--line);flex:none}
 .dlpath{overflow-wrap:anywhere}
@@ -759,7 +760,8 @@ function secBackup() {
     `<div class="sub">${on ? esc(b.provider) + ' · ' + esc(b.account || '') + '<br>' + (b.last_backup ? 'Last backup ' + esc(b.last_backup) : 'No backup made yet') : 'Sign in to keep your data after an uninstall.'}</div></div>` +
     (on ? `<button class="btn pri" data-a="backup"${W.busy ? ' disabled' : ''}>${W.busy ? 'Backing up…' : 'Back up now'}</button>` : '') + `</div>`;
   h += `<div class="gl">Account</div><div class="grp">${provRow('OneDrive', 'Not connected')}</div>` +
-    `<p class="note">Signing in opens a tab here, where you choose your Microsoft account. Sign-in is all it takes to get a backup back later. There is no passphrase.</p>`;
+    `<p class="note">Signing in opens your web browser, where you choose your Microsoft account. Sign-in is all it takes to get a backup back later. There is no passphrase.</p>` +
+    (on ? '' : `<p class="note">If your computer asks which app should open the sign-in link, choose your browser. You can also <button class="lnk" data-a="connectTab" data-p="OneDrive">sign in inside RM Browser</button> (Microsoft refused this on one computer, so it may not work).</p>`);
   h += `<div class="gl">What to back up</div><div class="grp">` +
     toggle('item', 'bookmarks', it.bookmarks, 'Bookmarks') +
     toggle('item', 'history', it.history, 'History') +
@@ -799,7 +801,7 @@ function dialogBody() {
       return `<h2 id="dt">${welcome ? 'Bring your data back' : 'Sign in to restore'}</h2>` +
         `<p class="mut">Sign in to the Microsoft account that holds your backup. That is all it takes. There is no passphrase.</p>${provButtons(welcome)}`;
     case 'wait':
-      return `<h2 id="dt">Finish signing in</h2><p class="mut">A sign-in tab opened next to this one. Choose your account in it. The tab closes by itself when you are done.</p>` +
+      return `<h2 id="dt">Finish signing in</h2><p class="mut">${W.tab ? 'A sign-in tab opened next to this one. Choose your account in it. The tab closes by itself when you are done.' : 'A sign-in page opened in your web browser. Choose your account there, then come back here.'}</p>` +
         `<span class="prog" role="progressbar" aria-label="Waiting for sign-in"><i></i></span><div class="acts"><button class="btn txt" data-a="cancel">Cancel</button></div>`;
     case 'load':
       return `<h2 id="dt">Looking for your backups</h2><p class="mut">Checking ${esc(prov)}${acct ? ' (' + esc(acct) + ')' : ''}…</p><span class="prog" role="progressbar" aria-label="Loading backups"><i></i></span>`;
@@ -909,10 +911,11 @@ function act(a, d) {
     case 'backup':
       W.busy = true; clearTimeout(busyTimer); busyTimer = setTimeout(() => { W.busy = false; render(); }, 60000);
       post({ cmd: 'backupNow' }); render(); break;
-    case 'connect':
+    case 'connect': case 'connectTab':
       if (d.flow) W.flow = d.flow;
+      W.tab = a === 'connectTab';
       W.step = 'wait'; render();
-      post({ cmd: 'connect', provider: d.p }); break;
+      post({ cmd: a, provider: d.p }); break;
     case 'cancel': if (W.step === 'wait') post({ cmd: 'signInCancel' }); closeDialog(); break;
     case 'close': W.step = null; render(); break;
     case 'disconnect': post({ cmd: 'disconnect' }); break;

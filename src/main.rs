@@ -12,6 +12,7 @@ mod launch;
 mod oauth;
 mod proxy;
 mod state;
+mod textutil;
 mod update;
 
 use tao::{

@@ -109,10 +109,21 @@ cargo build --release
 Backup goes to **OneDrive** only. Google Drive backup was removed. Nothing has to be typed in: RM Browser comes with its
 Microsoft application (client) ID built in (`5ec681a8-7ac2-41b6-ad32-dca011f0bb83`, in `src/oauth.rs`). That ID is a public
 identifier, not a secret: it is part of every sign-in address. There is no "Sign-in keys" section in the settings any more.
-Press **Connect** under Backup and Sync. The Microsoft sign-in page opens in a new tab of RM Browser itself (so Windows
-does not ask which other browser to use). Choose your account there and that is all: the tab closes by itself when the
-sign-in is over, and **Cancel** closes it too. The page it comes back to is `http://localhost:<port>`, answered by a small
-server that RM Browser runs for a few minutes.
+Press **Connect** under Backup and Sync. The Microsoft sign-in page opens in your **web browser** (the one Windows uses for
+links; the first time Windows may ask which app to use: choose your browser and press *Always*). Choose your account there.
+The page it comes back to is `http://localhost:<port>`, answered by a small server that RM Browser runs for a few minutes.
+
+- **Sign in inside RM Browser** (a link under the Account row) opens the Microsoft page in a tab of RM Browser itself, and
+  the tab closes by itself when the sign-in is over. **This did not work on the one computer it was tried on**: Microsoft
+  answered `server_error` after the sign-in, while the same sign-in in the default browser worked. So it is the second
+  choice, not the default. The add-ons are always off on Microsoft's sign-in addresses (`login.microsoftonline.com`,
+  `login.live.com`, `account.live.com`, `login.microsoft.com`), in case a blocker was the cause; that was not confirmed.
+- If RM Browser is itself chosen as the Windows default browser, **Connect** opens the page in RM Browser, the same as the
+  link above. Keep another browser as the default for the sign-in, or choose RM Browser only after connecting.
+- When Microsoft sends the browser back with an error, the dialog shows the error and Microsoft's description
+  (for example `server_error: AADSTS...`), cut to 500 characters, so a problem can be told apart from a problem with the
+  app registration. Saying no or closing the window is shown as "Sign-in was cancelled".
+- The sign-in always asks which account to use (`prompt=select_account`).
 
 The app only asks for access to its **own private folder** in OneDrive (`Files.ReadWrite.AppFolder`), never your other files.
 Files go in `Apps/<your app name>` in OneDrive.
@@ -481,12 +492,11 @@ shape depends on the `wry` / `tao` version:
 - Unblock sites, Android: that `ProxyController` accepts the rules (`socks5://` then `socks://`), that pages really go
   through it on a phone, that the fall back to direct shows its warning, and that the pages already open are reloaded when you switch to them. The Java compiled against
   stand-ins for the Android classes and its logic was tested there; it was never run on a phone
-- Sign-in in a tab and the default-browser entries (new): that **Connect** opens the Microsoft page in a new tab of RM
-  Browser, that the page works inside the web view (password, two-step prompts, the consent screen), that after the sign-in
-  the tab closes and the Settings tab comes back, that closing the sign-in tab by hand or pressing **Cancel** leaves things
-  tidy, and that the redirect to `http://localhost:<port>` reaches the local server (not sent through the proxy of
-  Unblock sites). The Inno Setup `[Registry]` entries were written from Microsoft's documentation and never run: after
-  installing, RM Browser should appear in Settings, Apps, Default apps. If it does not, tell me what Windows shows
+- Sign-in and the default-browser entries (new): that **Connect** opens the system browser and the sign-in completes (it did
+  on the computer that reported the problem, in the build before the tab was added). The tab sign-in is known to fail
+  there with `server_error`. If it fails the same way in the default browser, the dialog now shows Microsoft's full
+  reason: send that text. The Inno Setup `[Registry]` entries were written from Microsoft's documentation and never run:
+  after installing, RM Browser should appear in Settings, Apps, Default apps. If it does not, tell me what Windows shows
 - Downloads page (new): the Rust is not compiled. Never run on a real system: `explorer /select,` (Windows) and `open -R`
   (macOS) for **Open containing folder**, the permanent **Delete file**, and the way a finished or failed download is matched
   to its card (by the path `wry` gives to the completed handler, else the oldest running one). If a card stays on

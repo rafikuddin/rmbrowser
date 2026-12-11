@@ -33,6 +33,11 @@ const PAGES_HTML: &str = include_str!("../ui/pages.html");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
 /// The built-in add-ons (ad blocker and the others) run inside every web page. See ui/addons.js.
 const ADDONS_JS: &str = include_str!("../ui/addons.js");
+
+/// The sign-in pages of Microsoft. The add-ons never run on them: an ad, tracker or pop-up blocker, a cookie-banner
+/// hider or dark colours must not be able to break a sign-in or hide its consent screen.
+const AUTH_HOSTS: [&str; 4] =
+    ["login.microsoftonline.com", "login.live.com", "account.live.com", "login.microsoft.com"];
 const BLOCKLIST: &str = include_str!("../ui/blocklist.txt");
 /// A page may also tell the browser how many things the add-ons blocked on it. Only a plain number is read.
 const BLOCKED_PREFIX: &str = r#"{"cmd":"blocked","n":"#;
@@ -629,7 +634,8 @@ impl Browser {
         let s = &self.state.settings;
         let cfg = json!({
             "ads": s.block_ads, "trk": s.block_trackers, "pop": s.block_popups,
-            "cookies": s.hide_cookie_popups, "dark": s.dark_pages, "off": s.addon_off_sites,
+            "cookies": s.hide_cookie_popups, "dark": s.dark_pages,
+            "off": s.addon_off_sites.iter().map(String::as_str).chain(AUTH_HOSTS).collect::<Vec<_>>(),
         });
         let list = serde_json::to_string(BLOCKLIST).unwrap_or_else(|_| "\"\"".to_string());
         format!("window.__RM_CFG={};window.__RM_LIST={};\n{}", cfg, list, ADDONS_JS)
@@ -1773,14 +1779,29 @@ impl Browser {
                 self.state.save();
                 self.push_all_pages();
             }
-            "connect" => {
+            // "connect": the sign-in page opens in the system's web browser (Windows may ask which one the first time). This
+            // is the way that has been seen to work. "connectTab": it opens in a tab of RM Browser itself instead; Microsoft
+            // answered `server_error` to that on a real computer, so it is only offered as a second choice.
+            "connect" | "connectTab" => {
                 if let Some(p) = v["provider"].as_str().and_then(Provider::parse) {
-                    self.toast(id, "Sign in in the new tab. It closes by itself when you are done.");
+                    let external = v["cmd"].as_str() != Some("connectTab");
+                    self.toast(
+                        id,
+                        if external {
+                            "Finish signing in in your browser window"
+                        } else {
+                            "Sign in in the new tab. It closes by itself when you are done."
+                        },
+                    );
                     let px = self.proxy.clone();
                     self.spawn_cloud(id, move || {
-                        // The sign-in page opens in a tab of RM Browser, so Windows has no other browser to ask about.
-                        let show = move |u: String| {
-                            let _ = px.send_event(UserEvent::SignInTab(u));
+                        let show = move |u: String| -> Result<(), String> {
+                            if external {
+                                open::that(&u).map_err(|e| format!("Could not open your browser: {e}"))
+                            } else {
+                                let _ = px.send_event(UserEvent::SignInTab(u));
+                                Ok(())
+                            }
                         };
                         let run = || -> Result<CloudMsg, String> {
                             let login = oauth::sign_in(p, show)?;

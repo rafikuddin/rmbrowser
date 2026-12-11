@@ -84,20 +84,23 @@ fn rand_b64(n: usize) -> String {
     B64.encode(buf)
 }
 
-fn reply(req: tiny_http::Request, text: &str) {
+/// The page the sign-in redirect lands on. `detail` (why it failed) is shown as text, never as markup.
+fn reply(req: tiny_http::Request, title: &str, detail: Option<&str>) {
+    let more = detail.map(|d| format!("<p>{}</p>", crate::textutil::html_escape(d))).unwrap_or_default();
     let html = format!(
         "<!doctype html><meta charset=utf-8><title>RM Browser</title>\
          <body style=\"font-family:system-ui,sans-serif;max-width:30rem;margin:4rem auto;padding:0 1rem\">\
-         <h2>{text}</h2><p>You can close this tab and return to the browser.</p>"
+         <h2>{}</h2>{more}<p>You can close this tab and return to the browser.</p>",
+        crate::textutil::html_escape(title)
     );
     let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap();
     let _ = req.respond(tiny_http::Response::from_string(html).with_header(header));
 }
 
-/// Shows the provider's sign-in page (`show` gets its address: RM Browser opens it in a tab of its own, so no other
-/// browser has to be chosen) and waits for the redirect back to this computer.
+/// Shows the provider's sign-in page (`show` gets its address and says if it could show it: RM Browser opens it in a tab
+/// of its own, so no other browser has to be chosen) and waits for the redirect back to this computer.
 /// Blocking: call it from a worker thread.
-pub fn sign_in(p: Provider, show: impl FnOnce(String)) -> Result<Login, String> {
+pub fn sign_in(p: Provider, show: impl FnOnce(String) -> Result<(), String>) -> Result<Login, String> {
     let client_id = p.client_id()?;
     let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = server.server_addr().to_ip().ok_or("Could not open a local port")?.port();
@@ -115,29 +118,42 @@ pub fn sign_in(p: Provider, show: impl FnOnce(String)) -> Result<Login, String> 
             .append_pair("response_type", "code")
             .append_pair("redirect_uri", &redirect)
             .append_pair("scope", p.scope())
+            // Always ask which account, so an account that was signed in before is never picked silently.
+            .append_pair("prompt", "select_account")
             .append_pair("state", &state)
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
     }
-    show(auth.to_string());
+    show(auth.to_string())?;
 
     let req = server.recv_timeout(Duration::from_secs(180)).map_err(|e| e.to_string())?.ok_or("Sign-in timed out")?;
     let parsed = url::Url::parse(&format!("http://localhost{}", req.url())).map_err(|e| e.to_string())?;
     let param = |k: &str| parsed.query_pairs().find(|(a, _)| a == k).map(|(_, v)| v.to_string());
 
     if param("state").as_deref() != Some(state.as_str()) {
-        reply(req, "Sign-in could not be verified");
+        reply(req, "Sign-in could not be verified", None);
         return Err("Sign-in could not be verified".into());
     }
     let code = match param("code") {
         Some(c) => c,
         None => {
-            let why = param("error").unwrap_or_else(|| "Sign-in was cancelled".into());
-            reply(req, "Sign-in was cancelled");
-            return Err(why);
+            // Microsoft says why in `error` and `error_description`: that text is what lets a problem be fixed, so it is
+            // kept (and shown in the dialog). Closing the window or saying no is not a problem.
+            let problem =
+                crate::textutil::sign_in_problem(param("error").as_deref(), param("error_description").as_deref());
+            return match problem {
+                Some(why) => {
+                    reply(req, "Sign-in did not work", Some(&why));
+                    Err(why)
+                }
+                None => {
+                    reply(req, "Sign-in was cancelled", None);
+                    Err("Sign-in was cancelled".into())
+                }
+            };
         }
     };
-    reply(req, "You are signed in");
+    reply(req, "You are signed in", None);
 
     let form = vec![
         ("client_id", client_id.as_str()),
