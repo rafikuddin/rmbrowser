@@ -7,6 +7,7 @@
 mod browser;
 mod cloud;
 mod dialogs;
+mod files;
 mod launch;
 mod oauth;
 mod proxy;
@@ -33,8 +34,8 @@ pub enum UserEvent {
     SignInTab(String),
     /// A download started: the file name and the folder it goes to.
     Download(String, String),
-    /// A download ended (true: the whole file was saved).
-    DownloadDone(bool),
+    /// A download ended: the path of the file (if the web view says) and whether the whole file was saved.
+    DownloadDone(Option<String>, bool),
     CloseMenu,
     /// Ctrl+Tab (false) or Ctrl+Shift+Tab (true) pressed in the page of this tab.
     TabKey(u32, bool),

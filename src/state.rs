@@ -24,6 +24,12 @@ pub struct DownloadItem {
     /// The folder the file was saved in (empty for entries saved by older builds).
     #[serde(default)]
     pub folder: String,
+    /// "downloading", "done" or "failed" ("" for entries saved by older builds: shown as done).
+    #[serde(default)]
+    pub status: String,
+    /// The file was deleted from the Downloads page.
+    #[serde(default)]
+    pub removed: bool,
 }
 
 /// A download folder is kept only as a full path (it may be on a drive that is not plugged in right now, so it

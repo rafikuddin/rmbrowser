@@ -151,6 +151,7 @@ src/browser.rs   tabs, layout, menu, IPC between the pages and Rust
 src/state.rs     saved data (JSON)
 src/oauth.rs     sign-in (PKCE, loopback), token refresh
 src/launch.rs    reads a web link given on the command line (standard library only)
+src/files.rs     the Downloads page's file checks and Open containing folder (standard library only)
 src/update.rs    looks for a newer build on GitHub, downloads and checks it, starts the install
 src/cloud.rs     upload, list, download, delete backups (OneDrive)
 ui/chrome.html   tab strip (or tab list on the side), address bar, bookmarks bar
@@ -196,7 +197,20 @@ Settings, Downloads looks like Chrome's:
   window, starting in the saved folder with the suggested file name. Closing that window cancels the download.
 - **Show downloads when they're done**: on by default. When a download finishes, the Downloads page opens in a tab in the
   background (the page you are reading stays in front). If a Downloads tab is already open, it is just refreshed.
-- The Downloads page also shows the folder each file went to.
+- **The Downloads page** (menu, Downloads, or `about:downloads`) is laid out like Edge's:
+  - On the left: a search box and the file types (All files, PDFs, Documents, Apps, Images, Compressed files, Videos, Audio,
+    Others, sorted by the file ending). On a phone-width window they become a row of chips above the list.
+  - On the right: the files grouped by day (newest first), each on a card with its time and folder, **Open containing
+    folder** (selects the file in Explorer on Windows and in Finder on macOS, opens the folder on Linux), **Delete file**
+    (deletes it from the disk for good, there is no recycle bin step; the card stays, struck through and marked *Removed*),
+    and an **X** that removes the card from the list only.
+  - **Clear all** empties the list (the files stay in the folder). A download that is still running shows a progress bar;
+    one that failed or was cut off by closing the browser says *Download failed*.
+  - Entries saved by older builds have no folder, so they show without the file buttons.
+  - The page never sends a file path: it names an entry (name, folder, time) and the browser looks the path up in its own
+    list, refusing names that are not plain file names.
+  - Android shows the same layout with search and file types, but no file buttons, X or Clear all (the phone's own downloads
+    app does that).
 - The folder is not part of a backup restore: a path from another computer means nothing on this one.
 - File names from the web are cleaned first (no folders, no `<>:"/\|?*`, no trailing dots, no reserved Windows names).
 - **Android:** downloads go through Android's download manager into the phone's Downloads folder, so the Android app keeps the
@@ -473,6 +487,11 @@ shape depends on the `wry` / `tao` version:
   tidy, and that the redirect to `http://localhost:<port>` reaches the local server (not sent through the proxy of
   Unblock sites). The Inno Setup `[Registry]` entries were written from Microsoft's documentation and never run: after
   installing, RM Browser should appear in Settings, Apps, Default apps. If it does not, tell me what Windows shows
+- Downloads page (new): the Rust is not compiled. Never run on a real system: `explorer /select,` (Windows) and `open -R`
+  (macOS) for **Open containing folder**, the permanent **Delete file**, and the way a finished or failed download is matched
+  to its card (by the path `wry` gives to the completed handler, else the oldest running one). If a card stays on
+  *Downloading* after the file is done, or a failed download shows as done, that matching is the place to look. The page
+  itself was tested in a desktop browser at normal and phone width
 - Downloads settings (new): the Rust is not compiled, and the windows were only tested on Linux against fake `zenity` and
   `kdialog` programs (chosen, cancelled, failing, missing, a window that never closes). **Never run:** the Windows PowerShell
   folder and Save As windows, and the macOS `osascript` ones. Things to look for: **Change** or the Save As window does not

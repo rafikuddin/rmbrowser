@@ -137,6 +137,32 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 .pxr .btn{height:36px}
 .pxs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--hover);font-size:13px}
 .pxs.warn{background:var(--tint)}
+.dlp{display:grid;grid-template-columns:220px minmax(0,1fr);gap:28px;align-items:start}
+.dls h1{margin:0 0 16px}
+.dls .sbox.flt{height:40px;margin-bottom:14px;padding:0 14px}
+.dlcats{display:flex;flex-direction:column;gap:2px}
+.dlcat{display:flex;align-items:center;gap:12px;width:100%;height:40px;padding:0 12px;border:0;border-radius:10px;background:transparent;text-align:left}
+.dlcat:hover{background:var(--hover)}
+.dlcat[aria-current=true]{background:var(--tint);color:var(--accent);font-weight:600}
+.dlh{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:4px}
+.dlh h2{font-size:22px;font-weight:600}
+.dla{display:flex;gap:8px;flex-wrap:wrap}
+.dla .btn{height:36px}
+.dlday{margin:20px 4px 8px;font-size:14px}
+.dc{display:flex;align-items:flex-start;gap:14px;padding:14px 12px 14px 16px;margin-bottom:10px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.dic{width:40px;height:40px;border-radius:10px;background:var(--tint);color:var(--accent);display:grid;place-items:center;flex:none}
+.dtx{flex:1;min-width:0}
+.dn{font-weight:600;overflow-wrap:anywhere}
+.dtx .sub{overflow-wrap:anywhere}
+.dc.gone .dn{text-decoration:line-through;color:var(--muted)}
+.dc.gone .dic{opacity:.5}
+.dlb{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.sbtn{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:transparent;font-size:13px}
+.sbtn:hover{background:var(--hover)}
+.dlx{flex:none;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--muted)}
+.dlx:hover{background:var(--hover);color:var(--fg)}
+.dlbad{color:var(--danger)}
+@media (max-width:760px){.dlp{grid-template-columns:minmax(0,1fr);gap:16px}.dlcats{flex-direction:row;overflow-x:auto;gap:8px;padding-bottom:4px}.dlcat{width:auto;flex:none;height:36px;padding:0 14px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}.dlcat svg{display:none}.dlcat[aria-current=true]{border-color:transparent}}
 .vdiv{align-self:stretch;width:1px;margin:8px 0;background:var(--line);flex:none}
 .dlpath{overflow-wrap:anywhere}
 .pxd{padding:9px 12px;border-radius:10px;background:var(--hover);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
@@ -196,7 +222,7 @@ function toast(msg) {
 let S = null;      // the browser's state, pushed from Rust
 let U = null;      // update info, pushed with it
 let OS = '';
-const F = { q: '', f: '' };   // text typed into the search and filter boxes
+const F = { q: '', f: '', dlq: '', dlcat: 'all' };   // text typed into the search and filter boxes
 // W drives the sign-in / restore dialogs.
 //   step: null | provider | wait | load | none | pick | restoring | done | delete | fail
 //   flow: restore (sign in, then pick a backup) | connect (sign in only)
@@ -345,13 +371,80 @@ function pageHistory() {
     `${filterBox('Search history')}<div id="list">${listHistory()}</div></div>`;
 }
 
-function pageDownloads() {
+// ---- Downloads page, like Edge's: file types and a search box on the left, files grouped by day, and buttons on each
+const DLC = [
+  ['all', 'All files', ico('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>')],
+  ['pdf', 'PDFs', ico('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><rect x="9.5" y="12" width="6" height="5" rx="1"/>')],
+  ['docs', 'Documents', ico('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M10 12h5M10 16h3"/>')],
+  ['apps', 'Apps', ico('<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9h16"/>')],
+  ['images', 'Images', ico('<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/>')],
+  ['zip', 'Compressed files', ico('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 3v4M12 9v2M12 13v2"/><rect x="10.5" y="15" width="3" height="4" rx="1"/>')],
+  ['video', 'Videos', ico('<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M10.5 9.5v5l4-2.5z"/>')],
+  ['audio', 'Audio', ico('<path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/>')],
+  ['other', 'Others', ico('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/>')],
+];
+const DL_EXT = {
+  pdf: ['pdf'],
+  docs: ['doc', 'docx', 'odt', 'rtf', 'txt', 'md', 'xls', 'xlsx', 'ods', 'csv', 'ppt', 'pptx', 'odp', 'epub'],
+  apps: ['exe', 'msi', 'msix', 'appx', 'apk', 'dmg', 'pkg', 'deb', 'rpm', 'appimage', 'bat', 'cmd', 'sh', 'jar', 'ipa'],
+  images: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'ico', 'heic', 'avif', 'tif', 'tiff'],
+  zip: ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst', 'iso'],
+  video: ['mp4', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'flv', 'm4v', '3gp'],
+  audio: ['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'opus', 'wma'],
+};
+const dlKind = name => {
+  const m = /\.([A-Za-z0-9]+)$/.exec(String(name || ''));
+  const e = m ? m[1].toLowerCase() : '';
+  for (const k in DL_EXT) if (DL_EXT[k].includes(e)) return k;
+  return 'other';
+};
+const MONTHS = { Jan: 'January', Feb: 'February', Mar: 'March', Apr: 'April', May: 'May', Jun: 'June', Jul: 'July', Aug: 'August', Sep: 'September', Oct: 'October', Nov: 'November', Dec: 'December' };
+// "9 Dec 2026, 7:40 PM" -> "December 9, 2026" and "7:40 PM"
+const dlDay = t => {
+  const m = /^(\d{1,2}) ([A-Za-z]{3}) (\d{4})/.exec(String(t || ''));
+  return m && MONTHS[m[2]] ? `${MONTHS[m[2]]} ${+m[1]}, ${m[3]}` : String(t || '').split(',')[0];
+};
+const dlTime = t => String(t || '').split(',').slice(1).join(',').trim();
+
+function dlList() {
   const where = S.download_path ? 'in ' + S.download_path : 'to your Downloads folder';
-  const rows = S.downloads.length ? S.downloads.map(d =>
-    `<div class="li"><span class="fav s">${esc(initial(d.name))}</span><span class="tx"><b>${esc(d.name)}</b>` +
-    `<span class="sub">${esc(d.time)}${d.folder ? ' \u00b7 ' + esc(d.folder) : ''}</span></span></div>`).join('')
-    : empty('No downloads yet', 'Files you download are saved ' + where + '.');
-  return `<div class="pg"><div class="head"><h1>Downloads</h1><button class="btn" data-a="openDl">Open Downloads folder</button></div>${rows}</div>`;
+  if (!S.downloads.length) return empty('No downloads yet', 'Files you download are saved ' + where + '.');
+  const q = (F.dlq || '').trim().toLowerCase(), cat = F.dlcat || 'all', phone = isAndroid();
+  const rows = S.downloads.map((d, i) => [d, i]).filter(([d]) => (cat === 'all' || dlKind(d.name) === cat) && (!q || String(d.name).toLowerCase().includes(q)));
+  if (!rows.length) return empty('No matches', 'Try a different word or file type.');
+  let out = '', day = null;
+  for (const [d, i] of rows) {
+    const dd = dlDay(d.time);
+    if (dd !== day) { day = dd; out += `<div class="gl dlday">${esc(dd)}</div>`; }
+    const st = d.status || 'done';
+    const tile = DLC.find(c => c[0] === dlKind(d.name))[2];
+    let sub, btns = '';
+    if (d.removed) sub = 'Removed';
+    else if (st === 'downloading') sub = 'Downloading…<span class="prog" role="progressbar" aria-label="Downloading"><i></i></span>';
+    else if (st === 'failed') sub = '<span class="dlbad">Download failed</span>';
+    else {
+      sub = esc(dlTime(d.time) + (d.folder ? ' · ' + d.folder : ''));
+      if (!phone && d.folder) btns = `<div class="dlb"><button class="sbtn" data-a="dlShow" data-i="${i}">Open containing folder</button><button class="sbtn" data-a="dlDel" data-i="${i}">Delete file</button></div>`;
+    }
+    out += `<div class="dc${d.removed ? ' gone' : ''}"><span class="dic" aria-hidden="true">${tile}</span>` +
+      `<div class="dtx"><div class="dn">${esc(d.name)}</div><div class="sub">${sub}</div>${btns}</div>` +
+      (phone ? '' : `<button class="dlx" data-a="dlRm" data-i="${i}" aria-label="Remove ${esc(d.name)} from the list" title="Remove from list">${I.x}</button>`) + `</div>`;
+  }
+  return out;
+}
+
+function pageDownloads() {
+  const cat = F.dlcat || 'all', phone = isAndroid();
+  const cats = DLC.map(([k, label, icon]) =>
+    `<button class="dlcat" data-a="dlCat" data-c="${k}" aria-current="${cat === k}">${icon}<span>${label}</span></button>`).join('');
+  const title = DLC.find(c => c[0] === cat)[1];
+  return `<div class="pg dlp"><aside class="dls"><h1>Downloads</h1>` +
+    `<form class="sbox flt" onsubmit="return false" role="search">${I.search}<input id="dlq" aria-label="Search all files" placeholder="Search all files" autocomplete="off" value="${esc(F.dlq || '')}"></form>` +
+    `<nav class="dlcats" aria-label="File types">${cats}</nav></aside>` +
+    `<main class="dlm"><div class="dlh"><h2>${title}</h2><div class="dla">` +
+    (phone ? '' : `<button class="btn dng" data-a="dlClear"${S.downloads.length ? '' : ' disabled'}>Clear all</button>`) +
+    `<button class="btn" data-a="openDl">Open Downloads folder</button></div></div>` +
+    `<div id="dllist">${dlList()}</div></main></div>`;
 }
 
 const OK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/><path d="M7.5 12.5l3 3 6-6.5" stroke="var(--surface)"/></svg>';
@@ -749,7 +842,7 @@ function render() {
   if (!S) return;
   applyTheme();
   const ae = document.activeElement;
-  const refocus = ae && (ae.id === 'q' || ae.id === 'flt' || ae.id === 'xq' || (ae.dataset && ae.dataset.keep)) ? ae.id : null;
+  const refocus = ae && (ae.id === 'q' || ae.id === 'flt' || ae.id === 'dlq' || ae.id === 'xq' || (ae.dataset && ae.dataset.keep)) ? ae.id : null;
   const page = { newtab: pageNewtab, settings: pageSettings, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
   app.innerHTML = page() + dialogHtml();
   if (refocus) {
@@ -797,6 +890,13 @@ function act(a, d) {
     case 'clearHist': post({ cmd: 'clearHistory' }); break;
     case 'rmBm': post({ cmd: 'removeBookmark', url: d.u }); break;
     case 'openDl': post({ cmd: 'openDownloads' }); break;
+    case 'dlCat': F.dlcat = d.c; render(); break;
+    case 'dlShow': case 'dlDel': case 'dlRm': {
+      const it = S.downloads[+d.i];
+      if (it) post({ cmd: a === 'dlShow' ? 'downloadShow' : a === 'dlDel' ? 'downloadDelete' : 'downloadRemove', name: it.name, folder: it.folder || '', time: it.time });
+      break;
+    }
+    case 'dlClear': post({ cmd: 'downloadsClear' }); break;
     case 'dlChange': post({ cmd: 'downloadDirChange' }); break;
     case 'dlReset': post({ cmd: 'downloadDirReset' }); break;
     case 'homeNtp': F.homeCustom = false; F.homeurl = null; post({ cmd: 'setSetting', key: 'home_url', value: '' }); break;
@@ -871,6 +971,11 @@ document.addEventListener('input', e => {
     F.xq = e.target.value;
     const l = $('#xlist');
     if (l) l.innerHTML = xcards();
+  }
+  else if (e.target.id === 'dlq') {
+    F.dlq = e.target.value;
+    const l = $('#dllist');
+    if (l) l.innerHTML = dlList();
   }
   else if (e.target.id === 'flt') {
     F.f = e.target.value;

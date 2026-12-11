@@ -2,7 +2,7 @@
 
 use crate::{
     cloud::{self, Payload},
-    dialogs, launch,
+    dialogs, files, launch,
     oauth::{self, Provider},
     proxy,
     state::{now_human, now_iso, DownloadItem, Settings, State},
@@ -301,6 +301,15 @@ impl Browser {
             oauth::forget_google();
             state.backup.provider = None;
             state.backup.account = None;
+            state.save();
+        }
+        // Nothing can still be downloading when the browser starts: those downloads were cut off.
+        let mut cut_off = false;
+        for d in state.downloads.iter_mut().filter(|d| d.status == "downloading") {
+            d.status = "failed".into();
+            cut_off = true;
+        }
+        if cut_off {
             state.save();
         }
         let surface = make_surface(&window);
@@ -707,8 +716,8 @@ impl Browser {
                 let _ = p_dl.send_event(UserEvent::Download(file, saved_in));
                 true
             })
-            .with_download_completed_handler(move |_u: String, _p: Option<PathBuf>, ok: bool| {
-                let _ = p_done.send_event(UserEvent::DownloadDone(ok));
+            .with_download_completed_handler(move |_u: String, p: Option<PathBuf>, ok: bool| {
+                let _ = p_done.send_event(UserEvent::DownloadDone(p.map(|p| p.to_string_lossy().to_string()), ok));
             });
         let view = attach(builder, &self.window, &self.surface);
         if (zoom - 1.0).abs() > 0.001 {
@@ -816,6 +825,12 @@ impl Browser {
         } else {
             self.push_chrome();
         }
+    }
+
+    /// The place of the downloads-list entry a page means: it names the entry by name, folder and time.
+    fn find_download(&self, v: &Value) -> Option<usize> {
+        let s = |k: &str| v[k].as_str().unwrap_or("");
+        self.state.downloads.iter().position(|d| d.name == s("name") && d.folder == s("folder") && d.time == s("time"))
     }
 
     /// The sign-in is over (done, failed or cancelled): close its tab and go back to the page that started it.
@@ -1028,12 +1043,29 @@ impl Browser {
                 self.signin_tab = Some(id);
             }
             UserEvent::Download(name, folder) => {
-                self.state.downloads.insert(0, DownloadItem { name, time: now_human(), folder });
+                self.state.downloads.insert(
+                    0,
+                    DownloadItem { name, time: now_human(), folder, status: "downloading".into(), removed: false },
+                );
                 self.state.downloads.truncate(500);
                 self.state.save();
                 self.push_all_pages();
             }
-            UserEvent::DownloadDone(ok) => {
+            UserEvent::DownloadDone(path, ok) => {
+                // Which entry ended? The one with this file's name and folder, else the oldest one still running.
+                let by_path = path.as_deref().and_then(|p| {
+                    let p = std::path::Path::new(p);
+                    let (dir, name) = (p.parent()?.to_string_lossy().to_string(), p.file_name()?.to_str()?.to_string());
+                    self.state.downloads.iter().position(|d| {
+                        d.status == "downloading" && d.name == name && files::same_folder(&d.folder, &dir)
+                    })
+                });
+                let idx = by_path.or_else(|| self.state.downloads.iter().rposition(|d| d.status == "downloading"));
+                if let Some(i) = idx {
+                    let status = if ok { "done" } else { "failed" };
+                    self.state.downloads[i].status = status.to_string();
+                    self.state.save();
+                }
                 // "Show downloads when they're done": the Downloads page opens in a tab in the background.
                 let shown = self.tabs.iter().any(|t| t.url.starts_with(&internal("downloads")));
                 if ok && self.state.settings.show_downloads_done && !shown {
@@ -1672,6 +1704,60 @@ impl Browser {
             }
             "openDownloads" => {
                 let _ = open::that(download_folder(&self.state.settings.download_dir));
+            }
+            // The Downloads page: Open containing folder, Delete file, remove from the list, Clear all. The page names an
+            // entry by its name, folder and time; the file's place comes from the saved entry, never from the page.
+            "downloadShow" => {
+                let Some(i) = self.find_download(v) else { return };
+                let d = self.state.downloads[i].clone();
+                match files::file_path(&d.folder, &d.name).filter(|p| !d.removed && p.exists()) {
+                    Some(path) => {
+                        if !files::reveal(&path) {
+                            if let Some(dir) = path.parent() {
+                                let _ = open::that(dir);
+                            }
+                        }
+                    }
+                    None => {
+                        self.state.downloads[i].removed = true;
+                        self.state.save();
+                        self.push_all_pages();
+                        self.toast(id, "That file is not there any more");
+                    }
+                }
+            }
+            "downloadDelete" => {
+                let Some(i) = self.find_download(v) else { return };
+                let d = self.state.downloads[i].clone();
+                let Some(path) = files::file_path(&d.folder, &d.name) else {
+                    self.toast(id, "RM Browser cannot tell where that file is");
+                    return;
+                };
+                match std::fs::remove_file(&path) {
+                    Ok(()) => {}
+                    // already gone: it only has to show as removed
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        self.toast(id, &format!("Could not delete the file: {e}"));
+                        return;
+                    }
+                }
+                self.state.downloads[i].removed = true;
+                self.state.save();
+                self.push_all_pages();
+            }
+            "downloadRemove" => {
+                if let Some(i) = self.find_download(v) {
+                    self.state.downloads.remove(i);
+                    self.state.save();
+                    self.push_all_pages();
+                }
+            }
+            "downloadsClear" => {
+                self.state.downloads.clear();
+                self.state.save();
+                self.push_all_pages();
+                self.toast(id, "Download list cleared. The files are still in your folder.");
             }
             // "Change": the folder window can stay open for a long time, so it runs on a worker thread.
             "downloadDirChange" => {
