@@ -60,6 +60,24 @@ Source: "..\..\target\release\{#MyExe}"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\{#MyName}"; Filename: "{app}\{#MyExe}"
 Name: "{autodesktop}\{#MyName}"; Filename: "{app}\{#MyExe}"; Tasks: desktopicon
 
+[Registry]
+; Registers RM Browser as a web browser for this user. Without this Windows does not list it in "Select an app to open this
+; link" or under Settings > Apps > Default apps. Windows never lets a program make itself the default: the person picks
+; it there. Everything here is removed again when RM Browser is uninstalled.
+Root: HKCU; Subkey: "Software\Classes\RMBrowserURL"; ValueType: string; ValueData: "RM Browser URL"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\RMBrowserURL"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\RMBrowserURL\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyExe},0"
+Root: HKCU; Subkey: "Software\Classes\RMBrowserURL\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyExe}"" ""%1"""
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser"; ValueType: string; ValueData: "RM Browser"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyExe},0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyExe}"""
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "RM Browser"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Open source. Private. Secure."
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\{#MyExe},0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "RMBrowserURL"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "RMBrowserURL"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "RM Browser"; ValueData: "Software\Clients\StartMenuInternet\RM Browser\Capabilities"; Flags: uninsdeletevalue
+
 [Run]
 ; After a normal install: offer to start it.
 Filename: "{app}\{#MyExe}"; Description: "Start {#MyName}"; Flags: nowait postinstall skipifsilent

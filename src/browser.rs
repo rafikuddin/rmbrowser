@@ -2,7 +2,7 @@
 
 use crate::{
     cloud::{self, Payload},
-    dialogs,
+    dialogs, launch,
     oauth::{self, Provider},
     proxy,
     state::{now_human, now_iso, DownloadItem, Settings, State},
@@ -115,6 +115,11 @@ pub enum CloudMsg {
         page: u32,
         ok: bool,
         msg: String,
+    },
+    /// Signing in failed or was cancelled (the sign-in tab is closed and the page that asked is told).
+    SignInFailed {
+        page: u32,
+        error: String,
     },
     /// The folder window of "Change" (Downloads settings) was closed: the folder, nothing (cancelled) or why it failed.
     DownloadDir {
@@ -284,6 +289,8 @@ pub struct Browser {
     proxy_diag_n: u32,
     /// Download folder and "ask where to save", as the tabs' download handlers see them (see sync_dl_prefs).
     dl_prefs: Arc<Mutex<DlPrefs>>,
+    /// The tab showing the sign-in page of the backup account, while a sign-in is going on.
+    signin_tab: Option<u32>,
 }
 
 impl Browser {
@@ -368,6 +375,7 @@ impl Browser {
             proxy_diag: None,
             proxy_diag_n: 0,
             dl_prefs: Arc::new(Mutex::new(DlPrefs { dir: String::new(), ask: false })),
+            signin_tab: None,
         };
         b.sync_dl_prefs();
         // After a restart that finished an update, the tabs come back.
@@ -383,6 +391,11 @@ impl Browser {
             if let Some(id) = b.tabs.first().map(|t| t.id) {
                 b.select(id);
             }
+        }
+        // A link opened with RM Browser from another app (Windows "Select an app", Linux, "Open with") comes as an
+        // argument. It opens in front.
+        if let Some(u) = launch::from_args(std::env::args().skip(1)) {
+            b.new_tab_with(u, false);
         }
         b
     }
@@ -805,6 +818,19 @@ impl Browser {
         }
     }
 
+    /// The sign-in is over (done, failed or cancelled): close its tab and go back to the page that started it.
+    fn finish_sign_in(&mut self, page: u32) {
+        let Some(t) = self.signin_tab.take() else { return };
+        if !self.tabs.iter().any(|x| x.id == t) {
+            return; // the person closed it already
+        }
+        let was_showing = self.active == t;
+        self.close_tab(t);
+        if was_showing && self.tabs.iter().any(|x| x.id == page) {
+            self.select(page);
+        }
+    }
+
     fn active_tab(&self) -> Option<&Tab> {
         self.tabs.iter().find(|t| t.id == self.active)
     }
@@ -996,6 +1022,10 @@ impl Browser {
             }
             UserEvent::OpenTab(u) => {
                 self.new_tab_with(u, false);
+            }
+            UserEvent::SignInTab(u) => {
+                let id = self.new_tab_with(u, false);
+                self.signin_tab = Some(id);
             }
             UserEvent::Download(name, folder) => {
                 self.state.downloads.insert(0, DownloadItem { name, time: now_human(), folder });
@@ -1659,18 +1689,28 @@ impl Browser {
             }
             "connect" => {
                 if let Some(p) = v["provider"].as_str().and_then(Provider::parse) {
-                    self.toast(id, "Finish signing in in your browser window");
+                    self.toast(id, "Sign in in the new tab. It closes by itself when you are done.");
+                    let px = self.proxy.clone();
                     self.spawn_cloud(id, move || {
-                        let login = oauth::sign_in(p)?;
-                        let rt = login
-                            .tokens
-                            .refresh_token
-                            .ok_or_else(|| "The account did not allow offline access".to_string())?;
-                        oauth::store_refresh(p, &rt)?;
-                        Ok(CloudMsg::SignedIn { page: id, provider: p, account: login.account })
+                        // The sign-in page opens in a tab of RM Browser, so Windows has no other browser to ask about.
+                        let show = move |u: String| {
+                            let _ = px.send_event(UserEvent::SignInTab(u));
+                        };
+                        let run = || -> Result<CloudMsg, String> {
+                            let login = oauth::sign_in(p, show)?;
+                            let rt = login
+                                .tokens
+                                .refresh_token
+                                .ok_or_else(|| "The account did not allow offline access".to_string())?;
+                            oauth::store_refresh(p, &rt)?;
+                            Ok(CloudMsg::SignedIn { page: id, provider: p, account: login.account })
+                        };
+                        Ok(run().unwrap_or_else(|error| CloudMsg::SignInFailed { page: id, error }))
                     });
                 }
             }
+            // "Cancel" while waiting for the sign-in: close its tab.
+            "signInCancel" => self.finish_sign_in(id),
             "disconnect" => {
                 if let Some(p) = self.provider() {
                     oauth::forget(p);
@@ -1723,6 +1763,7 @@ impl Browser {
     fn on_cloud(&mut self, m: CloudMsg) {
         match m {
             CloudMsg::SignedIn { page, provider, account } => {
+                self.finish_sign_in(page);
                 self.state.backup.provider = Some(provider.name().to_string());
                 self.state.backup.account = Some(account);
                 self.state.save();
@@ -1792,6 +1833,10 @@ impl Browser {
                 self.state.save();
                 self.push_all_pages();
                 self.toast(page, "This device's backup was deleted");
+            }
+            CloudMsg::SignInFailed { page, error } => {
+                self.finish_sign_in(page);
+                self.send_page(page, json!({ "type": "error", "msg": error }));
             }
             CloudMsg::Failed { page, error } => {
                 self.send_page(page, json!({ "type": "error", "msg": error }));

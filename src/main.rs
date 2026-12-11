@@ -7,6 +7,7 @@
 mod browser;
 mod cloud;
 mod dialogs;
+mod launch;
 mod oauth;
 mod proxy;
 mod state;
@@ -28,6 +29,8 @@ pub enum UserEvent {
     Url(u32, String),
     Title(u32, String),
     OpenTab(String),
+    /// The sign-in page of the backup account: opens in a tab that closes itself when the sign-in is over.
+    SignInTab(String),
     /// A download started: the file name and the folder it goes to.
     Download(String, String),
     /// A download ended (true: the whole file was saved).

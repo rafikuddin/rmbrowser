@@ -109,7 +109,10 @@ cargo build --release
 Backup goes to **OneDrive** only. Google Drive backup was removed. Nothing has to be typed in: RM Browser comes with its
 Microsoft application (client) ID built in (`5ec681a8-7ac2-41b6-ad32-dca011f0bb83`, in `src/oauth.rs`). That ID is a public
 identifier, not a secret: it is part of every sign-in address. There is no "Sign-in keys" section in the settings any more.
-Press **Connect** under Backup and Sync, sign in to your Microsoft account in the normal browser, and that is all.
+Press **Connect** under Backup and Sync. The Microsoft sign-in page opens in a new tab of RM Browser itself (so Windows
+does not ask which other browser to use). Choose your account there and that is all: the tab closes by itself when the
+sign-in is over, and **Cancel** closes it too. The page it comes back to is `http://localhost:<port>`, answered by a small
+server that RM Browser runs for a few minutes.
 
 The app only asks for access to its **own private folder** in OneDrive (`Files.ReadWrite.AppFolder`), never your other files.
 Files go in `Apps/<your app name>` in OneDrive.
@@ -146,7 +149,8 @@ build, so they can be deleted from the repository settings. `build.yml` does not
 src/main.rs      window and event loop
 src/browser.rs   tabs, layout, menu, IPC between the pages and Rust
 src/state.rs     saved data (JSON)
-src/oauth.rs     sign-in in the system browser (PKCE, loopback), token refresh
+src/oauth.rs     sign-in (PKCE, loopback), token refresh
+src/launch.rs    reads a web link given on the command line (standard library only)
 src/update.rs    looks for a newer build on GitHub, downloads and checks it, starts the install
 src/cloud.rs     upload, list, download, delete backups (OneDrive)
 ui/chrome.html   tab strip (or tab list on the side), address bar, bookmarks bar
@@ -168,6 +172,18 @@ the page views that are made later). It closes when you click the page, the tab 
 Internal pages are served from `app://localhost/...` (`http://app.localhost/...` on Windows) and talk to Rust with
 `window.ipc.postMessage`. Only those pages are allowed to send commands. The one exception is a web page telling the
 menu to close, which can send exactly `{"cmd":"dismissMenu"}` and nothing else.
+
+## Opening links from other apps (default browser)
+
+- **Windows:** the installer registers RM Browser as a web browser for the current user (`Software\Clients\StartMenuInternet`,
+  `RegisteredApplications`, the `RMBrowserURL` handler; all removed again on uninstall). After the next install or update
+  it is listed in "Select an app to open this link" and in Settings, Apps, Default apps. Windows never lets a program make
+  itself the default: pick RM Browser there (Default apps, search for RM Browser, set `http` and `https`).
+- **Linux:** the `.desktop` file now has `Exec=rm-browser %U` and the `http`/`https` handler types.
+- **macOS:** not done (it needs the URL types in `Info.plist` and a different way of receiving the link).
+- A link given on the command line (`rm-browser.exe https://example.com`) opens in a tab in front. Only `http` and `https`
+  addresses are taken (not `javascript:`, `file:` or flags). Each start is its own window: links do not go to a window that
+  is already open.
 
 ## Downloads
 
@@ -451,6 +467,12 @@ shape depends on the `wry` / `tao` version:
 - Unblock sites, Android: that `ProxyController` accepts the rules (`socks5://` then `socks://`), that pages really go
   through it on a phone, that the fall back to direct shows its warning, and that the pages already open are reloaded when you switch to them. The Java compiled against
   stand-ins for the Android classes and its logic was tested there; it was never run on a phone
+- Sign-in in a tab and the default-browser entries (new): that **Connect** opens the Microsoft page in a new tab of RM
+  Browser, that the page works inside the web view (password, two-step prompts, the consent screen), that after the sign-in
+  the tab closes and the Settings tab comes back, that closing the sign-in tab by hand or pressing **Cancel** leaves things
+  tidy, and that the redirect to `http://localhost:<port>` reaches the local server (not sent through the proxy of
+  Unblock sites). The Inno Setup `[Registry]` entries were written from Microsoft's documentation and never run: after
+  installing, RM Browser should appear in Settings, Apps, Default apps. If it does not, tell me what Windows shows
 - Downloads settings (new): the Rust is not compiled, and the windows were only tested on Linux against fake `zenity` and
   `kdialog` programs (chosen, cancelled, failing, missing, a window that never closes). **Never run:** the Windows PowerShell
   folder and Save As windows, and the macOS `osascript` ones. Things to look for: **Change** or the Save As window does not

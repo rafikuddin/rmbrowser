@@ -1,4 +1,4 @@
-//! Sign-in for OneDrive using the system browser (OAuth 2.0 + PKCE).
+//! Sign-in for OneDrive in a browser tab (OAuth 2.0 + PKCE, redirect back to a local port).
 //! The user only logs in to their Microsoft account. No extra password is involved.
 //! Refresh tokens live in the operating system keychain, never in state.json.
 
@@ -94,9 +94,10 @@ fn reply(req: tiny_http::Request, text: &str) {
     let _ = req.respond(tiny_http::Response::from_string(html).with_header(header));
 }
 
-/// Opens the provider's sign-in page in the system browser and waits for the redirect.
+/// Shows the provider's sign-in page (`show` gets its address: RM Browser opens it in a tab of its own, so no other
+/// browser has to be chosen) and waits for the redirect back to this computer.
 /// Blocking: call it from a worker thread.
-pub fn sign_in(p: Provider) -> Result<Login, String> {
+pub fn sign_in(p: Provider, show: impl FnOnce(String)) -> Result<Login, String> {
     let client_id = p.client_id()?;
     let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = server.server_addr().to_ip().ok_or("Could not open a local port")?.port();
@@ -118,7 +119,7 @@ pub fn sign_in(p: Provider) -> Result<Login, String> {
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
     }
-    open::that(auth.as_str()).map_err(|e| format!("Could not open your browser: {e}"))?;
+    show(auth.to_string());
 
     let req = server.recv_timeout(Duration::from_secs(180)).map_err(|e| e.to_string())?.ok_or("Sign-in timed out")?;
     let parsed = url::Url::parse(&format!("http://localhost{}", req.url())).map_err(|e| e.to_string())?;

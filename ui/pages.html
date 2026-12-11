@@ -666,7 +666,7 @@ function secBackup() {
     `<div class="sub">${on ? esc(b.provider) + ' · ' + esc(b.account || '') + '<br>' + (b.last_backup ? 'Last backup ' + esc(b.last_backup) : 'No backup made yet') : 'Sign in to keep your data after an uninstall.'}</div></div>` +
     (on ? `<button class="btn pri" data-a="backup"${W.busy ? ' disabled' : ''}>${W.busy ? 'Backing up…' : 'Back up now'}</button>` : '') + `</div>`;
   h += `<div class="gl">Account</div><div class="grp">${provRow('OneDrive', 'Not connected')}</div>` +
-    `<p class="note">Signing in opens your normal browser. Sign-in is all it takes to get a backup back later. There is no passphrase.</p>`;
+    `<p class="note">Signing in opens a tab here, where you choose your Microsoft account. Sign-in is all it takes to get a backup back later. There is no passphrase.</p>`;
   h += `<div class="gl">What to back up</div><div class="grp">` +
     toggle('item', 'bookmarks', it.bookmarks, 'Bookmarks') +
     toggle('item', 'history', it.history, 'History') +
@@ -706,7 +706,7 @@ function dialogBody() {
       return `<h2 id="dt">${welcome ? 'Bring your data back' : 'Sign in to restore'}</h2>` +
         `<p class="mut">Sign in to the Microsoft account that holds your backup. That is all it takes. There is no passphrase.</p>${provButtons(welcome)}`;
     case 'wait':
-      return `<h2 id="dt">Finish signing in</h2><p class="mut">A sign-in page opened in your normal browser. Choose your account there, then come back here.</p>` +
+      return `<h2 id="dt">Finish signing in</h2><p class="mut">A sign-in tab opened next to this one. Choose your account in it. The tab closes by itself when you are done.</p>` +
         `<span class="prog" role="progressbar" aria-label="Waiting for sign-in"><i></i></span><div class="acts"><button class="btn txt" data-a="cancel">Cancel</button></div>`;
     case 'load':
       return `<h2 id="dt">Looking for your backups</h2><p class="mut">Checking ${esc(prov)}${acct ? ' (' + esc(acct) + ')' : ''}…</p><span class="prog" role="progressbar" aria-label="Loading backups"><i></i></span>`;
@@ -813,7 +813,7 @@ function act(a, d) {
       if (d.flow) W.flow = d.flow;
       W.step = 'wait'; render();
       post({ cmd: 'connect', provider: d.p }); break;
-    case 'cancel': closeDialog(); break;
+    case 'cancel': if (W.step === 'wait') post({ cmd: 'signInCancel' }); closeDialog(); break;
     case 'close': W.step = null; render(); break;
     case 'disconnect': post({ cmd: 'disconnect' }); break;
     case 'switch': post({ cmd: 'disconnect' }); W.flow = 'restore'; W.step = 'provider'; render(); break;
