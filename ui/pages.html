@@ -137,6 +137,8 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 .pxr .btn{height:36px}
 .pxs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--hover);font-size:13px}
 .pxs.warn{background:var(--tint)}
+.vdiv{align-self:stretch;width:1px;margin:8px 0;background:var(--line);flex:none}
+.dlpath{overflow-wrap:anywhere}
 .pxd{padding:9px 12px;border-radius:10px;background:var(--hover);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
 .pxd.ok{background:var(--tint)}
 .pxd.bad{border:1px solid var(--danger)}
@@ -344,9 +346,11 @@ function pageHistory() {
 }
 
 function pageDownloads() {
+  const where = S.download_path ? 'in ' + S.download_path : 'to your Downloads folder';
   const rows = S.downloads.length ? S.downloads.map(d =>
-    `<div class="li"><span class="fav s">${esc(initial(d.name))}</span><span class="tx"><b>${esc(d.name)}</b><span class="sub">${esc(d.time)}</span></span></div>`).join('')
-    : empty('No downloads yet', 'Files you download are saved to your Downloads folder.');
+    `<div class="li"><span class="fav s">${esc(initial(d.name))}</span><span class="tx"><b>${esc(d.name)}</b>` +
+    `<span class="sub">${esc(d.time)}${d.folder ? ' \u00b7 ' + esc(d.folder) : ''}</span></span></div>`).join('')
+    : empty('No downloads yet', 'Files you download are saved ' + where + '.');
   return `<div class="pg"><div class="head"><h1>Downloads</h1><button class="btn" data-a="openDl">Open Downloads folder</button></div>${rows}</div>`;
 }
 
@@ -499,9 +503,21 @@ function secPrivacy() {
     `<p class="note">Private tabs never write to history.</p>`;
 }
 
+// Like Chrome's Downloads settings: where files go (with a Change button), ask where to save each one, and whether the
+// Downloads page opens when a download is done. Android saves through the system downloader, so it keeps the short version.
 function secDownloads() {
-  return `<div class="gl">Downloads</div><div class="grp"><button class="row b" data-a="openDl">Open Downloads folder</button></div>` +
-    `<p class="note">Files are saved to your system Downloads folder.</p>`;
+  if (isAndroid()) {
+    return `<div class="gl">Downloads</div><div class="grp"><button class="row b" data-a="openDl">Open Downloads folder</button></div>` +
+      `<p class="note">Files are saved to your system Downloads folder.</p>`;
+  }
+  const s = S.settings, path = S.download_path || '', custom = !!s.download_dir;
+  return `<div class="gl">Downloads</div><div class="grp">` +
+    `<div class="row dlloc"><div class="tx"><div>Location</div><div class="sub dlpath" title="${esc(path)}">${esc(path || 'Your system Downloads folder')}</div></div>` +
+    `<span class="vdiv" aria-hidden="true"></span><button class="btn" data-a="dlChange">Change</button></div>` +
+    (custom ? `<button class="row b" data-a="dlReset">Use the system Downloads folder</button>` : '') +
+    toggle('tog', 'ask_download_location', s.ask_download_location, 'Ask where to save each file before downloading') +
+    toggle('tog', 'show_downloads_done', s.show_downloads_done, "Show downloads when they're done") +
+    `<button class="row b" data-a="openDl">Open Downloads folder</button></div>`;
 }
 
 function provRow(name, hint) {
@@ -781,6 +797,8 @@ function act(a, d) {
     case 'clearHist': post({ cmd: 'clearHistory' }); break;
     case 'rmBm': post({ cmd: 'removeBookmark', url: d.u }); break;
     case 'openDl': post({ cmd: 'openDownloads' }); break;
+    case 'dlChange': post({ cmd: 'downloadDirChange' }); break;
+    case 'dlReset': post({ cmd: 'downloadDirReset' }); break;
     case 'homeNtp': F.homeCustom = false; F.homeurl = null; post({ cmd: 'setSetting', key: 'home_url', value: '' }); break;
     case 'homeCustom': F.homeCustom = true; render(); { const el = $('#homeurl'); if (el) el.focus(); } break;
     case 'checkUpdate': post({ cmd: 'checkUpdate' }); break;

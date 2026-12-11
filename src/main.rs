@@ -6,6 +6,7 @@
 
 mod browser;
 mod cloud;
+mod dialogs;
 mod oauth;
 mod proxy;
 mod state;
@@ -27,7 +28,10 @@ pub enum UserEvent {
     Url(u32, String),
     Title(u32, String),
     OpenTab(String),
-    Download(String),
+    /// A download started: the file name and the folder it goes to.
+    Download(String, String),
+    /// A download ended (true: the whole file was saved).
+    DownloadDone(bool),
     CloseMenu,
     /// Ctrl+Tab (false) or Ctrl+Shift+Tab (true) pressed in the page of this tab.
     TabKey(u32, bool),

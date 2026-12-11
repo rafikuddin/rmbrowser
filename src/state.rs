@@ -21,6 +21,23 @@ pub struct HistoryItem {
 pub struct DownloadItem {
     pub name: String,
     pub time: String,
+    /// The folder the file was saved in (empty for entries saved by older builds).
+    #[serde(default)]
+    pub folder: String,
+}
+
+/// A download folder is kept only as a full path (it may be on a drive that is not plugged in right now, so it
+/// does not have to exist). Anything else means "the system Downloads folder".
+pub fn clean_download_dir(raw: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty()
+        || t.chars().count() > 500
+        || t.chars().any(|c| c.is_control())
+        || !std::path::Path::new(t).is_absolute()
+    {
+        return String::new();
+    }
+    t.to_string()
 }
 
 fn zero() -> u32 {
@@ -62,6 +79,12 @@ pub struct Settings {
     pub page_zoom: u32, // percent, for every page
     /// Windows only: keep the system title bar. Off (the default) hides it and puts the tabs at the very top.
     pub system_titlebar: bool,
+    /// Where downloads are saved. Empty: the system Downloads folder.
+    pub download_dir: String,
+    /// Ask where to save each file before it downloads.
+    pub ask_download_location: bool,
+    /// Open the Downloads page (in a background tab) when a download is done.
+    pub show_downloads_done: bool,
     #[serde(default = "zero")]
     pub version: u32,
     /// Only read, from files saved by older builds (the old on/off switch for the bookmarks bar).
@@ -97,6 +120,9 @@ impl Default for Settings {
             hover_cards: true,
             page_zoom: 100,
             system_titlebar: false,
+            download_dir: String::new(),
+            ask_download_location: false,
+            show_downloads_done: true,
             version: SETTINGS_VERSION,
             show_bookmarks_bar: None,
         }
@@ -133,6 +159,7 @@ impl Settings {
         self.proxy_kind = proxy::clean_kind(&self.proxy_kind).to_string();
         self.proxy_host = proxy::clean_host(&self.proxy_host).unwrap_or_default();
         self.proxy_port = proxy::clean_port(&self.proxy_port).unwrap_or_default();
+        self.download_dir = clean_download_dir(&self.download_dir);
     }
 
     /// The proxy to use right now: None when it is off or the address is not filled in properly.

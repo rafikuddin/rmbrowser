@@ -155,6 +155,7 @@ ui/menu.html     the menu popup
 ui/pages.html    new tab, settings (including Extensions), history, bookmarks, downloads, help, welcome
 ui/addons.js     the add-ons: runs at the start of every web page
 src/proxy.rs     Unblock sites: address checks, the Check button, restarting (standard library only)
+src/dialogs.rs   Downloads: the folder window (Change) and the Save As window, file name clean-up (standard library only)
 ui/blocklist.txt the list of ad and tracker hosts (shared with the Android app)
 assets/          logo files (see below)
 build.rs         Windows icon for the .exe
@@ -167,6 +168,28 @@ the page views that are made later). It closes when you click the page, the tab 
 Internal pages are served from `app://localhost/...` (`http://app.localhost/...` on Windows) and talk to Rust with
 `window.ipc.postMessage`. Only those pages are allowed to send commands. The one exception is a web page telling the
 menu to close, which can send exactly `{"cmd":"dismissMenu"}` and nothing else.
+
+## Downloads
+
+Settings, Downloads looks like Chrome's:
+
+- **Location** shows the folder files are saved in, with a **Change** button. Change opens the system's folder window. Choosing
+  the system Downloads folder again stores "no choice", so it keeps following the system. *Use the system Downloads folder*
+  appears while a folder of your own is set.
+- **Ask where to save each file before downloading**: off by default. When it is on, every download first opens a Save As
+  window, starting in the saved folder with the suggested file name. Closing that window cancels the download.
+- **Show downloads when they're done**: on by default. When a download finishes, the Downloads page opens in a tab in the
+  background (the page you are reading stays in front). If a Downloads tab is already open, it is just refreshed.
+- The Downloads page also shows the folder each file went to.
+- The folder is not part of a backup restore: a path from another computer means nothing on this one.
+- File names from the web are cleaned first (no folders, no `<>:"/\|?*`, no trailing dots, no reserved Windows names).
+- **Android:** downloads go through Android's download manager into the phone's Downloads folder, so the Android app keeps the
+  short version (an *Open Downloads folder* button). The three new options are for computers.
+
+How the windows are made (`src/dialogs.rs`, no extra crates): Windows runs a small PowerShell script (Windows Forms folder
+and Save As dialogs, shown on top), macOS asks `osascript` (`choose folder`, `choose file name`), Linux uses `zenity` or, if
+that is missing, `kdialog`. If none can be run, Change shows a message and "ask where to save" saves in the folder instead of
+losing the download.
 
 ## Add-ons
 
@@ -399,7 +422,7 @@ shape depends on the `wry` / `tao` version:
 - `WebViewBuilder::with_incognito`, `WebView::zoom`, `WebView::print`
 - `WebView::load_url`, `evaluate_script`, `set_bounds`, `set_visible`, `focus`, and `with_bounds` on the builder
 - `build_gtk` on Linux and `build_as_child` elsewhere
-- `with_new_window_req_handler`, `with_download_started_handler`, `with_on_page_load_handler`, `with_document_title_changed_handler`
+- `with_new_window_req_handler`, `with_download_started_handler`, `with_download_completed_handler` (new: `Fn(String, Option<PathBuf>, bool)`), `with_on_page_load_handler`, `with_document_title_changed_handler`
 - `tao` user events (`EventLoopBuilder::with_user_event`, `EventLoopProxy::send_event`)
 - `keyring` 3.x feature names
 - Updates: `ureq` 2 `AgentBuilder` timeouts, `Response::header` and `into_reader`, `CommandExt::creation_flags` on Windows
@@ -428,6 +451,15 @@ shape depends on the `wry` / `tao` version:
 - Unblock sites, Android: that `ProxyController` accepts the rules (`socks5://` then `socks://`), that pages really go
   through it on a phone, that the fall back to direct shows its warning, and that the pages already open are reloaded when you switch to them. The Java compiled against
   stand-ins for the Android classes and its logic was tested there; it was never run on a phone
+- Downloads settings (new): the Rust is not compiled, and the windows were only tested on Linux against fake `zenity` and
+  `kdialog` programs (chosen, cancelled, failing, missing, a window that never closes). **Never run:** the Windows PowerShell
+  folder and Save As windows, and the macOS `osascript` ones. Things to look for: **Change** or the Save As window does not
+  appear, appears behind the browser, or the chosen path comes back wrong (spaces, non-English letters). The Save As window is
+  shown from inside the download callback, so the browser window waits (and Windows may label it "Not Responding") until that
+  window is closed. Also check that the suggested file name is the real one (it is taken from the path `wry` gives the
+  download, then from the address), that closing Save As cancels the download without leaving a half file or an entry in the
+  list, that a file saved with another name shows that name, that a finished download opens the Downloads page in the
+  background without taking the screen, and that `with_download_completed_handler` fires once per download
 - Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
   bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)
 - Ctrl+Tab: pages tell the browser about the key through a small script. A web view may keep Ctrl+Tab for itself on

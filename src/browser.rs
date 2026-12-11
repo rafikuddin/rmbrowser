@@ -2,6 +2,7 @@
 
 use crate::{
     cloud::{self, Payload},
+    dialogs,
     oauth::{self, Provider},
     proxy,
     state::{now_human, now_iso, DownloadItem, Settings, State},
@@ -12,6 +13,7 @@ use serde_json::{json, Value};
 use std::{
     borrow::Cow,
     path::PathBuf,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tao::{
@@ -114,6 +116,40 @@ pub enum CloudMsg {
         ok: bool,
         msg: String,
     },
+    /// The folder window of "Change" (Downloads settings) was closed: the folder, nothing (cancelled) or why it failed.
+    DownloadDir {
+        page: u32,
+        result: Result<Option<PathBuf>, String>,
+    },
+}
+
+/// What the download handler of every tab needs to know. It runs inside a web view callback, so it reads a copy.
+struct DlPrefs {
+    dir: String,
+    ask: bool,
+}
+
+/// The folder downloads go to: the chosen one if it can be used, otherwise the system Downloads folder.
+fn download_folder(custom: &str) -> PathBuf {
+    if !custom.is_empty() {
+        let p = PathBuf::from(custom);
+        if p.is_dir() || std::fs::create_dir_all(&p).is_ok() {
+            return p;
+        }
+    }
+    dirs::download_dir().or_else(|| dirs::home_dir().map(|h| h.join("Downloads"))).unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The file name in the address of a download (used when the web view does not suggest one).
+fn url_file_name(u: &str) -> String {
+    u.split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or("download")
+        .to_string()
 }
 
 // ---------------------------------------------------------------- platform glue
@@ -246,6 +282,8 @@ pub struct Browser {
     /// The answer of the last "Check" or "Turn on Cloudflare proxy", and how many answers there have been.
     proxy_diag: Option<(bool, String)>,
     proxy_diag_n: u32,
+    /// Download folder and "ask where to save", as the tabs' download handlers see them (see sync_dl_prefs).
+    dl_prefs: Arc<Mutex<DlPrefs>>,
 }
 
 impl Browser {
@@ -329,7 +367,9 @@ impl Browser {
             proxy_fell_back,
             proxy_diag: None,
             proxy_diag_n: 0,
+            dl_prefs: Arc::new(Mutex::new(DlPrefs { dir: String::new(), ask: false })),
         };
+        b.sync_dl_prefs();
         // After a restart that finished an update, the tabs come back.
         let saved = std::mem::take(&mut b.state.restore_tabs);
         if saved.is_empty() {
@@ -540,6 +580,28 @@ impl Browser {
         id
     }
 
+    /// A new tab that does not take the screen: the person keeps reading the page they are on.
+    fn new_background_tab(&mut self, url: String) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let (x, y, cw, ch) = self.content_rect();
+        let zoom = self.state.settings.page_zoom as f64 / 100.0;
+        let view = self.build_view(id, url.clone(), false, rect(x, y, cw, ch), zoom);
+        let baked = self.addons_gen;
+        self.tabs.push(Tab { id, view, url, title: String::new(), private: false, zoom, baked, blocked: 0 });
+        // layout() hides every tab that is not the active one.
+        self.layout();
+        self.push_chrome();
+    }
+
+    /// Copies the download settings to where the web views' download handlers can read them.
+    fn sync_dl_prefs(&self) {
+        let s = &self.state.settings;
+        let mut g = self.dl_prefs.lock().unwrap_or_else(|e| e.into_inner());
+        g.dir = s.download_dir.clone();
+        g.ask = s.ask_download_location;
+    }
+
     /// The add-on script with the settings as they are now. A tab keeps the copy it was made with.
     fn addon_script(&self) -> String {
         let s = &self.state.settings;
@@ -553,8 +615,15 @@ impl Browser {
 
     /// Makes the web view of one tab: for a new tab, and again when a tab has to be remade (see rebuild_tab).
     fn build_view(&self, id: u32, url: String, private: bool, bounds: Rect, zoom: f64) -> WebView {
-        let (p_ipc, p_title, p_url, p_win, p_dl) =
-            (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        let (p_ipc, p_title, p_url, p_win, p_dl, p_done) = (
+            self.proxy.clone(),
+            self.proxy.clone(),
+            self.proxy.clone(),
+            self.proxy.clone(),
+            self.proxy.clone(),
+            self.proxy.clone(),
+        );
+        let dl_prefs = self.dl_prefs.clone();
         let addons = self.addon_script();
         let builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
             .with_bounds(bounds)
@@ -598,19 +667,35 @@ impl Browser {
                 let _ = p_win.send_event(UserEvent::OpenTab(u));
                 NewWindowResponse::Deny
             })
+            // The web view suggests a file name; the folder is the one in the settings. With "ask where to save" a
+            // Save As window opens first (this waits for it: the window of the browser is busy until it is closed).
             .with_download_started_handler(move |u: String, path: &mut PathBuf| {
-                let name = u
-                    .split('?')
-                    .next()
-                    .unwrap_or("")
-                    .rsplit('/')
-                    .next()
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or("download")
-                    .to_string();
-                *path = dirs::download_dir().unwrap_or_default().join(&name);
-                let _ = p_dl.send_event(UserEvent::Download(name));
+                let suggested =
+                    if path.is_dir() { None } else { path.file_name().and_then(|n| n.to_str()).map(str::to_string) };
+                let name = dialogs::safe_file_name(&suggested.unwrap_or_else(|| url_file_name(&u)));
+                let (dir, ask) = {
+                    let g = dl_prefs.lock().unwrap_or_else(|e| e.into_inner());
+                    (g.dir.clone(), g.ask)
+                };
+                let folder = download_folder(&dir);
+                let mut target = folder.join(&name);
+                if ask {
+                    match dialogs::pick_save(&folder, &name) {
+                        Ok(Some(chosen)) => target = chosen,
+                        // The Save As window was closed: no download.
+                        Ok(None) => return false,
+                        // No window could be shown: save in the folder instead of losing the download.
+                        Err(_) => {}
+                    }
+                }
+                let file = target.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
+                let saved_in = target.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+                *path = target;
+                let _ = p_dl.send_event(UserEvent::Download(file, saved_in));
                 true
+            })
+            .with_download_completed_handler(move |_u: String, _p: Option<PathBuf>, ok: bool| {
+                let _ = p_done.send_event(UserEvent::DownloadDone(ok));
             });
         let view = attach(builder, &self.window, &self.surface);
         if (zoom - 1.0).abs() > 0.001 {
@@ -838,6 +923,8 @@ impl Browser {
             "warp": proxy::warp_cli().is_some(),
             "diag": self.proxy_diag.as_ref().map(|(ok, msg)| json!({ "ok": ok, "msg": msg, "n": self.proxy_diag_n })),
         });
+        // The folder downloads go to right now (the system one, or the one chosen with "Change").
+        v["download_path"] = json!(download_folder(&self.state.settings.download_dir).to_string_lossy());
         v
     }
 
@@ -849,6 +936,7 @@ impl Browser {
     }
 
     fn push_all_pages(&self) {
+        self.sync_dl_prefs();
         for t in &self.tabs {
             if is_internal(&t.url) {
                 self.push_state(t.id);
@@ -909,9 +997,18 @@ impl Browser {
             UserEvent::OpenTab(u) => {
                 self.new_tab_with(u, false);
             }
-            UserEvent::Download(name) => {
-                self.state.downloads.insert(0, DownloadItem { name, time: now_human() });
+            UserEvent::Download(name, folder) => {
+                self.state.downloads.insert(0, DownloadItem { name, time: now_human(), folder });
+                self.state.downloads.truncate(500);
                 self.state.save();
+                self.push_all_pages();
+            }
+            UserEvent::DownloadDone(ok) => {
+                // "Show downloads when they're done": the Downloads page opens in a tab in the background.
+                let shown = self.tabs.iter().any(|t| t.url.starts_with(&internal("downloads")));
+                if ok && self.state.settings.show_downloads_done && !shown {
+                    self.new_background_tab(internal("downloads"));
+                }
                 self.push_all_pages();
             }
             UserEvent::CloseMenu => self.dismiss_menu(),
@@ -1393,6 +1490,8 @@ impl Browser {
                         "hover_cards" => st.hover_cards = flag,
                         "page_zoom" => st.page_zoom = text.trim().parse::<u32>().unwrap_or(100).clamp(25, 300),
                         "system_titlebar" => st.system_titlebar = flag,
+                        "ask_download_location" => st.ask_download_location = flag,
+                        "show_downloads_done" => st.show_downloads_done = flag,
                         _ => {}
                     }
                 }
@@ -1542,9 +1641,21 @@ impl Browser {
                 self.push_all_pages();
             }
             "openDownloads" => {
-                if let Some(dir) = dirs::download_dir() {
-                    let _ = open::that(dir);
-                }
+                let _ = open::that(download_folder(&self.state.settings.download_dir));
+            }
+            // "Change": the folder window can stay open for a long time, so it runs on a worker thread.
+            "downloadDirChange" => {
+                let start = download_folder(&self.state.settings.download_dir);
+                let px = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let result = dialogs::pick_folder(&start);
+                    let _ = px.send_event(UserEvent::Cloud(CloudMsg::DownloadDir { page: id, result }));
+                });
+            }
+            "downloadDirReset" => {
+                self.state.settings.download_dir.clear();
+                self.state.save();
+                self.push_all_pages();
             }
             "connect" => {
                 if let Some(p) = v["provider"].as_str().and_then(Provider::parse) {
@@ -1655,6 +1766,8 @@ impl Browser {
                     self.state.settings.proxy_host = local.proxy_host;
                     self.state.settings.proxy_port = local.proxy_port;
                     self.state.settings.proxy_strict = local.proxy_strict;
+                    // So does the download folder (a path on another computer means nothing here).
+                    self.state.settings.download_dir = local.download_dir;
                     self.state.settings.migrate();
                     self.addons_gen += 1;
                     self.apply_page_zoom();
@@ -1688,6 +1801,24 @@ impl Browser {
                 self.proxy_diag = Some((ok, msg));
                 self.push_all_pages();
             }
+            CloudMsg::DownloadDir { page, result } => match result {
+                Ok(Some(dir)) => {
+                    let chosen = crate::state::clean_download_dir(&dir.to_string_lossy());
+                    if chosen.is_empty() {
+                        self.toast(page, "That is not a folder RM Browser can use");
+                        return;
+                    }
+                    // The system Downloads folder is stored as "no choice", so it keeps following the system.
+                    let is_system = dirs::download_dir().map_or(false, |d| d == dir);
+                    self.state.settings.download_dir = if is_system { String::new() } else { chosen };
+                    self.state.save();
+                    self.push_all_pages();
+                    self.toast(page, "Downloads will be saved in this folder");
+                }
+                // The window was closed without choosing: nothing changes.
+                Ok(None) => {}
+                Err(e) => self.toast(page, &format!("Could not open the folder window: {e}")),
+            },
         }
     }
 }
