@@ -95,6 +95,15 @@ pub struct Settings {
     pub offer_save_passwords: bool,
     pub autofill_passwords: bool,
     pub autofill_addresses: bool,
+    /// Languages: the preferred languages in order (codes from translate::LANGS), whether text fields are spell
+    /// checked, and Google Translate: on or off, the language to translate into ("" follows the first preferred
+    /// language) and the languages that are always or never translated.
+    pub languages: Vec<String>,
+    pub spell_check: bool,
+    pub use_translate: bool,
+    pub translate_target: String,
+    pub translate_always: Vec<String>,
+    pub translate_never: Vec<String>,
     #[serde(default = "zero")]
     pub version: u32,
     /// Only read, from files saved by older builds (the old on/off switch for the bookmarks bar).
@@ -136,6 +145,12 @@ impl Default for Settings {
             offer_save_passwords: true,
             autofill_passwords: true,
             autofill_addresses: true,
+            languages: crate::translate::default_languages(),
+            spell_check: true,
+            use_translate: true,
+            translate_target: String::new(),
+            translate_always: vec![],
+            translate_never: vec![],
             version: SETTINGS_VERSION,
             show_bookmarks_bar: None,
         }
@@ -173,6 +188,11 @@ impl Settings {
         self.proxy_host = proxy::clean_host(&self.proxy_host).unwrap_or_default();
         self.proxy_port = proxy::clean_port(&self.proxy_port).unwrap_or_default();
         self.download_dir = clean_download_dir(&self.download_dir);
+        // The languages end up in the web view's start-up options and in a script: only codes of the list are kept.
+        self.languages = crate::translate::clean_languages(&self.languages);
+        self.translate_target = crate::translate::clean_code(&self.translate_target).unwrap_or_default();
+        self.translate_always = crate::translate::clean_list(&self.translate_always);
+        self.translate_never = crate::translate::clean_list(&self.translate_never);
     }
 
     /// The proxy to use right now: None when it is off or the address is not filled in properly.

@@ -43,6 +43,7 @@ button{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer
   <div class="s"></div>
   <div class="z"><span>Zoom</span><button data-i="zoomOut" aria-label="Zoom out">&minus;</button><b id="zv">100%</b><button data-i="zoomIn" aria-label="Zoom in">+</button></div>
   <button class="i" role="menuitem" data-i="print">Print</button>
+  <button class="i" role="menuitem" data-i="translatePage" id="tr" hidden>Translate page</button>
   <div class="s"></div>
   <button class="i" role="menuitem" data-i="settings">Settings</button>
   <button class="i" role="menuitem" data-i="help">Help and About</button>
@@ -85,6 +86,8 @@ else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
     b.hidden = false;
   }
 }
+// Translate page: only when Google Translate is on and this page can be translated.
+if (q.get('tr') === '1') document.getElementById('tr').hidden = false;
 if (q.get('upd') === '1') { document.getElementById('upd').hidden = false; document.getElementById('updsep').hidden = false; }
 window.addEventListener('load', () => { const f = document.querySelector('.i:not([hidden])'); if (f) f.focus(); });
 </script>

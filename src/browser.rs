@@ -6,6 +6,7 @@ use crate::{
     oauth::{self, Provider},
     passwords, proxy,
     state::{now_human, now_iso, DownloadItem, Settings, State},
+    translate,
     update::{self, Status},
     vault, UserEvent,
 };
@@ -35,6 +36,7 @@ const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
 const ADDONS_JS: &str = include_str!("../ui/addons.js");
 /// Finds login and address fields in every page and fills them when the browser asks. See ui/autofill.js.
 const AUTOFILL_JS: &str = include_str!("../ui/autofill.js");
+const LANG_JS: &str = include_str!("../ui/lang.js");
 /// The browser's own list of suggestions and its "save this password?" box (drawn outside the page).
 const PWPOPUP_HTML: &str = include_str!("../ui/pwpopup.html");
 
@@ -58,7 +60,7 @@ const TAB_H: f64 = 40.0;
 const BAR_H: f64 = 48.0;
 const BM_H: f64 = 32.0;
 const MENU_W: f64 = 300.0;
-const MENU_H: f64 = 610.0;
+const MENU_H: f64 = 650.0;
 const TABS_W: f64 = 380.0;
 const TABS_H: f64 = 440.0;
 /// Width of the tab list when tabs are on the side. Must match --sidew in ui/chrome.html.
@@ -75,6 +77,8 @@ enum MenuKind {
     Fill,
     /// "Save password?" at the top right.
     SavePw,
+    /// "Translate this page?" at the top right.
+    Translate,
 }
 
 /// A login the person typed on a page, waiting for the answer to "save this password?".
@@ -87,6 +91,14 @@ struct PendingPw {
     update: bool,
     at: Instant,
     shown: bool,
+}
+
+/// A page in another language, waiting for the answer to "translate this page?".
+struct PendingTr {
+    tab: u32,
+    url: String,
+    /// The language of the page (a code like "bn").
+    lang: String,
 }
 
 /// What the open list of suggestions is for.
@@ -230,9 +242,28 @@ fn attach(builder: WebViewBuilder, window: &Window, _surface: &Surface) -> WebVi
 /// Every web view of the program (the toolbar, the menu and each tab) has to be made with the same proxy:
 /// they share one web view engine, and on Windows it refuses to start a second one with other options.
 fn with_proxy(builder: WebViewBuilder, choice: Option<proxy::Choice>) -> WebViewBuilder {
+    let builder = with_lang_args(builder);
     let Some((kind, host, port)) = choice else { return builder };
     let endpoint = ProxyEndpoint { host, port };
     builder.with_proxy_config(if kind == "http" { ProxyConfig::Http(endpoint) } else { ProxyConfig::Socks5(endpoint) })
+}
+
+/// The start-up options for the preferred languages, decided once when the program starts (None: the default list).
+static LANG_ARGS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// WebView2 sends the languages it is started with to websites (Accept-Language). Only Windows has this: the other
+/// systems send the languages of the operating system.
+#[cfg(target_os = "windows")]
+fn with_lang_args(builder: WebViewBuilder) -> WebViewBuilder {
+    use wry::WebViewBuilderExtWindows;
+    match LANG_ARGS.get().cloned().flatten() {
+        Some(args) => builder.with_additional_browser_args(args),
+        None => builder,
+    }
+}
+#[cfg(not(target_os = "windows"))]
+fn with_lang_args(builder: WebViewBuilder) -> WebViewBuilder {
+    builder
 }
 
 // ---------------------------------------------------------------- helpers
@@ -335,6 +366,11 @@ pub struct Browser {
     /// Why the vault could not be opened, shown in the settings. Kept until "Try again".
     vault_err: Option<String>,
     pending_pw: Option<PendingPw>,
+    pending_tr: Option<PendingTr>,
+    /// The page of a tab that was translated by itself a moment ago (so that going back to it does not translate it again).
+    tr_auto: Option<(u32, String, Instant)>,
+    /// The web view start-up options for the languages this run was started with (see translate::browser_args).
+    lang_boot: Option<String>,
     fill_ctx: Option<FillCtx>,
     /// Where the list of suggestions sits in the window: x, y, width, height.
     fill_box: (f64, f64, f64, f64),
@@ -368,6 +404,9 @@ impl Browser {
         // Every tab and layout() sets the real size right after the first tab exists.
         let ch = top_height(&state.settings, true);
         // A browser started by "New window" uses the proxy of the one that started it (see proxy::to_env).
+        // Every web view is made with the same start-up options, so they are decided once, before the first one.
+        let lang_boot = translate::browser_args(&state.settings.languages);
+        let _ = LANG_ARGS.set(lang_boot.clone());
         let mut proxy_fell_back = false;
         let proxy_boot = match std::env::var("RM_PROXY").ok().and_then(|v| proxy::from_env(&v)) {
             Some(choice) => choice,
@@ -439,6 +478,9 @@ impl Browser {
             vault: None,
             vault_err: None,
             pending_pw: None,
+            pending_tr: None,
+            tr_auto: None,
+            lang_boot,
             fill_ctx: None,
             fill_box: (0.0, 0.0, 300.0, 120.0),
             default_status: None,
@@ -560,6 +602,11 @@ impl Browser {
                 let mw = 360.0_f64.min(w - 16.0);
                 rect(w - mw - 8.0, top, mw, 210.0_f64.min(h - top - 8.0))
             }
+            MenuKind::Translate => {
+                let top = if self.state.settings.vertical_tabs { BAR_H } else { TAB_H + BAR_H };
+                let mw = 360.0_f64.min(w - 16.0);
+                rect(w - mw - 8.0, top, mw, 276.0_f64.min(h - top - 8.0))
+            }
         }
     }
 
@@ -593,8 +640,11 @@ impl Browser {
                 let site = self.site_of_active();
                 let paused = site.as_deref().map(|h| self.paused_at(h).is_some()).unwrap_or(false);
                 let blocked = self.active_tab().map(|t| t.blocked).unwrap_or(0);
+                // The "Translate page" item: only when Google Translate is on and this page can be translated.
+                let can_tr = self.state.settings.use_translate
+                    && self.active_tab().map(|t| translate::can_translate(&t.url)).unwrap_or(false);
                 let url = format!(
-                    "{}#zoom={}&sync={}&theme={}&upd={}&site={}&paused={}&blocked={}&proxy={}",
+                    "{}#zoom={}&sync={}&theme={}&upd={}&site={}&paused={}&blocked={}&tr={}&proxy={}",
                     internal("menu"),
                     zoom,
                     self.state.backup.provider.is_some() as u8,
@@ -603,6 +653,7 @@ impl Browser {
                     site.unwrap_or_default(),
                     paused as u8,
                     blocked,
+                    can_tr as u8,
                     // 1: pages go through the proxy, 2: it did not answer at start-up so they go direct
                     if self.proxy_boot.is_some() {
                         1
@@ -617,8 +668,8 @@ impl Browser {
             MenuKind::Tabs => {
                 (format!("{}#theme={}", internal("tabsearch"), theme), format!("window.__TABS={};", self.tabs_json()))
             }
-            // These two are opened by open_pw_popup.
-            MenuKind::Fill | MenuKind::SavePw => return,
+            // These are opened by open_pw_popup.
+            MenuKind::Fill | MenuKind::SavePw | MenuKind::Translate => return,
         };
         let p = self.proxy.clone();
         let mut builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
@@ -658,6 +709,10 @@ impl Browser {
             // "Save password?" was closed without an answer: the login is not kept.
             if self.menu_kind == MenuKind::SavePw {
                 self.pending_pw = None;
+            }
+            // "Translate this page?" was closed without an answer: nothing is sent anywhere.
+            if self.menu_kind == MenuKind::Translate {
+                self.pending_tr = None;
             }
         }
     }
@@ -710,6 +765,18 @@ impl Browser {
         format!("window.__RM_CFG={};window.__RM_LIST={};\n{}", cfg, list, ADDONS_JS)
     }
 
+    /// The language settings as a script: what navigator.language says (only for a list the person changed), whether
+    /// text fields are spell checked, and whether the page looks at its own language to offer a translation.
+    fn lang_script(&self) -> String {
+        let s = &self.state.settings;
+        let langs = if translate::is_default(&s.languages) { Value::Null } else { json!(s.languages) };
+        format!(
+            "window.__RM_LANG={};\n{}",
+            json!({ "langs": langs, "spell": s.spell_check, "tr": s.use_translate }),
+            LANG_JS
+        )
+    }
+
     /// Makes the web view of one tab: for a new tab, and again when a tab has to be remade (see rebuild_tab).
     fn build_view(&self, id: u32, url: String, private: bool, bounds: Rect, zoom: f64) -> WebView {
         let (p_ipc, p_title, p_url, p_win, p_dl, p_done) = (
@@ -722,6 +789,7 @@ impl Browser {
         );
         let dl_prefs = self.dl_prefs.clone();
         let addons = self.addon_script();
+        let lang = self.lang_script();
         let builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
             .with_bounds(bounds)
             .with_url(url)
@@ -752,12 +820,17 @@ impl Browser {
                         body if body.starts_with(passwords::WEB_PREFIX) && body.len() < 4096 => {
                             let _ = p_ipc.send_event(UserEvent::WebPw(id, req.uri().to_string(), body.to_string()));
                         }
+                        // Which language the page is in: what is done with it is decided by on_web_tr.
+                        body if body.starts_with(translate::WEB_PREFIX) && body.len() < 400 => {
+                            let _ = p_ipc.send_event(UserEvent::WebTr(id, req.uri().to_string(), body.to_string()));
+                        }
                         _ => {}
                     }
                 }
             })
             .with_initialization_script(PAGE_JS)
             .with_initialization_script(addons.as_str())
+            .with_initialization_script(lang.as_str())
             .with_initialization_script(AUTOFILL_JS)
             .with_document_title_changed_handler(move |t| {
                 let _ = p_title.send_event(UserEvent::Title(id, t));
@@ -1045,6 +1118,13 @@ impl Browser {
             "warp": proxy::warp_cli().is_some(),
             "diag": self.proxy_diag.as_ref().map(|(ok, msg)| json!({ "ok": ok, "msg": msg, "n": self.proxy_diag_n })),
         });
+        // Languages: only Windows can tell websites the list (after a restart); the others send the system's languages.
+        v["lang"] = json!({
+            "header": cfg!(target_os = "windows"),
+            "restart": cfg!(target_os = "windows")
+                && translate::browser_args(&self.state.settings.languages) != self.lang_boot,
+            "sent": translate::accept_header(&self.state.settings.languages),
+        });
         // The folder downloads go to right now (the system one, or the one chosen with "Change").
         v["download_path"] = json!(download_folder(&self.state.settings.download_dir).to_string_lossy());
         v["default_browser"] = json!({
@@ -1112,6 +1192,9 @@ impl Browser {
             UserEvent::WebPw(tab, uri, body) => {
                 self.touch();
                 self.on_web_pw(tab, &uri, &body);
+            }
+            UserEvent::WebTr(tab, uri, body) => {
+                self.on_web_tr(tab, &uri, &body);
             }
             UserEvent::Url(id, url) => {
                 let mut record = None;
@@ -1348,6 +1431,9 @@ impl Browser {
             "pwFill" => self.do_fill(v["id"].as_u64().unwrap_or(0) as u32),
             "pwSave" => self.pw_save(),
             "pwNever" => self.pw_never(),
+            "trGo" => self.tr_answer(false, false),
+            "trAlways" => self.tr_answer(true, false),
+            "trNever" => self.tr_answer(false, true),
             "pwManage" => {
                 let addr = v["kind"].as_str() == Some("addr");
                 self.menu = None;
@@ -1397,6 +1483,7 @@ impl Browser {
                     "sync" => self.open_internal("settings#backup"),
                     "extensions" => self.open_internal("settings#extensions"),
                     "siteAddons" => self.toggle_site_addons(),
+                    "translatePage" => self.translate_active(),
                     "settings" => self.open_internal("settings"),
                     "help" => self.open_internal("settings#about"),
                     "print" => {
@@ -1808,6 +1895,110 @@ impl Browser {
         self.open_pw_popup(MenuKind::SavePw, data);
     }
 
+    // ------------------------------------------------------------ languages and translating
+
+    /// The page script looked at the language of a page. Decides between: nothing, asking, translating by itself.
+    fn on_web_tr(&mut self, tab: u32, uri: &str, body: &str) {
+        let (on, langs, chosen, always, never) = {
+            let s = &self.state.settings;
+            (
+                s.use_translate,
+                s.languages.clone(),
+                s.translate_target.clone(),
+                s.translate_always.clone(),
+                s.translate_never.clone(),
+            )
+        };
+        if !on {
+            return;
+        }
+        let Some(origin) = translate::origin_of(uri) else { return };
+        let Some((tab_url, private)) = self.tabs.iter().find(|t| t.id == tab).map(|t| (t.url.clone(), t.private))
+        else {
+            return;
+        };
+        // The address comes from the web view, not from the message: only the page on show speaks for itself.
+        if translate::origin_of(&tab_url).as_deref() != Some(origin.as_str()) {
+            return;
+        }
+        // A private tab sends nothing to Google by itself, and a tab in the background is not interrupted.
+        if private || tab != self.active || !translate::can_translate(&tab_url) {
+            return;
+        }
+        let Some(json_text) = body.strip_prefix(translate::WEB_PREFIX) else { return };
+        let Ok(v) = serde_json::from_str::<Value>(json_text) else { return };
+        let Some(lang) = translate::page_language(v["tag"].as_str().unwrap_or(""), v["script"].as_str().unwrap_or(""))
+        else {
+            return;
+        };
+        let target = translate::target(&chosen, &langs);
+        match translate::decide(&lang, &langs, &target, &always, &never) {
+            translate::Action::Nothing => {}
+            translate::Action::Auto => {
+                // Back from the translation to this page: it is not translated again at once.
+                if let Some((t, u, at)) = &self.tr_auto {
+                    if *t == tab && *u == tab_url && at.elapsed() < Duration::from_secs(120) {
+                        return;
+                    }
+                }
+                self.tr_auto = Some((tab, tab_url.clone(), Instant::now()));
+                self.translate_tab(tab, &tab_url, &target);
+            }
+            translate::Action::Offer => {
+                if self.menu.is_some() {
+                    return;
+                }
+                self.pending_tr = Some(PendingTr { tab, url: tab_url, lang: lang.clone() });
+                let data = json!({ "mode": "tr", "lang": translate::name(&lang), "target": translate::name(&target) });
+                self.open_pw_popup(MenuKind::Translate, data);
+            }
+        }
+    }
+
+    /// Shows the page of a tab translated by Google Translate (the address of the translation replaces the page).
+    fn translate_tab(&mut self, tab: u32, url: &str, target: &str) {
+        if let Some(go) = translate::translate_url(url, target, target) {
+            self.load_in(tab, go);
+            self.push_chrome();
+        }
+    }
+
+    /// "Translate page" in the menu.
+    fn translate_active(&mut self) {
+        let Some(url) = self.active_tab().map(|t| t.url.clone()) else { return };
+        let target = {
+            let s = &self.state.settings;
+            translate::target(&s.translate_target, &s.languages)
+        };
+        let tab = self.active;
+        self.translate_tab(tab, &url, &target);
+    }
+
+    /// The answer in the "translate this page?" box: translate once, always translate this language, or never offer it.
+    fn tr_answer(&mut self, always: bool, never: bool) {
+        let Some(p) = self.pending_tr.take() else { return };
+        self.menu = None;
+        let (target, changed) = {
+            let st = &mut self.state.settings;
+            let changed = if always {
+                translate::put_on_list(&mut st.translate_always, &mut st.translate_never, &p.lang)
+            } else if never {
+                translate::put_on_list(&mut st.translate_never, &mut st.translate_always, &p.lang)
+            } else {
+                false
+            };
+            (translate::target(&st.translate_target, &st.languages), changed)
+        };
+        if changed {
+            self.state.save();
+            self.push_all_pages();
+        }
+        let same_page = self.tabs.iter().any(|t| t.id == p.tab && t.url == p.url);
+        if !never && same_page {
+            self.translate_tab(p.tab, &p.url, &target);
+        }
+    }
+
     /// Opens the list of suggestions or the "save password?" box. They are web views of the browser's own pages,
     /// so a web page can neither click them nor read them. The list does not take the keyboard from the page.
     fn open_pw_popup(&mut self, kind: MenuKind, data: Value) {
@@ -1820,7 +2011,7 @@ impl Browser {
         let p = self.proxy.clone();
         let builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
             .with_bounds(self.menu_rect())
-            .with_focused(kind == MenuKind::SavePw)
+            .with_focused(matches!(kind, MenuKind::SavePw | MenuKind::Translate))
             .with_url(url)
             .with_custom_protocol("app".into(), |_, req| serve(&req))
             .with_ipc_handler(move |req: Request<String>| {
@@ -1830,7 +2021,7 @@ impl Browser {
             })
             .with_initialization_script(init.as_str());
         let view = attach(builder, &self.window, &self.surface);
-        if kind == MenuKind::SavePw {
+        if matches!(kind, MenuKind::SavePw | MenuKind::Translate) {
             let _ = view.focus();
         }
         self.menu = Some(view);
@@ -2111,6 +2302,8 @@ impl Browser {
                         "offer_save_passwords" => st.offer_save_passwords = flag,
                         "autofill_passwords" => st.autofill_passwords = flag,
                         "autofill_addresses" => st.autofill_addresses = flag,
+                        "spell_check" => st.spell_check = flag,
+                        "use_translate" => st.use_translate = flag,
                         _ => {}
                     }
                 }
@@ -2120,7 +2313,13 @@ impl Browser {
                 // Open tabs are made again with the new add-on settings when they are next used.
                 if matches!(
                     key.as_str(),
-                    "block_trackers" | "block_ads" | "block_popups" | "hide_cookie_popups" | "dark_pages"
+                    "block_trackers"
+                        | "block_ads"
+                        | "block_popups"
+                        | "hide_cookie_popups"
+                        | "dark_pages"
+                        | "spell_check"
+                        | "use_translate"
                 ) {
                     self.addons_gen += 1;
                 }
@@ -2131,6 +2330,40 @@ impl Browser {
                 self.state.save();
                 self.layout();
                 self.push_chrome();
+                self.push_all_pages();
+            }
+            // Languages: the preferred languages and the Google Translate lists. Open tabs are made again with the new
+            // settings when they are next used.
+            "langAdd" | "langRemove" | "langMove" | "trAdd" | "trRemove" | "trTarget" => {
+                let code = s("code");
+                let list = s("list");
+                let st = &mut self.state.settings;
+                match v["cmd"].as_str().unwrap_or("") {
+                    "langAdd" => {
+                        translate::add_language(&mut st.languages, &code);
+                    }
+                    "langRemove" => {
+                        translate::remove_language(&mut st.languages, &code);
+                    }
+                    "langMove" => {
+                        translate::move_language(&mut st.languages, &code, &s("how"));
+                    }
+                    "trAdd" => {
+                        if list == "never" {
+                            translate::put_on_list(&mut st.translate_never, &mut st.translate_always, &code);
+                        } else {
+                            translate::put_on_list(&mut st.translate_always, &mut st.translate_never, &code);
+                        }
+                    }
+                    "trRemove" => {
+                        let b = translate::base(&code);
+                        let l = if list == "never" { &mut st.translate_never } else { &mut st.translate_always };
+                        l.retain(|c| translate::base(c) != b);
+                    }
+                    _ => st.translate_target = translate::clean_code(&code).unwrap_or_default(),
+                }
+                self.addons_gen += 1;
+                self.state.save();
                 self.push_all_pages();
             }
             // Unblock sites: save the proxy. On computers it is used after the next start.

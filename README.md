@@ -46,6 +46,8 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
 - Settings: also HTTPS-only for typed addresses
 - **Default browser, passwords and autofill** (computers): a Default browser section, a password manager that saves and fills
   logins from an encrypted file, and saved addresses. See "Default browser, passwords and autofill" below.
+- **Languages** (computers): Settings, Languages has Preferred languages, Spell check and Google Translate, like Chrome's.
+  A "Translate page" item is in the main menu. See "Languages" below.
 - **Backup to OneDrive** (Google Drive backup was removed)
   - Sign in with the account. No passphrase.
   - One backup file per device, kept in an app-only folder.
@@ -177,8 +179,10 @@ src/dialogs.rs   Downloads: the folder window (Change) and the Save As window, f
 src/passwords.rs password manager rules: which sites hold logins, matching, cleaning, the vault file layout (standard library only)
 src/vault.rs     the encrypted file of passwords and addresses, and its key in the system keychain
 src/defaultbrowser.rs  Default browser: ask the system, take you to where it is set (standard library only)
+src/translate.rs languages: the list, preferred-language rules, the Google Translate address, when to offer (standard library only)
+ui/lang.js       runs in every tab: navigator.language(s), spell check off, looks at the page language for the translate offer
 ui/autofill.js   runs in every tab: finds login and address fields, reports a sent login, fills when the browser asks
-ui/pwpopup.html  the browser's own list of suggestions and its "Save password?" box
+ui/pwpopup.html  the browser's own list of suggestions, its "Save password?" box and its "Translate this page?" box
 ui/blocklist.txt the list of ad and tracker hosts (shared with the Android app)
 assets/          logo files (see below)
 build.rs         Windows icon for the .exe
@@ -271,6 +275,41 @@ Settings has two new sections (computers only; the Android app does not have the
   list. After you click, the filled value is in the page, as with any password manager.
 - On Linux the web view reports the address of the top page for messages from frames inside it, so a frame could send the
   same two harmless messages as if it were the page.
+
+## Languages
+
+Settings, Languages (computers only; Android has per-app languages in its own system settings).
+
+**Preferred languages.** An ordered list (default `en-US`, `en`) with Add languages (a search box over 86 languages;
+typing "Bengali" finds Bangla), move up, move down and remove (the last one cannot be removed). The list is used for:
+- *What websites are told.* `navigator.language` and `navigator.languages` show the list in every web page, once the list is
+  not the default one. On **Windows** the list is also passed to WebView2 as `--lang=` and `--accept-lang=` start-up options
+  (so the Accept-Language header follows it) and takes effect after a restart: the card then shows **Restart now**. A list
+  that was never changed adds no start-up options at all, so nothing changes for anybody who does not use this. macOS and
+  Linux send the languages of the operating system (the web views there have no way to set them).
+- *Translating.* A page whose language is not in the list (compared without the region: `en-GB` page, `en-US` list is fine)
+  is offered a translation into the first language, or into the language chosen under "Translate into this language".
+
+**Spell check.** One switch (on by default). Turning it off marks text fields "do not spell check" as you click into them, in
+pages opened afterwards. The checking itself is the web engine's: WebView2 has no setting for it, so there is no Enhanced
+spell check, no list of spell-check languages and no custom dictionary here.
+
+**Google Translate.**
+- With the switch on, the page looks at its own language once after it has loaded: its `lang` tag and the script most of its
+  text is in. The tag is not believed when the text is in another script (Bangla letters under `lang="en"`). Only the tag and
+  the script name go to the browser (a message of under 100 bytes); the page text stays in the page.
+- If the language is not yours and not on a list, a small box at the top right asks "Translate this page?" with Translate,
+  Not now, Always translate (language) and Never translate (language). Always and Never put the language on the lists on the
+  settings page, where each list has Add languages and a bin per language.
+- A language on the Always list is translated without asking (not in private tabs; going Back to the page does not translate
+  it again for two minutes).
+- **Menu, Translate page** translates the page on show whenever it can be (also in a private tab, since you asked).
+- *How:* the tab is sent to the same page on Google Translate's own address (`example.com` becomes
+  `example-com.translate.goog`, with `_x_tr_sl=auto&_x_tr_tl=..` in the query). **Google sees the page's address, and the page
+  is fetched and shown through Google.** The settings card says so. There is no "Show original" button: press Back.
+- Not offered or translated: addresses with a port or a user name, local network names (`.local`, `.lan`, ...), IP addresses,
+  the browser's own pages, and pages that are already translations.
+- The target and the Always and Never lists are saved with the other settings (and so backed up and restored with them).
 
 ## Downloads
 
@@ -516,6 +555,8 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 - The add-ons are built in. Chrome Web Store extensions cannot be installed (see "Add-ons")
 - HTTPS-only upgrades only addresses typed in the address bar
 - Passwords and addresses stay on the computer (encrypted) and are never backed up. There is no import or export of passwords
+- Languages: no display language for RM Browser's own menus, no Enhanced spell check, no spell-check language list and no
+  custom dictionary, and no Languages section on Android. Translation is Google's page proxy, with no "Show original" button
 - There is no iPhone version, and the BSDs are not wired up
 - The Android app has no cloud backup, private tabs or self-update yet (see "Android")
 - Restoring merges bookmarks and history by address and replaces settings
@@ -602,6 +643,20 @@ shape depends on the `wry` / `tao` version:
   and the `reg query` / `xdg-settings` calls, and the Windows keychain with a 32-byte key. Things to look for first: a sign-in
   field that shows no list although a login is saved; the list in the wrong place on a zoomed page; a "Save password?"
   box that never appears, or appears after a failed login
+- Languages, spell check and Google Translate (new). **The Rust is not compiled.** In `browser.rs`, the Windows-only
+  `with_lang_args` uses `wry::WebViewBuilderExtWindows::with_additional_browser_args` (the trait path and the method name
+  came from `wry`'s documentation and were never compiled here); every web view is built through `with_proxy`, so all of them
+  get the same options, which WebView2 requires. Never run: whether WebView2 accepts `--lang=` and `--accept-lang=` (if the
+  Accept-Language header does not change after a restart, that is the first thing to look at; `navigator.languages` is set by
+  a script either way); whether its spell checker works at all in text fields and honours `spellcheck="false"` set on focus;
+  the translate address on a real page (the rule is Google's documented one: dots become hyphens, a hyphen is doubled; the
+  doubling and the `_x_tr_pto=wapp` value could not be tried against Google), including pages that use many hyphens or are
+  already behind a redirect; the "Translate this page?" box on a real window (position, focus, closing) and the 276-pixel
+  height; the main menu's new height (650, was 610) on a small window; and the page-language guess on real pages. Tested:
+  `translate.rs` on its own (519 checks: the list, tags, the preferred list, browser arguments, page language, when to offer,
+  the translate address for good and bad addresses), `ui/lang.js` in Chromium (navigator, spell check, detection for
+  Bangla, English, Japanese, Chinese and Arabic pages, frames, once only), the box, the menu item and the Languages page at
+  normal and phone width, and that the page's language list equals `translate::LANGS`
 - Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
   bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)
 - Ctrl+Tab: pages tell the browser about the key through a small script. A web view may keep Ctrl+Tab for itself on

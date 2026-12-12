@@ -15,6 +15,7 @@ mod passwords;
 mod proxy;
 mod state;
 mod textutil;
+mod translate;
 mod update;
 mod vault;
 
@@ -42,6 +43,8 @@ pub enum UserEvent {
     DownloadDone(Option<String>, bool),
     /// A web page wrote about a login or an address: the tab, the address of the page that sent it and the message.
     WebPw(u32, String, String),
+    /// A web page told which language it is in: the tab, the address of the page that sent it and the message.
+    WebTr(u32, String, String),
     CloseMenu,
     /// Ctrl+Tab (false) or Ctrl+Shift+Tab (true) pressed in the page of this tab.
     TabKey(u32, bool),

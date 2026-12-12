@@ -192,6 +192,21 @@ details.how a{color:var(--accent)}
 .fgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
 @media (max-width:700px){.fgrid{grid-template-columns:minmax(0,1fr)}}
 .pwacts{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 0}
+.lrow{display:flex;align-items:center;gap:8px;min-height:50px;padding:6px 16px;border-top:1px solid var(--line)}
+.lrow .tx{flex:1;min-width:0}
+.lrow .no{width:22px;color:var(--muted);flex:none}
+.lrow .ib{display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:8px;background:transparent;color:var(--muted);flex:none}
+.lrow .ib:hover:not(:disabled){background:var(--tint);color:var(--fg)}
+.lrow .ib:disabled{opacity:.3}
+.lrow .ib svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.lrow .ib.dn svg{transform:rotate(180deg)}
+.lpick{border-top:1px solid var(--line);padding:10px 16px 12px}
+.lpick .inp{width:100%}
+.llist{max-height:260px;overflow:auto;margin-top:8px;border:1px solid var(--line);border-radius:10px}
+.llist button{display:block;width:100%;min-height:40px;padding:0 14px;border:0;border-top:1px solid var(--line);background:transparent;text-align:left}
+.llist button:first-child{border-top:0}
+.llist button:hover{background:var(--tint)}
+.lsent{font-family:ui-monospace,Consolas,monospace;font-size:12px;overflow-wrap:anywhere}
 .card.warn{border-color:var(--danger);margin-bottom:6px}
 .dflt .btn{flex:none}
 </style>
@@ -709,10 +724,10 @@ function showSecret(m) {
 }
 
 // ---------------------------------------------------------------- settings
-const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
-// The phone app has no backup, default-browser or password sections yet.
+const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
+// The phone app has no backup, default-browser, password or language sections yet (Android has its own language settings).
 const isAndroid = () => OS === 'android';
-const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && ['backup', 'default', 'autofill'].includes(s[0])));
+const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && ['backup', 'default', 'autofill', 'languages'].includes(s[0])));
 const section = () => {
   const h = (location.hash || '').slice(1);
   return sections().some(s => s[0] === h) ? h : 'appearance';
@@ -757,6 +772,81 @@ function secAppearance() {
       : '') +
     `<div class="gl">Pages</div><div class="grp">` +
     selectKV('page_zoom', String(s.page_zoom), ZOOMS, 'Page zoom', 'For every page. The menu can still zoom one tab.') + `</div>`;
+}
+
+const LANGS = [['en-US', 'English (United States)'], ['en-GB', 'English (United Kingdom)'], ['en-AU', 'English (Australia)'], ['en-CA', 'English (Canada)'], ['en-IN', 'English (India)'], ['en', 'English'], ['bn', 'Bangla'], ['hi', 'Hindi'], ['ur', 'Urdu'], ['ar', 'Arabic'], ['fa', 'Persian'], ['he', 'Hebrew'], ['tr', 'Turkish'], ['ru', 'Russian'], ['uk', 'Ukrainian'], ['pl', 'Polish'], ['cs', 'Czech'], ['sk', 'Slovak'], ['hu', 'Hungarian'], ['ro', 'Romanian'], ['bg', 'Bulgarian'], ['sr', 'Serbian'], ['hr', 'Croatian'], ['sl', 'Slovenian'], ['el', 'Greek'], ['de', 'German'], ['fr', 'French'], ['fr-CA', 'French (Canada)'], ['es', 'Spanish'], ['es-419', 'Spanish (Latin America)'], ['es-MX', 'Spanish (Mexico)'], ['pt', 'Portuguese'], ['pt-BR', 'Portuguese (Brazil)'], ['pt-PT', 'Portuguese (Portugal)'], ['it', 'Italian'], ['nl', 'Dutch'], ['sv', 'Swedish'], ['da', 'Danish'], ['no', 'Norwegian'], ['fi', 'Finnish'], ['et', 'Estonian'], ['lv', 'Latvian'], ['lt', 'Lithuanian'], ['is', 'Icelandic'], ['ga', 'Irish'], ['cy', 'Welsh'], ['ca', 'Catalan'], ['eu', 'Basque'], ['gl', 'Galician'], ['id', 'Indonesian'], ['ms', 'Malay'], ['fil', 'Filipino'], ['vi', 'Vietnamese'], ['th', 'Thai'], ['km', 'Khmer'], ['my', 'Burmese'], ['lo', 'Lao'], ['zh-CN', 'Chinese (Simplified)'], ['zh-TW', 'Chinese (Traditional)'], ['ja', 'Japanese'], ['ko', 'Korean'], ['mn', 'Mongolian'], ['ne', 'Nepali'], ['mr', 'Marathi'], ['gu', 'Gujarati'], ['pa', 'Punjabi'], ['ta', 'Tamil'], ['te', 'Telugu'], ['kn', 'Kannada'], ['ml', 'Malayalam'], ['si', 'Sinhala'], ['as', 'Assamese'], ['sw', 'Swahili'], ['am', 'Amharic'], ['af', 'Afrikaans'], ['zu', 'Zulu'], ['kk', 'Kazakh'], ['uz', 'Uzbek'], ['az', 'Azerbaijani'], ['hy', 'Armenian'], ['ka', 'Georgian'], ['sq', 'Albanian'], ['mk', 'Macedonian'], ['be', 'Belarusian'], ['ps', 'Pashto'], ['sd', 'Sindhi']];
+
+// Languages, like Chrome's: the preferred languages, spell check and Google Translate. The list above is the same as
+// translate::LANGS in the program (a test compares them).
+const langName = c => { const f = LANGS.find(l => l[0] === c); return f ? f[1] : c; };
+const langBase = c => {
+  const p = String(c).toLowerCase().replace(/_/g, '-').split('-');
+  if (p[0] === 'zh') return p.slice(1).some(x => ['tw', 'hk', 'mo', 'hant'].includes(x)) ? 'zh-TW' : 'zh-CN';
+  return p[0];
+};
+const langIsBase = c => !c.includes('-') || c === 'zh-CN' || c === 'zh-TW';
+// Other names people type when they look for a language.
+const LANG_ALIASES = { bn: 'bengali', fa: 'farsi', fil: 'tagalog', my: 'myanmar', no: 'bokmal nynorsk', 'zh-CN': 'mandarin', 'zh-TW': 'cantonese mandarin', 'es-419': 'latin america', as: 'asamiya' };
+const LI = { up: ico('<path d="M6 14l6-6 6 6"/>') };
+
+function lgPicker(w) {
+  const s = S.settings, q = (F.lgq || '').trim().toLowerCase();
+  const have = (w === 'pref' ? s.languages : w === 'never' ? s.translate_never : s.translate_always) || [];
+  const prefBases = (s.languages || []).map(langBase);
+  let items = LANGS.filter(l => w === 'pref'
+    ? !have.includes(l[0])
+    : langIsBase(l[0]) && !have.some(c => langBase(c) === l[0]) && !prefBases.includes(l[0]));
+  if (q) items = items.filter(l => (l[1] + ' ' + l[0] + ' ' + (LANG_ALIASES[l[0]] || '')).toLowerCase().includes(q));
+  return `<div class="lpick"><input id="lgq" class="inp" data-keep="1" aria-label="Search languages" placeholder="Search languages" autocomplete="off" spellcheck="false" value="${esc(F.lgq || '')}">` +
+    `<div class="llist" role="listbox" aria-label="Languages">` +
+    (items.length ? items.map(l => `<button role="option" data-a="lgChoose" data-c="${esc(l[0])}">${esc(l[1])}</button>`).join('') : `<div class="sub" style="padding:12px 14px">No matching languages</div>`) +
+    `</div><div class="pwacts"><button class="btn txt" data-a="lgClose">Cancel</button></div></div>`;
+}
+
+function trList(which, title) {
+  const list = (which === 'never' ? S.settings.translate_never : S.settings.translate_always) || [];
+  return `<div class="row"><div class="tx"><div>${title}</div></div><button class="btn" data-a="lgOpen" data-w="${which}">Add languages</button></div>` +
+    (F.lgPick === which ? lgPicker(which) : '') +
+    (list.length
+      ? list.map(c => `<div class="lrow"><div class="tx">${esc(langName(c))}</div><button class="ib" data-a="trRemove" data-l="${which}" data-c="${esc(c)}" aria-label="Remove ${esc(langName(c))}" title="Remove">${PI.trash}</button></div>`).join('')
+      : `<div class="lrow"><div class="tx sub">No languages added</div></div>`);
+}
+
+function secLanguages() {
+  const s = S.settings, L = S.lang || {}, list = s.languages || [];
+  const target = s.translate_target ? langBase(s.translate_target) : langBase(list[0] || 'en');
+  let h = `<div class="gl">Preferred languages</div><div class="grp">` +
+    `<div class="row"><div class="tx"><div>Websites in your languages</div><div class="sub">Let websites know the languages you speak. They'll show content in those languages, when possible.</div></div>` +
+    `<button class="btn" data-a="lgOpen" data-w="pref">Add languages</button></div>` +
+    (F.lgPick === 'pref' ? lgPicker('pref') : '') +
+    list.map((c, i) => {
+      const n = esc(langName(c));
+      return `<div class="lrow"><span class="no">${i + 1}.</span><div class="tx"><div>${n}</div>` +
+        (i === 0 && !s.translate_target ? `<div class="sub">This language is used when translating pages</div>` : '') + `</div>` +
+        `<button class="ib" data-a="langMove" data-how="up" data-c="${esc(c)}" aria-label="Move ${n} up" title="Move up"${i === 0 ? ' disabled' : ''}>${LI.up}</button>` +
+        `<button class="ib dn" data-a="langMove" data-how="down" data-c="${esc(c)}" aria-label="Move ${n} down" title="Move down"${i === list.length - 1 ? ' disabled' : ''}>${LI.up}</button>` +
+        `<button class="ib" data-a="langRemove" data-c="${esc(c)}" aria-label="Remove ${n}" title="Remove"${list.length < 2 ? ' disabled' : ''}>${PI.trash}</button></div>`;
+    }).join('') + `</div>`;
+  if (L.header) {
+    h += `<p class="note">Websites are told: <span class="lsent">${esc(L.sent || '')}</span>. A change is used after a restart.</p>`;
+    if (L.restart) h += `<div class="pwacts"><button class="btn pri" data-a="pxrestart">Restart now</button></div>`;
+  } else {
+    h += `<p class="note">On this system websites are sent the languages of the operating system. Pages that ask in JavaScript see this list.</p>`;
+  }
+  h += `<div class="gl">Spell check</div><div class="grp">` +
+    toggle('tog', 'spell_check', s.spell_check, 'Check for spelling errors when you type text on web pages',
+      'RM Browser uses the spell checker built into your system’s web engine, and that engine decides which languages it checks. Nothing you type is sent anywhere by RM Browser.') + `</div>` +
+    `<p class="note">Switching it off applies to pages you open afterwards.</p>`;
+  h += `<div class="gl">Google Translate</div><div class="grp">` +
+    toggle('tog', 'use_translate', s.use_translate, 'Use Google Translate',
+      'When on, RM Browser offers to translate pages that are not in one of your languages. A page you translate is shown through Google, and its address is sent to Google.') +
+    (s.use_translate
+      ? selectKV('trTarget', target, LANGS.filter(l => langIsBase(l[0])), 'Translate into this language') +
+        trList('always', 'Automatically translate these languages') +
+        trList('never', 'Never offer to translate these languages')
+      : '') + `</div>` +
+    (s.use_translate ? `<p class="note">Private tabs are never translated by themselves. To go back to the original page, press Back.</p>` : '');
+  return h;
 }
 
 function secSearch() {
@@ -956,7 +1046,7 @@ function secBackup() {
 
 function pageSettings() {
   const sec = section();
-  const body = { appearance: secAppearance, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock }[sec]();
+  const body = { appearance: secAppearance, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock }[sec]();
   return `<div class="set"><nav class="snav" aria-label="Settings sections">` +
     sections().map(s => `<button data-a="sec" data-s="${s[0]}"${s[0] === sec ? ' aria-current="true"' : ''}>${s[1]}</button>`).join('') +
     `</nav><main><h1>${sections().find(s => s[0] === sec)[1]}</h1>${body}</main></div>`;
@@ -1050,6 +1140,18 @@ function act(a, d) {
     case 'fresh': post({ cmd: 'startFresh' }); break;
     case 'sec': location.hash = d.s; break;
     case 'tog': post({ cmd: 'setSetting', key: d.k, value: !S.settings[d.k] }); break;
+    case 'lgOpen': F.lgPick = F.lgPick === d.w ? '' : d.w; F.lgq = ''; render(); { const el = $('#lgq'); if (el) el.focus(); } break;
+    case 'lgClose': F.lgPick = ''; F.lgq = ''; render(); break;
+    case 'lgChoose': {
+      const w = F.lgPick;
+      F.lgPick = ''; F.lgq = '';
+      post(w === 'pref' ? { cmd: 'langAdd', code: d.c } : { cmd: 'trAdd', list: w, code: d.c });
+      render();
+      break;
+    }
+    case 'langMove': post({ cmd: 'langMove', code: d.c, how: d.how }); break;
+    case 'langRemove': post({ cmd: 'langRemove', code: d.c }); break;
+    case 'trRemove': post({ cmd: 'trRemove', list: d.l, code: d.c }); break;
     case 'item': post({ cmd: 'setItem', key: d.k, value: !S.backup.items[d.k] }); break;
     case 'wifi': post({ cmd: 'setWifi', value: !S.backup.wifi_only }); break;
     case 'xdet': F.xopen = F.xopen || {}; F.xopen[d.k] = !F.xopen[d.k]; render(); break;
@@ -1157,6 +1259,7 @@ document.addEventListener('change', e => {
   const k = s.dataset.ch;
   if (k === 'freq') post({ cmd: 'setFrequency', value: s.value });
   else if (k === 'tab_position') post({ cmd: 'setSetting', key: 'vertical_tabs', value: s.value === 'vertical' });
+  else if (k === 'trTarget') post({ cmd: 'trTarget', code: s.value });
   else post({ cmd: 'setSetting', key: k, value: s.value });
 });
 
@@ -1208,6 +1311,7 @@ document.addEventListener('input', e => {
     const l = $('#xlist');
     if (l) l.innerHTML = xcards();
   }
+  else if (e.target.id === 'lgq') { F.lgq = e.target.value; render(); }
   else if (e.target.id === 'dlq') {
     F.dlq = e.target.value;
     const l = $('#dllist');
