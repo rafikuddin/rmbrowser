@@ -177,6 +177,23 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 details.how summary{cursor:pointer;color:var(--accent);font-weight:600}
 details.how ol{margin:8px 0 8px 18px;padding:0}
 details.how a{color:var(--accent)}
+.ib{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:0;background:transparent;color:var(--muted);flex:none;cursor:pointer}
+.ib:hover{background:var(--hover);color:var(--fg)}
+.badge.sm{width:36px;height:36px;border-radius:10px;flex:none}
+.row.b>svg{stroke:var(--muted)}
+.hl{display:flex;align-items:center;gap:6px}
+.hl h1{margin:0}
+.pwr .sub,.pwsite{overflow-wrap:anywhere}
+.pwpass{font-family:ui-monospace,Consolas,monospace;letter-spacing:.5px}
+.formcard{align-items:flex-start;margin-bottom:14px}
+.formcard .tx{width:100%}
+.fl{display:block;margin:10px 0 0;font-size:13px;color:var(--muted)}
+.fl .inp.w{display:block;width:100%;margin-top:4px;color:var(--fg)}
+.fgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+@media (max-width:700px){.fgrid{grid-template-columns:minmax(0,1fr)}}
+.pwacts{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 0}
+.card.warn{border-color:var(--danger);margin-bottom:6px}
+.dflt .btn{flex:none}
 </style>
 </head>
 <body>
@@ -198,7 +215,7 @@ const I = {
 };
 
 const route = (location.pathname.replace(/^\/+/, '').split('/')[0]) || 'newtab';
-const TITLES = { newtab: 'New tab', settings: 'Settings', history: 'History', bookmarks: 'Bookmarks', downloads: 'Downloads', help: 'Help and About', welcome: 'Welcome to RM Browser' };
+const TITLES = { newtab: 'New tab', settings: 'Settings', history: 'History', bookmarks: 'Bookmarks', downloads: 'Downloads', passwords: 'Passwords', addresses: 'Addresses', help: 'Help and About', welcome: 'Welcome to RM Browser' };
 document.title = TITLES[route] || 'Browser';
 
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return u; } };
@@ -250,6 +267,18 @@ window.__recv = m => {
       break;
     case 'toast':
       toast(m.msg);
+      break;
+    case 'pwSecret':
+      if (m.copy) {
+        const bad = () => { showSecret(m); toast('Could not copy. The password is shown: select it and copy it by hand.'); };
+        try { navigator.clipboard.writeText(m.password).then(() => toast('Password copied'), bad); } catch (_) { bad(); }
+      } else showSecret(m);
+      break;
+    case 'pwSaved':
+      F.pwform = null; F.pwsite = F.pwuser = F.pwpass = null; render();
+      break;
+    case 'addrSaved':
+      F.adr = null; render();
       break;
     case 'signedIn':
       if (W.step === 'wait' && W.flow === 'restore') { W.step = 'load'; post({ cmd: 'listBackups' }); }
@@ -519,7 +548,7 @@ function aboutBlock() {
     `<div class="gl">How backup works</div><div class="grp">` +
     `<div class="row"><div class="tx">Where it goes<div class="sub">An app-only folder in your own OneDrive. It is not shared with anyone.</div></div></div>` +
     `<div class="row"><div class="tx">How you get it back<div class="sub">Sign in to the same account on a new install. No passphrase. If several devices saved a backup, you pick one.</div></div></div>` +
-    `<div class="row"><div class="tx">What is left out<div class="sub">Passwords. This browser has no password manager yet.</div></div></div></div>` +
+    `<div class="row"><div class="tx">What is left out<div class="sub">Saved passwords and addresses. They stay on this computer, encrypted.</div></div></div></div>` +
     `<div class="gl">Where things are</div><div class="grp"><div class="row"><div class="tx">Bookmarks, history, downloads and settings are all in the ⋮ menu at the top right.</div></div></div>`;
 }
 
@@ -533,11 +562,157 @@ function pageWelcome() {
     `<p class="mut">Open source. Private. Secure.<br>Getting a backup back needs only your account sign-in.</p></div></div>`;
 }
 
+// ---------------------------------------------------------------- default browser, autofill and passwords
+const PI = {
+  key: ico('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>'),
+  pin: ico('<path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.4"/>'),
+  eye: ico('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/>'),
+  eyeOff: ico('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/><path d="M4 4l16 16"/>'),
+  copy: ico('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/>'),
+  trash: ico('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'),
+  edit: ico('<path d="M4 20l1-4L16 5l3 3L8 19z"/>'),
+  chev: ico('<path d="M9 6l6 6-6 6"/>'),
+  back: ico('<path d="M15 6l-6 6 6 6"/>'),
+  ok: ico('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>'),
+  globe: ico('<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/>'),
+};
+// The lists of saved passwords and addresses. The browser opens the file only when a page asks (vaultOpen), and a
+// saved password itself is never part of this: it comes only when Show or Copy is pressed (pwSecret).
+const pwData = () => S.pw || { ready: true, err: null, logins: [], never: [], addresses: [] };
+const siteName = o => String(o).replace(/^https?:\/\//, '');
+
+function secDefault() {
+  const d = S.default_browser || { status: 'unchecked' };
+  const yes = d.status === 'yes', busy = !!d.checking;
+  let h = `<div class="gl">Default browser</div><div class="grp"><div class="row dflt"><span class="badge">${yes ? PI.ok : PI.globe}</span>` +
+    `<div class="tx"><div>${yes ? 'RM Browser is your default browser' : 'Make RM Browser your default browser'}</div>` +
+    `<div class="sub">You can use RM Browser anytime you click links in messages, documents, and other apps.</div></div>` +
+    (yes ? '' : `<button class="btn pri" data-a="defMake"${busy ? ' disabled' : ''}>${busy ? 'Checking…' : 'Make default'}</button>`) + `</div></div>`;
+  if (d.msg && !yes) h += `<p class="note" role="status">${esc(d.msg)}</p>`;
+  if (d.status === 'unknown') h += `<p class="note">This system does not tell RM Browser which browser is the default, so it cannot show whether it worked.</p>`;
+  if (!yes && OS === 'windows') h += `<p class="note">Windows keeps this choice for you, so nothing can switch it silently. After you have chosen RM Browser there, <button class="lnk" data-a="defCheck">check again</button>.</p>`;
+  return h;
+}
+
+function vaultProblem(pw) {
+  return `<div class="card warn" role="alert"><span class="badge">${PI.key}</span><div class="tx"><b>Saved passwords cannot be opened</b><div class="sub">${esc(pw.err)}</div></div></div>` +
+    `<div class="pwacts"><button class="btn" data-a="vaultRetry">Try again</button>` +
+    (F.resetAsk ? `<button class="btn dng" data-a="vaultReset">Yes, delete them and start over</button>` : `<button class="btn dng" data-a="resetAsk">Start over…</button>`) + `</div>`;
+}
+
+function secAutofill() {
+  const s = S.settings, pw = pwData();
+  const n = pw.logins.length, na = pw.addresses.length;
+  const count = (ready, k, none, word) => pw.err ? 'Not available' : !ready ? 'Loading…' : (k ? k + ' ' + word : none);
+  return (pw.err ? vaultProblem(pw) : '') +
+    `<div class="gl">Password Manager</div><div class="grp">` +
+    `<button class="row b" data-a="about" data-p="passwords"><span class="badge sm">${PI.key}</span><div class="tx"><div>Passwords</div><div class="sub">${count(pw.ready, n, 'No passwords saved', 'saved')}</div></div>${PI.chev}</button>` +
+    toggle('tog', 'offer_save_passwords', s.offer_save_passwords, 'Offer to save passwords', 'After you sign in to a site, RM Browser asks whether to keep the password.') +
+    toggle('tog', 'autofill_passwords', s.autofill_passwords, 'Suggest saved passwords', 'Shows your saved logins under the sign-in fields of a site. You choose which one to fill.') + `</div>` +
+    `<div class="gl">Contact info</div><div class="grp">` +
+    `<button class="row b" data-a="about" data-p="addresses"><span class="badge sm">${PI.pin}</span><div class="tx"><div>Addresses</div><div class="sub">${count(pw.ready, na, 'No addresses saved', 'saved')}</div></div>${PI.chev}</button>` +
+    toggle('tog', 'autofill_addresses', s.autofill_addresses, 'Suggest saved addresses', 'Shows your saved addresses under address fields that say what they are.') + `</div>` +
+    `<p class="note">Passwords and addresses are kept on this computer only, encrypted. The key is in your system's keychain. They are never part of a backup.</p>` +
+    `<p class="note">Payment methods, identity documents, travel info and passkeys are not part of RM Browser.</p>`;
+}
+
+// ---- Passwords page
+function pwRows() {
+  const pw = pwData(), q = (F.pwq || '').trim().toLowerCase();
+  const rows = pw.logins.filter(l => !q || l.host.toLowerCase().includes(q) || (l.username || '').toLowerCase().includes(q))
+    .sort((a, b) => a.host.localeCompare(b.host) || (a.username || '').localeCompare(b.username || ''));
+  if (!rows.length) {
+    return pw.logins.length ? empty('No matches', 'Try another search.')
+      : empty('No passwords saved', 'When you sign in to a site, RM Browser asks whether to save the password. You can also add one here.');
+  }
+  return `<div class="grp">` + rows.map(l => {
+    const shown = W.rev && W.rev.id === l.id, asking = F.pwdel === l.id;
+    const name = esc(l.host);
+    return `<div class="row pwr"><span class="badge sm">${PI.key}</span><div class="tx"><div class="pwsite">${name}</div><div class="sub">${esc(l.username || '(no user name)')}</div>` +
+      `<div class="sub pwpass">${shown ? esc(W.rev.password) : '••••••••'}</div></div>` +
+      (asking
+        ? `<button class="btn dng" data-a="pwDelGo" data-id="${l.id}">Delete</button><button class="btn txt" data-a="pwDelNo">Cancel</button>`
+        : `<button class="ib" data-a="pwShow" data-id="${l.id}" aria-label="${shown ? 'Hide' : 'Show'} password for ${name}">${shown ? PI.eyeOff : PI.eye}</button>` +
+          `<button class="ib" data-a="pwCopy" data-id="${l.id}" aria-label="Copy password for ${name}">${PI.copy}</button>` +
+          `<button class="ib" data-a="pwEditOpen" data-id="${l.id}" aria-label="Edit ${name}">${PI.edit}</button>` +
+          `<button class="ib" data-a="pwDel" data-id="${l.id}" aria-label="Delete password for ${name}">${PI.trash}</button>`) +
+      `</div>`;
+  }).join('') + `</div>`;
+}
+
+function pwForm() {
+  const f = F.pwform;
+  if (!f) return '';
+  const edit = !!f.id, v = (k, d) => esc(F[k] != null ? F[k] : d);
+  return `<form id="pwform" class="card formcard" autocomplete="off"><div class="tx"><b>${edit ? 'Edit password' : 'Add password'}</b>` +
+    `<label class="fl">Site<input id="pwsite" class="inp w" data-keep="1" ${edit ? 'readonly' : ''} placeholder="example.com" autocomplete="off" spellcheck="false" value="${v('pwsite', f.site)}"></label>` +
+    `<label class="fl">User name<input id="pwuser" class="inp w" data-keep="1" autocomplete="off" spellcheck="false" value="${v('pwuser', f.username)}"></label>` +
+    `<label class="fl">Password<input id="pwpass" class="inp w" type="password" data-keep="1" autocomplete="new-password" placeholder="${edit ? 'Leave empty to keep the current password' : ''}" value="${v('pwpass', '')}"></label>` +
+    `<div class="pwacts"><button class="btn pri" type="submit">Save</button><button class="btn txt" type="button" data-a="pwFormNo">Cancel</button></div></div></form>`;
+}
+
+function pwNeverList() {
+  const n = pwData().never;
+  if (!n.length) return '';
+  return `<div class="gl">Never saved</div><div class="grp">` +
+    n.map(o => `<div class="row"><div class="tx">${esc(siteName(o))}</div><button class="btn txt" data-a="pwNeverRm" data-o="${esc(o)}">Remove</button></div>`).join('') + `</div>`;
+}
+
+function pagePasswords() {
+  const pw = pwData();
+  return `<div class="pg"><div class="head"><div class="hl"><button class="ib" data-a="about" data-p="settings#autofill" aria-label="Back to Autofill and passwords">${PI.back}</button><h1>Passwords</h1></div>` +
+    `<button class="btn pri" data-a="pwAddOpen">Add</button></div>` +
+    (pw.err ? vaultProblem(pw) : '') + pwForm() +
+    `<form class="sbox flt" onsubmit="return false" role="search">${I.search}<input id="pwq" data-keep="1" aria-label="Search passwords" placeholder="Search passwords" autocomplete="off" value="${esc(F.pwq || '')}"></form>` +
+    `<div id="pwlist">${pw.ready ? pwRows() : empty('Loading…', '')}</div>` + pwNeverList() +
+    `<p class="note">Saved on this computer only, encrypted. Anyone who can use this signed-in computer can open this page, so lock it when you leave.</p></div>`;
+}
+
+// ---- Addresses page
+const ADR = [['name', 'Full name'], ['org', 'Company'], ['street', 'Street address'], ['city', 'City'], ['state', 'State or province'], ['postal', 'Postal code'], ['country', 'Country'], ['phone', 'Phone'], ['email', 'Email']];
+const adrLine = a => [a.street, a.city, a.state, a.postal, a.country, a.phone, a.email].filter(Boolean).join(', ');
+
+function adrForm() {
+  const a = F.adr;
+  if (!a) return '';
+  return `<form id="adrform" class="card formcard" autocomplete="off"><div class="tx"><b>${a.id ? 'Edit address' : 'Add address'}</b><div class="fgrid">` +
+    ADR.map(([k, l]) => `<label class="fl">${l}<input class="inp w" data-adr="${k}" autocomplete="off" value="${esc(a[k] || '')}"></label>`).join('') +
+    `</div><div class="pwacts"><button class="btn pri" type="submit">Save</button><button class="btn txt" type="button" data-a="adrNo">Cancel</button></div></div></form>`;
+}
+
+function adrRows() {
+  const list = pwData().addresses;
+  if (!list.length) return empty('No addresses saved', 'Add one, and RM Browser can suggest it under address fields of sites.');
+  return `<div class="grp">` + list.map(a => {
+    const asking = F.adrdel === a.id;
+    return `<div class="row"><span class="badge sm">${PI.pin}</span><div class="tx"><div class="pwsite">${esc(a.name || a.street || a.email || 'Address')}</div><div class="sub">${esc(adrLine(a))}</div></div>` +
+      (asking
+        ? `<button class="btn dng" data-a="adrDelGo" data-id="${a.id}">Delete</button><button class="btn txt" data-a="adrDelNo">Cancel</button>`
+        : `<button class="ib" data-a="adrEdit" data-id="${a.id}" aria-label="Edit address">${PI.edit}</button>` +
+          `<button class="ib" data-a="adrDel" data-id="${a.id}" aria-label="Delete address">${PI.trash}</button>`) + `</div>`;
+  }).join('') + `</div>`;
+}
+
+function pageAddresses() {
+  const pw = pwData();
+  return `<div class="pg"><div class="head"><div class="hl"><button class="ib" data-a="about" data-p="settings#autofill" aria-label="Back to Autofill and passwords">${PI.back}</button><h1>Addresses</h1></div>` +
+    `<button class="btn pri" data-a="adrAddOpen">Add</button></div>` +
+    (pw.err ? vaultProblem(pw) : '') + adrForm() +
+    `<div id="adrlist">${pw.ready ? adrRows() : empty('Loading…', '')}</div>` +
+    `<p class="note">Saved on this computer only, encrypted. RM Browser suggests an address under a field only when the site says what the field is (name, street, email and so on), and fills it only after you click it.</p></div>`;
+}
+
+function showSecret(m) {
+  if (W.rev) clearTimeout(W.rev.t);
+  W.rev = { id: m.id, password: m.password, t: setTimeout(() => { W.rev = null; render(); }, 15000) };
+  render();
+}
+
 // ---------------------------------------------------------------- settings
-const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['privacy', 'Privacy'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
-// The phone app has no backup yet, so it has no Backup and Sync section.
+const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
+// The phone app has no backup, default-browser or password sections yet.
 const isAndroid = () => OS === 'android';
-const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && s[0] === 'backup'));
+const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && ['backup', 'default', 'autofill'].includes(s[0])));
 const section = () => {
   const h = (location.hash || '').slice(1);
   return sections().some(s => s[0] === h) ? h : 'appearance';
@@ -767,7 +942,7 @@ function secBackup() {
     toggle('item', 'history', it.history, 'History') +
     toggle('item', 'tabs', it.tabs, 'Open tabs') +
     toggle('item', 'settings', it.settings, 'Settings') + `</div>` +
-    `<p class="note">Passwords are not included. This browser has no password manager yet.</p>`;
+    `<p class="note">Saved passwords and addresses are not included. They stay on this computer, encrypted.</p>`;
   h += `<div class="gl">Schedule</div><div class="grp">` +
     select('freq', b.frequency, ['Off', 'Daily', 'Weekly', 'On every change'], 'Back up') +
     toggle('wifi', 'wifi', b.wifi_only, 'Wi-Fi only') + `</div>` +
@@ -781,7 +956,7 @@ function secBackup() {
 
 function pageSettings() {
   const sec = section();
-  const body = { appearance: secAppearance, search: secSearch, privacy: secPrivacy, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock }[sec]();
+  const body = { appearance: secAppearance, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock }[sec]();
   return `<div class="set"><nav class="snav" aria-label="Settings sections">` +
     sections().map(s => `<button data-a="sec" data-s="${s[0]}"${s[0] === sec ? ' aria-current="true"' : ''}>${s[1]}</button>`).join('') +
     `</nav><main><h1>${sections().find(s => s[0] === sec)[1]}</h1>${body}</main></div>`;
@@ -843,9 +1018,14 @@ let lastStep = null;
 function render() {
   if (!S) return;
   applyTheme();
+  // The saved passwords file is opened only when a page that shows it asks.
+  if (S.pw && !S.pw.ready && !F.vaultAsked && ((route === 'settings' && section() === 'autofill') || route === 'passwords' || route === 'addresses')) {
+    F.vaultAsked = true; post({ cmd: 'vaultOpen' });
+  }
+  if (route === 'settings' && section() === 'default' && !F.defAsked && !isAndroid()) { F.defAsked = true; post({ cmd: 'defaultCheck' }); }
   const ae = document.activeElement;
   const refocus = ae && (ae.id === 'q' || ae.id === 'flt' || ae.id === 'dlq' || ae.id === 'xq' || (ae.dataset && ae.dataset.keep)) ? ae.id : null;
-  const page = { newtab: pageNewtab, settings: pageSettings, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
+  const page = { newtab: pageNewtab, settings: pageSettings, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, passwords: pagePasswords, addresses: pageAddresses, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
   app.innerHTML = page() + dialogHtml();
   if (refocus) {
     const el = $('#' + refocus);
@@ -903,6 +1083,36 @@ function act(a, d) {
     case 'dlReset': post({ cmd: 'downloadDirReset' }); break;
     case 'homeNtp': F.homeCustom = false; F.homeurl = null; post({ cmd: 'setSetting', key: 'home_url', value: '' }); break;
     case 'homeCustom': F.homeCustom = true; render(); { const el = $('#homeurl'); if (el) el.focus(); } break;
+    case 'defMake': post({ cmd: 'defaultMake' }); break;
+    case 'defCheck': post({ cmd: 'defaultCheck' }); break;
+    case 'pwAddOpen': F.pwform = { id: 0, site: '', username: '' }; F.pwsite = F.pwuser = F.pwpass = null; render(); { const el = $('#pwsite'); if (el) el.focus(); } break;
+    case 'pwEditOpen': {
+      const l = pwData().logins.find(x => x.id === +d.id);
+      if (l) { F.pwform = { id: l.id, site: l.host, username: l.username }; F.pwsite = F.pwuser = F.pwpass = null; render(); const el = $('#pwuser'); if (el) el.focus(); }
+      break;
+    }
+    case 'pwFormNo': F.pwform = null; F.pwsite = F.pwuser = F.pwpass = null; render(); break;
+    case 'pwShow':
+      if (W.rev && W.rev.id === +d.id) { clearTimeout(W.rev.t); W.rev = null; render(); } else post({ cmd: 'pwReveal', id: +d.id, copy: false });
+      break;
+    case 'pwCopy': post({ cmd: 'pwReveal', id: +d.id, copy: true }); break;
+    case 'pwDel': F.pwdel = +d.id; render(); break;
+    case 'pwDelNo': F.pwdel = 0; render(); break;
+    case 'pwDelGo': F.pwdel = 0; if (W.rev && W.rev.id === +d.id) { clearTimeout(W.rev.t); W.rev = null; } post({ cmd: 'pwDelete', id: +d.id }); break;
+    case 'pwNeverRm': post({ cmd: 'pwNeverRemove', origin: d.o }); break;
+    case 'vaultRetry': F.resetAsk = false; post({ cmd: 'vaultRetry' }); break;
+    case 'resetAsk': F.resetAsk = true; render(); break;
+    case 'vaultReset': F.resetAsk = false; post({ cmd: 'vaultReset' }); break;
+    case 'adrAddOpen': F.adr = { id: 0 }; render(); { const el = $('[data-adr="name"]'); if (el) el.focus(); } break;
+    case 'adrEdit': {
+      const a = pwData().addresses.find(x => x.id === +d.id);
+      if (a) { F.adr = Object.assign({}, a); render(); }
+      break;
+    }
+    case 'adrNo': F.adr = null; render(); break;
+    case 'adrDel': F.adrdel = +d.id; render(); break;
+    case 'adrDelNo': F.adrdel = 0; render(); break;
+    case 'adrDelGo': F.adrdel = 0; post({ cmd: 'addrDelete', id: +d.id }); break;
     case 'checkUpdate': post({ cmd: 'checkUpdate' }); break;
     case 'downloadUpdate': post({ cmd: 'downloadUpdate' }); break;
     case 'restartUpdate': post({ cmd: 'restartUpdate' }); break;
@@ -951,6 +1161,23 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('submit', e => {
+  if (e.target.id === 'pwform') {
+    e.preventDefault();
+    const f = F.pwform;
+    if (!f) return;
+    const user = $('#pwuser').value, pass = $('#pwpass').value;
+    // The form stays open until the browser says it was saved (pwSaved), so a mistake can be fixed.
+    if (f.id) post({ cmd: 'pwEdit', id: f.id, username: user, password: pass });
+    else post({ cmd: 'pwAdd', site: $('#pwsite').value, username: user, password: pass });
+    return;
+  }
+  if (e.target.id === 'adrform') {
+    e.preventDefault();
+    const a = {};
+    e.target.querySelectorAll('[data-adr]').forEach(i => { a[i.dataset.adr] = i.value; });
+    post({ cmd: 'addrSave', id: F.adr ? F.adr.id || 0 : 0, a });
+    return;
+  }
   if (e.target.id === 'xform') {
     e.preventDefault();
     const v = ($('#xsite').value || '').trim();
@@ -963,9 +1190,15 @@ document.addEventListener('submit', e => {
   if (t) post({ cmd: 'search', text: t });
 });
 
+window.addEventListener('focus', () => {
+  if (S && route === 'settings' && section() === 'default' && !isAndroid()) post({ cmd: 'defaultCheck' });
+});
+
 document.addEventListener('toggle', e => { if (e.target.id === 'pxhelp') F.pxhelpOpen = e.target.open; }, true);
 
 document.addEventListener('input', e => {
+  if (e.target.dataset && e.target.dataset.adr && F.adr) F.adr[e.target.dataset.adr] = e.target.value;
+  if (e.target.id === 'pwq') { F.pwq = e.target.value; const l = $('#pwlist'); if (l) l.innerHTML = pwData().ready ? pwRows() : ''; }
   if (e.target.dataset && e.target.dataset.keep) {
     if (e.target.id === 'homeurl') { F.homeurl = e.target.value; F.homeCustom = true; } else F[e.target.id] = e.target.value;
   }

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Passwords</title>
+<style>
+:root{--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--hover:rgba(27,31,35,.08);--accent:#0b6e5f;--accent-fg:#fff;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09);--accent:#45c2aa;--accent-fg:#04201a}}
+:root[data-theme="dark"]{--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09);--accent:#45c2aa;--accent-fg:#04201a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--surface);color:var(--fg);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+[hidden]{display:none!important}
+.box{display:flex;flex-direction:column;height:100%;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.hd{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600}
+.hd svg{width:18px;height:18px;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.hd span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list{flex:1;overflow:auto;padding:6px}
+.row{display:flex;flex-direction:column;justify-content:center;width:100%;min-height:44px;padding:4px 10px;border-radius:8px;text-align:left}
+.row:hover{background:var(--hover)}
+.tt,.sub{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{color:var(--muted);font-size:12px}
+.ft{border-top:1px solid var(--line);padding:6px}
+.lnk{width:100%;padding:8px 10px;border-radius:8px;text-align:left;color:var(--accent)}
+.lnk:hover{background:var(--hover)}
+.kv{display:flex;gap:10px;padding:6px 14px}
+.kv span{width:84px;flex:none;color:var(--muted)}
+.kv b{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:10px 14px;margin-top:auto}
+.btn{padding:7px 14px;border-radius:8px;border:1px solid var(--line)}
+.btn:hover{background:var(--hover)}
+.btn.pri{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.btn.pri:hover{filter:brightness(1.06)}
+.btn.txt{border-color:transparent;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="box" id="box"></div>
+<script>
+(function () {
+  var P = window.__PW || {};
+  var m = /theme=(\w+)/.exec(location.hash);
+  if (m && m[1] === 'Light') document.documentElement.dataset.theme = 'light';
+  else if (m && m[1] === 'Dark') document.documentElement.dataset.theme = 'dark';
+  var box = document.getElementById('box');
+  var post = function (o) { try { window.ipc.postMessage(JSON.stringify(o)); } catch (e) {} };
+  var KEY = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg>';
+  var PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>';
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function head(icon, text) {
+    var d = el('div', 'hd');
+    d.innerHTML = icon;
+    d.appendChild(el('span', '', text));
+    return d;
+  }
+  if (P.mode === 'save') {
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', P.update ? 'Update password' : 'Save password');
+    box.appendChild(head(KEY, P.update ? 'Update password?' : 'Save password?'));
+    [['Site', P.host], ['User name', P.user || '(none)'], ['Password', '••••••••']].forEach(function (kv) {
+      var r = el('div', 'kv');
+      r.appendChild(el('span', '', kv[0]));
+      r.appendChild(el('b', '', kv[1]));
+      box.appendChild(r);
+    });
+    var acts = el('div', 'acts');
+    var save = el('button', 'btn pri', P.update ? 'Update' : 'Save');
+    save.onclick = function () { post({ cmd: 'pwSave' }); };
+    var never = el('button', 'btn', 'Never for this site');
+    never.onclick = function () { post({ cmd: 'pwNever' }); };
+    var skip = el('button', 'btn txt', 'Not now');
+    skip.onclick = function () { post({ cmd: 'closeMenu' }); };
+    acts.appendChild(save); acts.appendChild(never); acts.appendChild(skip);
+    box.appendChild(acts);
+    save.focus();
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') post({ cmd: 'closeMenu' }); });
+  } else {
+    var addr = P.kind === 'addr';
+    box.setAttribute('role', 'listbox');
+    box.setAttribute('aria-label', addr ? 'Saved addresses' : 'Saved passwords');
+    box.appendChild(head(addr ? PIN : KEY, addr ? 'Saved addresses' : 'Passwords for ' + (P.host || '')));
+    var list = el('div', 'list');
+    (P.items || []).forEach(function (it) {
+      var b = el('button', 'row');
+      b.setAttribute('role', 'option');
+      b.appendChild(el('span', 'tt', it.label));
+      b.appendChild(el('span', 'sub', it.sub));
+      b.onclick = function () { post({ cmd: 'pwFill', id: it.id }); };
+      list.appendChild(b);
+    });
+    box.appendChild(list);
+    var ft = el('div', 'ft');
+    var mg = el('button', 'lnk', addr ? 'Manage addresses…' : 'Manage passwords…');
+    mg.onclick = function () { post({ cmd: 'pwManage', kind: addr ? 'addr' : 'login' }); };
+    ft.appendChild(mg);
+    box.appendChild(ft);
+  }
+})();
+</script>
+</body>
+</html>

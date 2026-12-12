@@ -2,12 +2,12 @@
 
 use crate::{
     cloud::{self, Payload},
-    dialogs, files, launch,
+    defaultbrowser, dialogs, files, launch,
     oauth::{self, Provider},
-    proxy,
+    passwords, proxy,
     state::{now_human, now_iso, DownloadItem, Settings, State},
     update::{self, Status},
-    UserEvent,
+    vault, UserEvent,
 };
 use serde_json::{json, Value};
 use std::{
@@ -33,6 +33,10 @@ const PAGES_HTML: &str = include_str!("../ui/pages.html");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
 /// The built-in add-ons (ad blocker and the others) run inside every web page. See ui/addons.js.
 const ADDONS_JS: &str = include_str!("../ui/addons.js");
+/// Finds login and address fields in every page and fills them when the browser asks. See ui/autofill.js.
+const AUTOFILL_JS: &str = include_str!("../ui/autofill.js");
+/// The browser's own list of suggestions and its "save this password?" box (drawn outside the page).
+const PWPOPUP_HTML: &str = include_str!("../ui/pwpopup.html");
 
 /// The sign-in pages of Microsoft. The add-ons never run on them: an ad, tracker or pop-up blocker, a cookie-banner
 /// hider or dark colours must not be able to break a sign-in or hide its consent screen.
@@ -67,6 +71,29 @@ const EDGE: f64 = 5.0;
 enum MenuKind {
     Main,
     Tabs,
+    /// The list of saved logins or addresses under a field of a page.
+    Fill,
+    /// "Save password?" at the top right.
+    SavePw,
+}
+
+/// A login the person typed on a page, waiting for the answer to "save this password?".
+struct PendingPw {
+    tab: u32,
+    origin: String,
+    user: String,
+    pass: String,
+    /// The same site and user name are saved with another password.
+    update: bool,
+    at: Instant,
+    shown: bool,
+}
+
+/// What the open list of suggestions is for.
+struct FillCtx {
+    tab: u32,
+    origin: String,
+    addr: bool,
 }
 
 /// Height of the bookmarks bar: 0 when it is hidden. "newtab" shows it only on the new tab page.
@@ -130,6 +157,12 @@ pub enum CloudMsg {
     DownloadDir {
         page: u32,
         result: Result<Option<PathBuf>, String>,
+    },
+    /// What the system said about the default browser, and what "Make default" did (a line for the person).
+    DefaultBrowser {
+        page: u32,
+        status: defaultbrowser::Status,
+        msg: Option<String>,
     },
 }
 
@@ -234,6 +267,7 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/chrome" => ("text/html; charset=utf-8", CHROME_HTML.as_bytes()),
         "/menu" => ("text/html; charset=utf-8", MENU_HTML.as_bytes()),
         "/tabsearch" => ("text/html; charset=utf-8", TABSEARCH_HTML.as_bytes()),
+        "/pwpopup" => ("text/html; charset=utf-8", PWPOPUP_HTML.as_bytes()),
         "/logo.png" => ("image/png", LOGO_PNG),
         // newtab, settings, history, bookmarks, downloads, help, welcome
         _ => ("text/html; charset=utf-8", PAGES_HTML.as_bytes()),
@@ -296,6 +330,18 @@ pub struct Browser {
     dl_prefs: Arc<Mutex<DlPrefs>>,
     /// The tab showing the sign-in page of the backup account, while a sign-in is going on.
     signin_tab: Option<u32>,
+    /// The saved passwords and addresses. Opened the first time they are needed (see vault()).
+    vault: Option<vault::Vault>,
+    /// Why the vault could not be opened, shown in the settings. Kept until "Try again".
+    vault_err: Option<String>,
+    pending_pw: Option<PendingPw>,
+    fill_ctx: Option<FillCtx>,
+    /// Where the list of suggestions sits in the window: x, y, width, height.
+    fill_box: (f64, f64, f64, f64),
+    /// Is RM Browser the default browser? None until the system was asked.
+    default_status: Option<defaultbrowser::Status>,
+    default_msg: Option<String>,
+    default_checking: bool,
 }
 
 impl Browser {
@@ -390,6 +436,14 @@ impl Browser {
             proxy_diag_n: 0,
             dl_prefs: Arc::new(Mutex::new(DlPrefs { dir: String::new(), ask: false })),
             signin_tab: None,
+            vault: None,
+            vault_err: None,
+            pending_pw: None,
+            fill_ctx: None,
+            fill_box: (0.0, 0.0, 300.0, 120.0),
+            default_status: None,
+            default_msg: None,
+            default_checking: false,
         };
         b.sync_dl_prefs();
         // After a restart that finished an update, the tabs come back.
@@ -497,6 +551,15 @@ impl Browser {
                 rect(w - mw - 8.0, top, mw, mh)
             }
             MenuKind::Tabs => rect(8.0, TAB_H, TABS_W.min(w - 16.0), TABS_H.min(h - TAB_H - 8.0)),
+            MenuKind::Fill => {
+                let (x, y, bw, bh) = self.fill_box;
+                rect(x, y, bw.min(w - 16.0), bh.min((h - y - 8.0).max(60.0)))
+            }
+            MenuKind::SavePw => {
+                let top = if self.state.settings.vertical_tabs { BAR_H } else { TAB_H + BAR_H };
+                let mw = 360.0_f64.min(w - 16.0);
+                rect(w - mw - 8.0, top, mw, 210.0_f64.min(h - top - 8.0))
+            }
         }
     }
 
@@ -554,6 +617,8 @@ impl Browser {
             MenuKind::Tabs => {
                 (format!("{}#theme={}", internal("tabsearch"), theme), format!("window.__TABS={};", self.tabs_json()))
             }
+            // These two are opened by open_pw_popup.
+            MenuKind::Fill | MenuKind::SavePw => return,
         };
         let p = self.proxy.clone();
         let mut builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
@@ -590,6 +655,10 @@ impl Browser {
     fn dismiss_menu(&mut self) {
         if self.menu.take().is_some() {
             self.menu_closed = Some((Instant::now(), self.menu_kind));
+            // "Save password?" was closed without an answer: the login is not kept.
+            if self.menu_kind == MenuKind::SavePw {
+                self.pending_pw = None;
+            }
         }
     }
 
@@ -678,12 +747,18 @@ impl Browser {
                             let n = body[BLOCKED_PREFIX.len()..].trim_end_matches('}').parse::<u32>().unwrap_or(0);
                             let _ = p_ipc.send_event(UserEvent::Blocked(id, n.min(99_999)));
                         }
+                        // Logins and addresses: what is read is decided by on_web_pw, which also checks which page
+                        // sent it (the address comes from the web view, not from the message).
+                        body if body.starts_with(passwords::WEB_PREFIX) && body.len() < 4096 => {
+                            let _ = p_ipc.send_event(UserEvent::WebPw(id, req.uri().to_string(), body.to_string()));
+                        }
                         _ => {}
                     }
                 }
             })
             .with_initialization_script(PAGE_JS)
             .with_initialization_script(addons.as_str())
+            .with_initialization_script(AUTOFILL_JS)
             .with_document_title_changed_handler(move |t| {
                 let _ = p_title.send_event(UserEvent::Title(id, t));
             })
@@ -972,6 +1047,35 @@ impl Browser {
         });
         // The folder downloads go to right now (the system one, or the one chosen with "Change").
         v["download_path"] = json!(download_folder(&self.state.settings.download_dir).to_string_lossy());
+        v["default_browser"] = json!({
+            "status": self.default_status.map(|s| s.word()).unwrap_or("unchecked"),
+            "checking": self.default_checking,
+            "msg": self.default_msg,
+        });
+        // What the lists of passwords and addresses show. A saved password itself is never in here: the page asks
+        // for one when the person presses "Show" or "Copy" (see "pwReveal").
+        let empty = self.vault.is_none() && !vault::exists();
+        let (logins, never, addresses) = match &self.vault {
+            Some(vt) => (
+                vt.data
+                    .logins
+                    .iter()
+                    .map(|l| {
+                        json!({ "id": l.id, "origin": l.origin, "host": passwords::host_label(&l.origin), "username": l.username, "time": l.time })
+                    })
+                    .collect::<Vec<_>>(),
+                vt.data.never.clone(),
+                vt.data.addresses.iter().map(|a| serde_json::to_value(a).unwrap_or(Value::Null)).collect::<Vec<_>>(),
+            ),
+            None => (vec![], vec![], vec![]),
+        };
+        v["pw"] = json!({
+            "ready": self.vault.is_some() || empty,
+            "err": self.vault_err,
+            "logins": logins,
+            "never": never,
+            "addresses": addresses,
+        });
         v
     }
 
@@ -1005,6 +1109,10 @@ impl Browser {
                     }
                 }
             }
+            UserEvent::WebPw(tab, uri, body) => {
+                self.touch();
+                self.on_web_pw(tab, &uri, &body);
+            }
             UserEvent::Url(id, url) => {
                 let mut record = None;
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
@@ -1015,6 +1123,14 @@ impl Browser {
                     if !t.private && url.starts_with("http") && !is_internal(&url) {
                         record = Some(url.clone());
                     }
+                }
+                // The list of suggestions belongs to one page: it goes when that tab loads another one.
+                if self.menu_kind == MenuKind::Fill
+                    && self.menu.is_some()
+                    && self.fill_ctx.as_ref().map(|c| c.tab == id).unwrap_or(false)
+                {
+                    self.menu = None;
+                    self.fill_ctx = None;
                 }
                 if let Some(u) = record {
                     let host = url::Url::parse(&u)
@@ -1229,6 +1345,15 @@ impl Browser {
     fn on_menu(&mut self, v: &Value) {
         match v["cmd"].as_str().unwrap_or("") {
             "closeMenu" => self.dismiss_menu(),
+            "pwFill" => self.do_fill(v["id"].as_u64().unwrap_or(0) as u32),
+            "pwSave" => self.pw_save(),
+            "pwNever" => self.pw_never(),
+            "pwManage" => {
+                let addr = v["kind"].as_str() == Some("addr");
+                self.menu = None;
+                self.fill_ctx = None;
+                self.open_internal(if addr { "addresses" } else { "passwords" });
+            }
             "selectTab" => {
                 let id = v["id"].as_u64().unwrap_or(0) as u32;
                 self.menu = None;
@@ -1499,6 +1624,289 @@ impl Browser {
         });
     }
 
+    // ------------------------------------------------------------ passwords, addresses, default browser
+
+    /// The vault, opened the first time it is needed. Opening it asks the system keychain for the key, so this is
+    /// only called when there is a reason: a file already exists, or something is being saved.
+    fn vault(&mut self) -> Result<&mut vault::Vault, String> {
+        if self.vault.is_none() {
+            if let Some(e) = &self.vault_err {
+                return Err(e.clone());
+            }
+            match vault::Vault::open() {
+                Ok(v) => {
+                    self.vault = Some(v);
+                    self.vault_err = None;
+                }
+                Err(e) => {
+                    self.vault_err = Some(e.clone());
+                    return Err(e);
+                }
+            }
+        }
+        self.vault.as_mut().ok_or_else(|| "The saved passwords are not available.".to_string())
+    }
+
+    /// A web page sent a message about a login or an address (see ui/autofill.js). `uri` is the address of the page
+    /// that sent it, as the web view reports it; the message is only used when that is the page this tab shows.
+    fn on_web_pw(&mut self, tab: u32, uri: &str, body: &str) {
+        let Some(origin) = passwords::site_origin(uri) else { return };
+        let Some((tab_url, private)) = self.tabs.iter().find(|t| t.id == tab).map(|t| (t.url.clone(), t.private))
+        else {
+            return;
+        };
+        if passwords::site_origin(&tab_url).as_deref() != Some(origin.as_str()) {
+            return;
+        }
+        let Some(json_text) = body.strip_prefix(passwords::WEB_PREFIX) else { return };
+        let Ok(v) = serde_json::from_str::<Value>(json_text) else { return };
+        match v["t"].as_str().unwrap_or("") {
+            "focus" => self.web_focus(tab, &origin, &v),
+            "hide" => {
+                if self.menu.is_some()
+                    && self.menu_kind == MenuKind::Fill
+                    && self.fill_ctx.as_ref().map(|c| c.tab == tab).unwrap_or(false)
+                {
+                    self.menu = None;
+                    self.fill_ctx = None;
+                }
+            }
+            "cred" => self.web_cred(tab, private, &origin, &v),
+            "loaded" => self.web_loaded(tab, v["pw"].as_bool().unwrap_or(true)),
+            _ => {}
+        }
+    }
+
+    /// A login or address field of the page got focus: show the saved ones under it, outside the page.
+    fn web_focus(&mut self, tab: u32, origin: &str, v: &Value) {
+        if tab != self.active {
+            return;
+        }
+        let addr = v["k"].as_str() == Some("addr");
+        let on = if addr { self.state.settings.autofill_addresses } else { self.state.settings.autofill_passwords };
+        // Nothing is saved yet: nothing to suggest, and the keychain is not asked.
+        if !on || !vault::exists() {
+            return;
+        }
+        // A menu the person opened stays; an earlier list of suggestions is replaced.
+        if self.menu.is_some() && self.menu_kind != MenuKind::Fill {
+            return;
+        }
+        if self.vault().is_err() {
+            return;
+        }
+        let items: Vec<Value> = {
+            let Some(vt) = self.vault.as_ref() else { return };
+            if addr {
+                vt.data
+                    .addresses
+                    .iter()
+                    .map(|a| {
+                        let sub = passwords::address_line("", &a.street, &a.city, &a.email);
+                        let label = if a.name.is_empty() { sub.clone() } else { a.name.clone() };
+                        json!({ "id": a.id, "label": label, "sub": if a.name.is_empty() { String::new() } else { sub } })
+                    })
+                    .collect()
+            } else {
+                let rows = vt.rows();
+                passwords::matches(&rows, origin)
+                    .into_iter()
+                    .filter_map(|id| vt.login(id))
+                    .map(|l| {
+                        json!({
+                            "id": l.id,
+                            "label": if l.username.is_empty() { "(no user name)".to_string() } else { l.username.clone() },
+                            "sub": "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}"
+                        })
+                    })
+                    .collect()
+            }
+        };
+        if items.is_empty() {
+            return;
+        }
+        let nums: Vec<f64> =
+            v["r"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+        if nums.len() != 4 || nums.iter().any(|n| !n.is_finite() || n.abs() > 100_000.0) {
+            return;
+        }
+        let zoom = self.tabs.iter().find(|t| t.id == tab).map(|t| t.zoom).unwrap_or(1.0);
+        let (cx, cy, cw, ch) = self.content_rect();
+        let bw = (nums[2] * zoom).clamp(280.0, 420.0).min(cw);
+        let bh = 40.0 + (items.len().min(5) as f64) * 46.0 + 46.0;
+        let mut y = cy + (nums[1] + nums[3]) * zoom + 2.0;
+        if y + bh > cy + ch {
+            // No room below the field: the list goes above it.
+            y = (cy + nums[1] * zoom - bh - 2.0).max(cy);
+        }
+        let x = (cx + nums[0] * zoom).clamp(cx, (cx + cw - bw).max(cx));
+        self.menu = None;
+        self.fill_box = (x, y, bw, bh);
+        self.fill_ctx = Some(FillCtx { tab, origin: origin.to_string(), addr });
+        let data = json!({
+            "mode": "fill", "kind": if addr { "addr" } else { "login" },
+            "host": passwords::host_label(origin), "items": items
+        });
+        self.open_pw_popup(MenuKind::Fill, data);
+    }
+
+    /// The person sent a login form: keep it until the page has shown that the login worked (see web_loaded).
+    fn web_cred(&mut self, tab: u32, private: bool, origin: &str, v: &Value) {
+        let Some(user) = passwords::clean_username(v["u"].as_str().unwrap_or("")) else { return };
+        let Some(pass) = passwords::clean_password(v["p"].as_str().unwrap_or("")) else { return };
+        // With no file there is nothing saved and nothing in the never list, and the keychain is left alone.
+        if vault::exists() && self.vault().is_err() {
+            return;
+        }
+        let never: Vec<String> = self.vault.as_ref().map(|vt| vt.data.never.clone()).unwrap_or_default();
+        if !passwords::may_offer(private, self.state.settings.offer_save_passwords, &never, origin) {
+            return;
+        }
+        let kind = {
+            let rows = self.vault.as_ref().map(|vt| vt.rows()).unwrap_or_default();
+            passwords::classify(&rows, origin, &user, &pass)
+        };
+        self.pending_pw = match kind {
+            passwords::Save::Same => None,
+            k => Some(PendingPw {
+                tab,
+                origin: origin.to_string(),
+                user,
+                pass,
+                update: matches!(k, passwords::Save::Update(_)),
+                at: Instant::now(),
+                shown: false,
+            }),
+        };
+    }
+
+    /// A page finished loading. If a login was just sent and this page has no password field any more, the login
+    /// probably worked: ask whether to save it. (A page that still asks for a password means it did not.)
+    fn web_loaded(&mut self, tab: u32, has_pw_field: bool) {
+        let Some(p) = &self.pending_pw else { return };
+        if p.tab != tab || p.shown {
+            return;
+        }
+        if p.at.elapsed() > Duration::from_secs(40) {
+            self.pending_pw = None;
+            return;
+        }
+        if has_pw_field || tab != self.active {
+            return;
+        }
+        if self.menu.is_some() && self.menu_kind != MenuKind::Fill {
+            return;
+        }
+        let data = json!({
+            "mode": "save", "host": passwords::host_label(&p.origin), "user": p.user, "update": p.update
+        });
+        if let Some(p) = self.pending_pw.as_mut() {
+            p.shown = true;
+        }
+        self.menu = None;
+        self.fill_ctx = None;
+        self.open_pw_popup(MenuKind::SavePw, data);
+    }
+
+    /// Opens the list of suggestions or the "save password?" box. They are web views of the browser's own pages,
+    /// so a web page can neither click them nor read them. The list does not take the keyboard from the page.
+    fn open_pw_popup(&mut self, kind: MenuKind, data: Value) {
+        if self.menu.is_some() {
+            return;
+        }
+        self.menu_kind = kind;
+        let url = format!("{}#theme={}", internal("pwpopup"), self.state.settings.theme);
+        let init = format!("window.__PW={};", data);
+        let p = self.proxy.clone();
+        let builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
+            .with_bounds(self.menu_rect())
+            .with_focused(kind == MenuKind::SavePw)
+            .with_url(url)
+            .with_custom_protocol("app".into(), |_, req| serve(&req))
+            .with_ipc_handler(move |req: Request<String>| {
+                if req.uri().to_string().starts_with(origin()) {
+                    let _ = p.send_event(UserEvent::Ipc { from: Source::Menu, msg: req.into_body() });
+                }
+            })
+            .with_initialization_script(init.as_str());
+        let view = attach(builder, &self.window, &self.surface);
+        if kind == MenuKind::SavePw {
+            let _ = view.focus();
+        }
+        self.menu = Some(view);
+    }
+
+    /// The person clicked a saved login or address in the list: fill it into the page, if the tab still shows the
+    /// same site the list was made for.
+    fn do_fill(&mut self, item: u32) {
+        let Some(ctx) = self.fill_ctx.take() else { return };
+        self.menu = None;
+        let Some(t) = self.tabs.iter().find(|t| t.id == ctx.tab) else { return };
+        if passwords::site_origin(&t.url).as_deref() != Some(ctx.origin.as_str()) {
+            return;
+        }
+        let script = {
+            let Some(vt) = self.vault.as_ref() else { return };
+            if ctx.addr {
+                let Some(a) = vt.data.addresses.iter().find(|a| a.id == item) else { return };
+                let obj = json!({
+                    "name": a.name, "org": a.org, "street": a.street, "city": a.city, "state": a.state,
+                    "postal": a.postal, "country": a.country, "phone": a.phone, "email": a.email
+                });
+                format!("window.__rmFillAddr&&window.__rmFillAddr({},{})", json!(ctx.origin), obj)
+            } else {
+                let Some(l) = vt.login(item) else { return };
+                // A login is only ever filled into the site it was saved for.
+                if l.origin != ctx.origin {
+                    return;
+                }
+                format!(
+                    "window.__rmFillLogin&&window.__rmFillLogin({},{},{})",
+                    json!(ctx.origin),
+                    json!(l.username),
+                    json!(l.password)
+                )
+            }
+        };
+        let _ = t.view.evaluate_script(&script);
+        let _ = t.view.focus();
+    }
+
+    /// "Save" in the "Save password?" box.
+    fn pw_save(&mut self) {
+        self.menu = None;
+        let Some(p) = self.pending_pw.take() else { return };
+        let saved = self.vault().and_then(|vt| vt.add_login(&p.origin, &p.user, &p.pass, &now_human()));
+        if saved.is_ok() {
+            self.vault_err = None;
+        }
+        self.push_all_pages();
+    }
+
+    /// "Never for this site" in the "Save password?" box.
+    fn pw_never(&mut self) {
+        self.menu = None;
+        let Some(p) = self.pending_pw.take() else { return };
+        let _ = self.vault().and_then(|vt| vt.add_never(&p.origin));
+        self.push_all_pages();
+    }
+
+    /// Asks the system whether RM Browser is the default browser (and with `make`, first takes the person to where
+    /// that is chosen). The answer comes back as CloudMsg::DefaultBrowser.
+    fn start_default_check(&mut self, page: u32, make: bool) {
+        if self.default_checking {
+            return;
+        }
+        self.default_checking = true;
+        self.spawn_cloud(page, move || {
+            let out = if make { Some(defaultbrowser::make_default()) } else { None };
+            let status =
+                if matches!(&out, Some(o) if o.done) { defaultbrowser::Status::Yes } else { defaultbrowser::check() };
+            Ok(CloudMsg::DefaultBrowser { page, status, msg: out.map(|o| o.msg) })
+        });
+        self.push_all_pages();
+    }
+
     fn on_page(&mut self, id: u32, v: &Value) {
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
         let flag = v["value"].as_bool().unwrap_or(false);
@@ -1530,6 +1938,146 @@ impl Browser {
                 self.go_in(id, &text);
             }
             "startFresh" => self.go_in(id, "about:newtab"),
+            "defaultCheck" => self.start_default_check(id, false),
+            "defaultMake" => self.start_default_check(id, true),
+            // The lists of passwords and addresses: the page asks for the vault to be opened when it needs it.
+            "vaultOpen" => {
+                if self.vault.is_none() && vault::exists() {
+                    let _ = self.vault();
+                }
+                self.push_all_pages();
+            }
+            "vaultRetry" => {
+                self.vault = None;
+                self.vault_err = None;
+                if vault::exists() {
+                    let _ = self.vault();
+                }
+                self.push_all_pages();
+            }
+            // Only for a file that cannot be opened: delete it and start with an empty list.
+            "vaultReset" => {
+                match vault::reset() {
+                    Ok(()) => {
+                        self.vault = None;
+                        self.vault_err = None;
+                        self.pending_pw = None;
+                        self.toast(id, "Saved passwords and addresses deleted");
+                    }
+                    Err(e) => self.toast(id, &e),
+                }
+                self.push_all_pages();
+            }
+            "pwAdd" => {
+                let Some(origin) = passwords::origin_from_input(&s("site")) else {
+                    self.toast(
+                        id,
+                        "Enter a website address, such as example.com. Only secure (https) sites can be saved.",
+                    );
+                    return;
+                };
+                let Some(user) = passwords::clean_username(&s("username")) else {
+                    self.toast(id, "That user name is not valid.");
+                    return;
+                };
+                let Some(pass) = passwords::clean_password(&s("password")) else {
+                    self.toast(id, "Enter a password.");
+                    return;
+                };
+                match self.vault().and_then(|vt| vt.add_login(&origin, &user, &pass, &now_human())) {
+                    Ok(_) => {
+                        self.vault_err = None;
+                        self.send_page(id, json!({ "type": "pwSaved" }));
+                        self.toast(id, "Password saved");
+                    }
+                    Err(e) => self.toast(id, &e),
+                }
+                self.push_all_pages();
+            }
+            "pwEdit" => {
+                let eid = v["id"].as_u64().unwrap_or(0) as u32;
+                let Some(user) = passwords::clean_username(&s("username")) else {
+                    self.toast(id, "That user name is not valid.");
+                    return;
+                };
+                let raw = s("password");
+                let pass = if raw.is_empty() {
+                    None
+                } else {
+                    match passwords::clean_password(&raw) {
+                        Some(p) => Some(p),
+                        None => {
+                            self.toast(id, "That password is not valid.");
+                            return;
+                        }
+                    }
+                };
+                match self.vault().and_then(|vt| vt.edit_login(eid, &user, pass.as_deref(), &now_human())) {
+                    Ok(()) => {
+                        self.send_page(id, json!({ "type": "pwSaved" }));
+                        self.toast(id, "Password updated");
+                    }
+                    Err(e) => self.toast(id, &e),
+                }
+                self.push_all_pages();
+            }
+            "pwDelete" => {
+                let eid = v["id"].as_u64().unwrap_or(0) as u32;
+                if let Err(e) = self.vault().and_then(|vt| vt.delete_login(eid)) {
+                    self.toast(id, &e);
+                }
+                self.push_all_pages();
+            }
+            "pwNeverRemove" => {
+                let o = s("origin");
+                if let Err(e) = self.vault().and_then(|vt| vt.remove_never(&o)) {
+                    self.toast(id, &e);
+                }
+                self.push_all_pages();
+            }
+            // The one way a saved password reaches a page: the person pressed Show or Copy on the Passwords page.
+            "pwReveal" => {
+                let eid = v["id"].as_u64().unwrap_or(0) as u32;
+                let pass = self.vault().ok().and_then(|vt| vt.login(eid).map(|l| l.password.clone()));
+                match pass {
+                    Some(password) => self.send_page(
+                        id,
+                        json!({ "type": "pwSecret", "id": eid, "password": password, "copy": v["copy"].as_bool().unwrap_or(false) }),
+                    ),
+                    None => self.toast(id, "That password is not saved any more."),
+                }
+            }
+            "addrSave" => {
+                let eid = v["id"].as_u64().unwrap_or(0) as u32;
+                let f = |k: &str| v["a"][k].as_str().unwrap_or("").to_string();
+                let a = vault::Address {
+                    id: 0,
+                    name: f("name"),
+                    org: f("org"),
+                    street: f("street"),
+                    city: f("city"),
+                    state: f("state"),
+                    postal: f("postal"),
+                    country: f("country"),
+                    phone: f("phone"),
+                    email: f("email"),
+                };
+                match self.vault().and_then(|vt| vt.save_address(eid, a)) {
+                    Ok(()) => {
+                        self.vault_err = None;
+                        self.send_page(id, json!({ "type": "addrSaved" }));
+                    }
+                    Err(e) => self.toast(id, &e),
+                }
+                self.push_all_pages();
+            }
+            "addrDelete" => {
+                let eid = v["id"].as_u64().unwrap_or(0) as u32;
+                if let Err(e) = self.vault().and_then(|vt| vt.delete_address(eid)) {
+                    self.toast(id, &e);
+                }
+                self.push_all_pages();
+            }
             "setSetting" => {
                 let key = v["key"].as_str().unwrap_or("").to_string();
                 let text = s("value");
@@ -1560,6 +2108,9 @@ impl Browser {
                         "system_titlebar" => st.system_titlebar = flag,
                         "ask_download_location" => st.ask_download_location = flag,
                         "show_downloads_done" => st.show_downloads_done = flag,
+                        "offer_save_passwords" => st.offer_save_passwords = flag,
+                        "autofill_passwords" => st.autofill_passwords = flag,
+                        "autofill_addresses" => st.autofill_addresses = flag,
                         _ => {}
                     }
                 }
@@ -1951,6 +2502,16 @@ impl Browser {
             CloudMsg::ProxyDiag { page: _, ok, msg } => {
                 self.proxy_diag_n += 1;
                 self.proxy_diag = Some((ok, msg));
+                self.push_all_pages();
+            }
+            CloudMsg::DefaultBrowser { page: _, status, msg } => {
+                self.default_checking = false;
+                self.default_status = Some(status);
+                if msg.is_some() {
+                    self.default_msg = msg;
+                } else if status == defaultbrowser::Status::Yes {
+                    self.default_msg = None;
+                }
                 self.push_all_pages();
             }
             CloudMsg::DownloadDir { page, result } => match result {

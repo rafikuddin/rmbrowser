@@ -6,14 +6,17 @@
 
 mod browser;
 mod cloud;
+mod defaultbrowser;
 mod dialogs;
 mod files;
 mod launch;
 mod oauth;
+mod passwords;
 mod proxy;
 mod state;
 mod textutil;
 mod update;
+mod vault;
 
 use tao::{
     dpi::LogicalSize,
@@ -37,6 +40,8 @@ pub enum UserEvent {
     Download(String, String),
     /// A download ended: the path of the file (if the web view says) and whether the whole file was saved.
     DownloadDone(Option<String>, bool),
+    /// A web page wrote about a login or an address: the tab, the address of the page that sent it and the message.
+    WebPw(u32, String, String),
     CloseMenu,
     /// Ctrl+Tab (false) or Ctrl+Shift+Tab (true) pressed in the page of this tab.
     TabKey(u32, bool),

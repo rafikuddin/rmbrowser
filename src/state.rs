@@ -91,6 +91,10 @@ pub struct Settings {
     pub ask_download_location: bool,
     /// Open the Downloads page (in a background tab) when a download is done.
     pub show_downloads_done: bool,
+    /// Autofill and passwords: offer to save a login after it was typed, suggest saved logins, suggest saved addresses.
+    pub offer_save_passwords: bool,
+    pub autofill_passwords: bool,
+    pub autofill_addresses: bool,
     #[serde(default = "zero")]
     pub version: u32,
     /// Only read, from files saved by older builds (the old on/off switch for the bookmarks bar).
@@ -129,6 +133,9 @@ impl Default for Settings {
             download_dir: String::new(),
             ask_download_location: false,
             show_downloads_done: true,
+            offer_save_passwords: true,
+            autofill_passwords: true,
+            autofill_addresses: true,
             version: SETTINGS_VERSION,
             show_bookmarks_bar: None,
         }

@@ -44,11 +44,13 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
   **Restart now** button and your tabs come back). On Android it is used at once. The menu says "Proxy on", or
   "Proxy down" when it fell back to direct.
 - Settings: also HTTPS-only for typed addresses
+- **Default browser, passwords and autofill** (computers): a Default browser section, a password manager that saves and fills
+  logins from an encrypted file, and saved addresses. See "Default browser, passwords and autofill" below.
 - **Backup to OneDrive** (Google Drive backup was removed)
   - Sign in with the account. No passphrase.
   - One backup file per device, kept in an app-only folder.
   - On a fresh install, sign in and choose which device's backup to restore.
-  - What goes in: bookmarks, history, open tabs, settings (each can be switched off). No passwords.
+  - What goes in: bookmarks, history, open tabs, settings (each can be switched off). Never passwords or addresses.
 
 ## Android
 
@@ -172,6 +174,11 @@ ui/pages.html    new tab, settings (including Extensions), history, bookmarks, d
 ui/addons.js     the add-ons: runs at the start of every web page
 src/proxy.rs     Unblock sites: address checks, the Check button, restarting (standard library only)
 src/dialogs.rs   Downloads: the folder window (Change) and the Save As window, file name clean-up (standard library only)
+src/passwords.rs password manager rules: which sites hold logins, matching, cleaning, the vault file layout (standard library only)
+src/vault.rs     the encrypted file of passwords and addresses, and its key in the system keychain
+src/defaultbrowser.rs  Default browser: ask the system, take you to where it is set (standard library only)
+ui/autofill.js   runs in every tab: finds login and address fields, reports a sent login, fills when the browser asks
+ui/pwpopup.html  the browser's own list of suggestions and its "Save password?" box
 ui/blocklist.txt the list of ad and tracker hosts (shared with the Android app)
 assets/          logo files (see below)
 build.rs         Windows icon for the .exe
@@ -196,6 +203,74 @@ menu to close, which can send exactly `{"cmd":"dismissMenu"}` and nothing else.
 - A link given on the command line (`rm-browser.exe https://example.com`) opens in a tab in front. Only `http` and `https`
   addresses are taken (not `javascript:`, `file:` or flags). Each start is its own window: links do not go to a window that
   is already open.
+
+## Default browser, passwords and autofill
+
+Settings has two new sections (computers only; the Android app does not have them): **Default browser** and
+**Autofill and passwords**, laid out like Chrome's.
+
+### Default browser
+
+- **Make default** takes you to where the system keeps that choice, because no program can set it silently:
+  - **Windows:** opens Settings, Default apps. Choose RM Browser, then press Set default. The page asks Windows again when you
+    come back to the window (it reads `HKCU\...\UrlAssociations\https\UserChoice` and `...\http\UserChoice` with `reg query`;
+    it is the default when both are `RMBrowserURL`).
+  - **Linux:** runs `xdg-settings set default-web-browser rm-browser.desktop`, and reads it back with `xdg-settings get`.
+  - **macOS:** opens System Settings (Desktop and Dock) and tells you to set Default web browser. The page cannot tell
+    whether it worked there and says so.
+- It needs the installer entries from "Opening links from other apps" (RM Browser has to be listed as a browser first).
+
+### Passwords
+
+- **Where they are kept:** one file, `vault.bin` in the data folder (next to `state.json`), encrypted with
+  ChaCha20-Poly1305 (the `chacha20poly1305` crate). The 32-byte key is random and is kept in the system keychain (Windows
+  Credential Manager, macOS Keychain, the Linux secret service) under `rm-browser` / `vault-key`, never next to the file.
+  The file layout is `RMV1` + a 12-byte nonce + the encrypted data (`src/passwords.rs`); every save writes a new nonce and
+  swaps the file in whole. **Nothing is sent anywhere. Passwords and addresses are never part of a cloud backup.**
+- **Offer to save:** when you send a sign-in form, the browser keeps what you typed. If the next page has no password field
+  any more (the login probably worked), a "Save password?" box appears at the top right with **Save**, **Never for this site**
+  and **Not now**. A page that still shows a password field (a wrong password) gets no offer. If the same site and user name
+  are saved with another password it says "Update password?". No offer in private tabs, for sites on the Never list, or
+  when the setting is off. Two-step sign-ins (user name on one page, password on the next) are handled by remembering the
+  last user name typed on that site for the tab.
+- **Fill:** when you click or tab into a sign-in field of a site that has saved logins, a list appears under the field. It
+  is drawn by the browser, **outside the page**, so the page cannot read it or click it. Nothing is filled until you click an
+  entry. The list is not shown for a field the page focused by itself, or on sign-up forms (`autocomplete="new-password"`).
+- **Which logins belong to a page:** the same scheme, host and port. `www.example.com` is another site than `example.com`.
+  Only `https` sites (and `http://localhost`, `127.0.0.1` for people who build websites) can hold logins.
+- **The Passwords page** (Settings, Autofill and passwords, Passwords, or `about:passwords`): search, **Show** (15 seconds),
+  **Copy**, **Edit**, **Delete** (asks once more), **Add**, and the list of sites on **Never saved**. The passwords are not
+  in the page until you press Show or Copy: the page asks the browser for that one password.
+- **No password check before Show or Copy** (Chrome asks for your Windows password): anyone who can use the signed-in computer
+  can open the Passwords page. Lock the computer when you leave it.
+- **If the file cannot be opened** (the key is not in the keychain, the keychain is locked, the file is damaged) the
+  settings show why, with **Try again** and **Start over** (deletes the file after a second click). The file is never
+  replaced by a new key on its own.
+- **Not done:** import and export, password strength or leak checks, passkeys, checking for the same password on many
+  sites, filling into iframes (only the top page), and the Android app.
+
+### Addresses
+
+- Settings, Autofill and passwords, Addresses (`about:addresses`): add, edit and delete addresses (name, company, street,
+  city, state, postal code, country, phone, email), stored in the same encrypted file.
+- A list of them appears under a field **only when the field says what it is** with the HTML `autocomplete` attribute
+  (`given-name`, `street-address`, `postal-code`, `email`, ...). Clicking one fills every such field of that form. Fields
+  without that hint are never touched. A country or state drop-down is set when an option has the same text or value.
+- Payment cards, identity documents and travel info are **not** part of RM Browser.
+
+### How the page and the browser talk (security)
+
+- `ui/autofill.js` runs at the start of every tab (top page only, `https` and localhost only). It sends `rmpw:{...}` messages
+  (focus, hide, cred, loaded) and defines `__rmFillLogin` / `__rmFillAddr`, which cannot be replaced by the page.
+- Rust uses a message only when the address the web view reports for the sender is the page the tab shows, and
+  decides everything itself: it looks up the saved entries for that site, draws the list, and fills only after a click in
+  its own list (`on_web_pw`, `do_fill` in `src/browser.rs`). A login is only ever filled into the site it was saved for
+  (checked again when you click, and once more inside the page).
+- **What a page can still do:** open the list at a field (it is only a list of user names), or make the browser offer to
+  save a login it typed itself (you choose). It cannot read a saved password, or fill one, without a click of yours on the
+  list. After you click, the filled value is in the page, as with any password manager.
+- On Linux the web view reports the address of the top page for messages from frames inside it, so a frame could send the
+  same two harmless messages as if it were the page.
 
 ## Downloads
 
@@ -440,7 +515,7 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 - Backup frequency and "Wi-Fi only" are saved but nothing schedules backups yet. Use **Back up now**
 - The add-ons are built in. Chrome Web Store extensions cannot be installed (see "Add-ons")
 - HTTPS-only upgrades only addresses typed in the address bar
-- No password manager, so passwords are not backed up
+- Passwords and addresses stay on the computer (encrypted) and are never backed up. There is no import or export of passwords
 - There is no iPhone version, and the BSDs are not wired up
 - The Android app has no cloud backup, private tabs or self-update yet (see "Android")
 - Restoring merges bookmarks and history by address and replaces settings
@@ -511,6 +586,22 @@ shape depends on the `wry` / `tao` version:
   download, then from the address), that closing Save As cancels the download without leaving a half file or an entry in the
   list, that a file saved with another name shows that name, that a finished download opens the Downloads page in the
   background without taking the screen, and that `with_download_completed_handler` fires once per download
+- Default browser, passwords and autofill (new). **The Rust is not compiled**, and it adds the `chacha20poly1305` 0.10 crate:
+  if the build stops at `vault.rs`, the calls most likely to need a change are `Key::from_slice`, `Nonce::from_slice`,
+  `encrypt` / `decrypt` and `keyring`'s `get_password` / `set_password` / `Error::NoEntry`; in `browser.rs`,
+  `WebViewBuilder::with_focused` (the list under a field must not take the keyboard from the page) and `evaluate_script`.
+  What was tested: the rules (`passwords.rs`, 99 checks) and the Default browser readers (`defaultbrowser.rs`) on their own;
+  `ui/autofill.js` in Chromium against test pages (focus messages, the user-gesture rule, filling logins and addresses, the
+  page trying to replace the fill function, capturing a sent login, two-step sign-ins); the settings sections, the Passwords
+  and Addresses pages and the popup page at normal and phone width. **Never run:** the encryption and the keychain (nothing
+  here has the crates), the real list under a field (its position under the field, whether a click on it reaches the
+  browser without moving the keyboard focus away, and that it closes when you click the page, press a key in the field or
+  go to another page), the "Save password?" box on a real sign-in (the guess that a page with no password field means the
+  login worked), `req.uri()` giving the address of the page that sent the message, filling into sites built with
+  React or similar (the fill sets the value the way the browser does and sends `input` and `change`), `ms-settings:defaultapps`
+  and the `reg query` / `xdg-settings` calls, and the Windows keychain with a 32-byte key. Things to look for first: a sign-in
+  field that shows no list although a login is saved; the list in the wrong place on a zoomed page; a "Save password?"
+  box that never appears, or appears after a failed login
 - Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
   bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)
 - Ctrl+Tab: pages tell the browser about the key through a small script. A web view may keep Ctrl+Tab for itself on
