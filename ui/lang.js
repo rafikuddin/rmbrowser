@@ -2,8 +2,9 @@
 //  1. navigator.language(s) say the preferred languages, when the person changed the list.
 //  2. With spell check off, text fields are marked "do not spell check" when they get focus.
 //  3. With Google Translate on, the page looks at its own language once and tells the browser (a short message with the
-//     lang tag and the script most of its text is in). The browser decides what to do; it never sends the page anywhere
-//     by itself unless the language is on the "always translate" list.
+//     lang tag and the script most of its text is in). The text of the page stays in the page: the browser decides
+//     what to do, and ui/pagetr.js only sends text once a translation was asked for (or the language is on the
+//     "always translate" list).
 // window.__RM_LANG is set by the browser just before this script: { langs: [..] | null, spell: bool, tr: bool }.
 (function () {
   'use strict';

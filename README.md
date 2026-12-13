@@ -179,10 +179,12 @@ src/dialogs.rs   Downloads: the folder window (Change) and the Save As window, f
 src/passwords.rs password manager rules: which sites hold logins, matching, cleaning, the vault file layout (standard library only)
 src/vault.rs     the encrypted file of passwords and addresses, and its key in the system keychain
 src/defaultbrowser.rs  Default browser: ask the system, take you to where it is set (standard library only)
-src/translate.rs languages: the list, preferred-language rules, the Google Translate address, when to offer (standard library only)
+src/translate.rs languages: the list, preferred-language rules, when to offer, the Google Translate requests and answers, the
+                 state of a tab (standard library only, so it is tested on its own)
 ui/lang.js       runs in every tab: navigator.language(s), spell check off, looks at the page language for the translate offer
+ui/pagetr.js     runs in every tab: translates the text of the page in place when the browser asks (and puts it back)
 ui/autofill.js   runs in every tab: finds login and address fields, reports a sent login, fills when the browser asks
-ui/pwpopup.html  the browser's own list of suggestions, its "Save password?" box and its "Translate this page?" box
+ui/pwpopup.html  the browser's own list of suggestions, its "Save password?" box and its translate box (like Chrome's)
 ui/blocklist.txt the list of ad and tracker hosts (shared with the Android app)
 assets/          logo files (see below)
 build.rs         Windows icon for the .exe
@@ -294,21 +296,38 @@ typing "Bengali" finds Bangla), move up, move down and remove (the last one cann
 pages opened afterwards. The checking itself is the web engine's: WebView2 has no setting for it, so there is no Enhanced
 spell check, no list of spell-check languages and no custom dictionary here.
 
-**Google Translate.**
+**Google Translate** (like Chrome: the page is translated in place, at the same address).
 - With the switch on, the page looks at its own language once after it has loaded: its `lang` tag and the script most of its
   text is in. The tag is not believed when the text is in another script (Bangla letters under `lang="en"`). Only the tag and
-  the script name go to the browser (a message of under 100 bytes); the page text stays in the page.
-- If the language is not yours and not on a list, a small box at the top right asks "Translate this page?" with Translate,
-  Not now, Always translate (language) and Never translate (language). Always and Never put the language on the lists on the
-  settings page, where each list has Add languages and a bin per language.
-- A language on the Always list is translated without asking (not in private tabs; going Back to the page does not translate
-  it again for two minutes).
-- **Menu, Translate page** translates the page on show whenever it can be (also in a private tab, since you asked).
-- *How:* the tab is sent to the same page on Google Translate's own address (`example.com` becomes
-  `example-com.translate.goog`, with `_x_tr_sl=auto&_x_tr_tl=..` in the query). **Google sees the page's address, and the page
-  is fetched and shown through Google.** The settings card says so. There is no "Show original" button: press Back.
-- Not offered or translated: addresses with a port or a user name, local network names (`.local`, `.lan`, ...), IP addresses,
-  the browser's own pages, and pages that are already translations.
+  the script name go to the browser (a message of under 100 bytes); the page text stays in the page until you translate.
+- If the language is not yours and not on a list, a Chrome-style box opens under the toolbar and a **translate button**
+  appears in the address bar (left of the star). The box has two tabs (the page's language and the language it is shown in),
+  a three-dot menu (Always translate, Never translate, Language settings), "Choose Language to Translate to" (a list), a
+  Translate / Show original / Try again button and the footer "Google Translate". The button is plain while the page can be
+  translated, pulses while it is being translated, and is highlighted once it is. Click it to open the box again.
+  An offer that appears by itself does not take the keyboard; one you open does.
+- A language on the Always list is translated without asking (not in private tabs). Always and Never put the language on the
+  lists on the settings page and switch on and off in the box (a tick shows when it is on).
+- **Menu, Translate page** (or the button) opens the box for the page on show. In a private tab nothing is translated by
+  itself, but you can translate by hand.
+- *How:* `ui/pagetr.js` collects the text nodes of the page (and the `title`, `placeholder`, `alt` and `aria-label` values and
+  the page title) and sends them to the browser in batches of about 3 KB. The browser asks Google Translate on a worker thread
+  and gives the answers back, and the script sets them with `nodeValue` or `setAttribute`: **nothing is written as HTML**.
+  The original of everything changed is kept, so Show original puts the page back exactly. Text that appears later (single page
+  sites, endless scrolling) is translated too, through a MutationObserver, including open shadow roots. Code, `pre`,
+  `textarea`, scripts, styles, `svg`, `translate="no"`, `.notranslate`, editable text and text with no letters are left alone.
+  **Google sees the text of the page** (not the cookies or anything you type), and the settings card and the box say so.
+- *The address used:* `https://translate.googleapis.com/translate_a/single?client=gtx&sl=..&tl=..&dt=t&q=..`, the free address
+  the Google Translate page uses. It has no key and no promise: Google may limit it (the box then says so and the page stays as
+  it was) or change it. The lines of a batch go in one request, joined by line breaks, and the answer is split the same way; if
+  it does not line up, each line is asked for on its own. All of this is in `src/translate.rs` (`request_url`, `parse_single`,
+  `align`, `translate_batch`), which is tested on its own with a pretend Google.
+- *Limits:* one translation sends at most 600,000 characters (what appears later counts too); after that the page keeps what is
+  translated and the box says part of it was left as it is. Batches the script makes are checked (lines, size) before anything
+  is sent, a batch is only taken while a translation is going on for that tab and that page, and answers for an older page or
+  an older translation are dropped.
+- Not translated: addresses with a user name, local network names (`.local`, `.lan`, ...), IP addresses and the browser's own
+  pages (the box then says why). A port is fine.
 - The target and the Always and Never lists are saved with the other settings (and so backed up and restored with them).
 
 ## Downloads
@@ -643,20 +662,30 @@ shape depends on the `wry` / `tao` version:
   and the `reg query` / `xdg-settings` calls, and the Windows keychain with a 32-byte key. Things to look for first: a sign-in
   field that shows no list although a login is saved; the list in the wrong place on a zoomed page; a "Save password?"
   box that never appears, or appears after a failed login
-- Languages, spell check and Google Translate (new). **The Rust is not compiled.** In `browser.rs`, the Windows-only
+- Languages, spell check and Google Translate. **The Rust is not compiled.** In `browser.rs`, the Windows-only
   `with_lang_args` uses `wry::WebViewBuilderExtWindows::with_additional_browser_args` (the trait path and the method name
   came from `wry`'s documentation and were never compiled here); every web view is built through `with_proxy`, so all of them
   get the same options, which WebView2 requires. Never run: whether WebView2 accepts `--lang=` and `--accept-lang=` (if the
   Accept-Language header does not change after a restart, that is the first thing to look at; `navigator.languages` is set by
   a script either way); whether its spell checker works at all in text fields and honours `spellcheck="false"` set on focus;
-  the translate address on a real page (the rule is Google's documented one: dots become hyphens, a hyphen is doubled; the
-  doubling and the `_x_tr_pto=wapp` value could not be tried against Google), including pages that use many hyphens or are
-  already behind a redirect; the "Translate this page?" box on a real window (position, focus, closing) and the 276-pixel
-  height; the main menu's new height (650, was 610) on a small window; and the page-language guess on real pages. Tested:
-  `translate.rs` on its own (519 checks: the list, tags, the preferred list, browser arguments, page language, when to offer,
-  the translate address for good and bad addresses), `ui/lang.js` in Chromium (navigator, spell check, detection for
-  Bangla, English, Japanese, Chinese and Arabic pages, frames, once only), the box, the menu item and the Languages page at
-  normal and phone width, and that the page's language list equals `translate::LANGS`
+  the main menu's height (650, was 610) on a small window; and the page-language guess on real pages.
+- **Translating in place** (new): never run against Google. The address and the answer format (`translate_a/single` with
+  `client=gtx`; the answer is a list whose first element is a list of parts, each with the translated text first) come from
+  other people's documentation and could not be tried here, because this computer cannot reach Google. Things to look at first:
+  does a request get a 200 answer and not a 403 or 429 (the user agent is set in `google_get` in `browser.rs`); do the lines of a
+  batch come back as lines (if not, translation still works but makes one request per line and is slow: look at
+  `translate_batch`); does a long Bangla page translate in a few seconds (a Bangla letter is 9 bytes in an address, so a batch
+  holds about 330 of them); does the in-place script cope with YouTube and similar pages that rewrite their text all the time
+  (it translates changes again from memory, and stops after 300,000 changes). Also never run in a real window: the translate
+  box's position, focus and closing, that `evaluate_script` reaches the page of a tab in the background, and that the page
+  script's first message ("a new page began") arrives before anything else. If `window.ipc` is not there that early the
+  second message (on `DOMContentLoaded`) does the same job. Tested: `translate.rs` on its own (the list, tags, the preferred
+  list, page language, when to offer, the request address, the JSON reader including Google's short form with empty elements,
+  reading answers, putting lines back, the batch with a pretend Google including the one-by-one fallback and failures, and what
+  is known about a tab), `ui/pagetr.js` in Chromium with a pretend browser (text, white space, attributes, skipped elements,
+  nothing written as HTML, order and batch sizes, duplicates, very long text, text that appears later, show original,
+  failing, skipping, shadow roots, odd text, a page of 9,000 pieces in 150 ms), the box (every state, the menu, the list, keyboard
+  and focus, 300 pixels wide), the address-bar button and the settings page.
 - Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
   bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)
 - Ctrl+Tab: pages tell the browser about the key through a small script. A web view may keep Ctrl+Tab for itself on

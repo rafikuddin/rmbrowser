@@ -839,13 +839,13 @@ function secLanguages() {
     `<p class="note">Switching it off applies to pages you open afterwards.</p>`;
   h += `<div class="gl">Google Translate</div><div class="grp">` +
     toggle('tog', 'use_translate', s.use_translate, 'Use Google Translate',
-      'When on, RM Browser offers to translate pages that are not in one of your languages. A page you translate is shown through Google, and its address is sent to Google.') +
+      'When on, RM Browser offers to translate pages that are not in one of your languages. When you translate a page, its text is sent to Google Translate and shown on the page itself.') +
     (s.use_translate
       ? selectKV('trTarget', target, LANGS.filter(l => langIsBase(l[0])), 'Translate into this language') +
         trList('always', 'Automatically translate these languages') +
         trList('never', 'Never offer to translate these languages')
       : '') + `</div>` +
-    (s.use_translate ? `<p class="note">Private tabs are never translated by themselves. To go back to the original page, press Back.</p>` : '');
+    (s.use_translate ? `<p class="note">Private tabs are never translated by themselves. The translate button in the address bar shows the original page again.</p>` : '');
   return h;
 }
 

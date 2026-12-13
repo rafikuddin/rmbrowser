@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <title>Passwords</title>
 <style>
-:root{--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--hover:rgba(27,31,35,.08);--accent:#0b6e5f;--accent-fg:#fff;color-scheme:light dark}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09);--accent:#45c2aa;--accent-fg:#04201a}}
-:root[data-theme="dark"]{--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09);--accent:#45c2aa;--accent-fg:#04201a}
+:root{--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--hover:rgba(27,31,35,.08);--accent:#0b6e5f;--accent-fg:#fff;--sel:rgba(11,110,95,.14);color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09);--accent:#45c2aa;--accent-fg:#04201a;--sel:rgba(69,194,170,.2)}}
+:root[data-theme="dark"]{--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.09);--accent:#45c2aa;--accent-fg:#04201a;--sel:rgba(69,194,170,.2)}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--surface);color:var(--fg);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
 button{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer}
@@ -36,6 +36,33 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .kv.w span{width:112px}
 .nt{padding:2px 14px 4px;color:var(--muted);font-size:12px}
 .lnks{padding:0 6px 6px}
+.box.tr{position:relative}
+.trh{display:flex;align-items:center;gap:6px;padding:10px 8px 6px 12px}
+.tabs{display:flex;gap:2px;flex:1;min-width:0;padding:3px;border-radius:20px;background:var(--hover)}
+.tab{flex:1;min-width:0;padding:5px 10px;border-radius:17px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.tab[aria-selected="true"]{background:var(--sel);color:var(--accent);font-weight:600}
+.ic{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;flex:none}
+.ic:hover{background:var(--hover)}
+.ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ic .dot{fill:currentColor;stroke:none}
+.trb{flex:1;display:flex;flex-direction:column;min-height:0}
+.msg{padding:10px 16px 4px;font-size:15px;font-weight:500}
+.msg.err{color:#c0392b}
+.sub2{padding:0 16px 6px;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.crow{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;margin-top:6px;padding:6px 16px;text-align:left;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.crow:hover{background:var(--hover)}
+.crow svg{width:16px;height:16px;fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.trb .acts{margin-top:auto;padding:8px 14px}
+.bar{height:3px;margin:8px 16px 2px;background:var(--hover);border-radius:2px;overflow:hidden;position:relative}
+.bar i{position:absolute;top:0;bottom:0;left:-35%;width:35%;background:var(--accent);animation:slide 1.1s ease-in-out infinite}
+@keyframes slide{to{left:100%}}
+@media (prefers-reduced-motion:reduce){.bar i{animation:none;left:0;width:100%;opacity:.5}}
+.pop{position:absolute;top:46px;right:8px;width:248px;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.22);z-index:5}
+.pi{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 10px;border-radius:6px;text-align:left}
+.pi:hover{background:var(--hover)}
+.pi .ck{width:16px;flex:none;color:var(--accent);text-align:center}
+.trf{padding:7px 16px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}
+.lh{display:flex;align-items:center;gap:6px;padding:8px 10px;font-weight:600}
 </style>
 </head>
 <body>
@@ -85,32 +112,145 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
     save.focus();
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') post({ cmd: 'closeMenu' }); });
   } else if (P.mode === 'tr') {
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', 'Translate this page');
-    box.appendChild(head(GLOBE, 'Translate this page?'));
-    [['Page language', P.lang], ['Translate into', P.target]].forEach(function (kv) {
-      var r = el('div', 'kv w');
-      r.appendChild(el('span', '', kv[0]));
-      r.appendChild(el('b', '', kv[1]));
-      box.appendChild(r);
+    // The translate box, laid out like Chrome's: the page's language and the language it is shown in are two tabs;
+    // the three dots hold "always" and "never"; "Choose language" opens the list. The browser sends the state
+    // again (window.__setPW) while it changes: translating -> translated.
+    var CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+    var BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
+    var DOTS = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle class="dot" cx="12" cy="5" r="1.5"/><circle class="dot" cx="12" cy="12" r="1.5"/><circle class="dot" cx="12" cy="19" r="1.5"/></svg>';
+    var XX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    var view = 'main', menuOpen = false, firstFocus = !!P.focus;
+    var icon = function (svg, label, key, fn) {
+      var b = el('button', 'ic');
+      b.type = 'button'; b.innerHTML = svg; b.title = label; b.dataset.k = key;
+      b.setAttribute('aria-label', label);
+      b.onclick = fn;
+      return b;
+    };
+    var tabBtn = function (label, selected, key, fn) {
+      var b = el('button', 'tab', label);
+      b.type = 'button'; b.dataset.k = key;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', selected ? 'true' : 'false');
+      b.onclick = fn;
+      return b;
+    };
+    var item = function (label, on, fn) {
+      var b = el('button', 'pi');
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.appendChild(el('span', 'ck', on ? '✓' : ''));
+      b.appendChild(el('span', '', label));
+      b.onclick = fn;
+      return b;
+    };
+    var trRender = function () {
+      var kept = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null;
+      box.textContent = '';
+      box.className = 'box tr';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-label', 'Translate this page');
+      var busy = P.phase === 'busy', done = P.phase === 'done', failed = P.phase === 'err';
+      var translated = busy || done;
+      var primary = null;
+      var target = P.targetName || 'English';
+      if (view === 'langs') {
+        var lh = el('div', 'lh');
+        lh.appendChild(icon(BACK, 'Back', 'back', function () { view = 'main'; trRender(); }));
+        lh.appendChild(el('span', '', 'Translate to'));
+        box.appendChild(lh);
+        var list = el('div', 'list');
+        list.setAttribute('role', 'listbox');
+        var cur = null;
+        (P.targets || []).forEach(function (t) {
+          var b = el('button', 'pi');
+          b.type = 'button';
+          b.setAttribute('role', 'option');
+          b.setAttribute('aria-selected', t[0] === P.target ? 'true' : 'false');
+          b.dataset.k = 'l-' + t[0];
+          b.appendChild(el('span', 'ck', t[0] === P.target ? '✓' : ''));
+          b.appendChild(el('span', '', t[1]));
+          b.onclick = function () { view = 'main'; post({ cmd: 'trPick', code: t[0] }); trRender(); };
+          if (t[0] === P.target) cur = b;
+          list.appendChild(b);
+        });
+        box.appendChild(list);
+        if (cur) cur.scrollIntoView({ block: 'center' });
+      } else {
+        var hd = el('div', 'trh');
+        var tabs = el('div', 'tabs');
+        tabs.setAttribute('role', 'tablist');
+        tabs.appendChild(tabBtn(P.langName || 'Original', !translated, 'src', function () { if (translated) post({ cmd: 'trOrig' }); }));
+        tabs.appendChild(tabBtn(target, translated, 'tgt', function () { if (!translated) post({ cmd: 'trGo' }); }));
+        hd.appendChild(tabs);
+        var dots = icon(DOTS, 'More options', 'dots', function () { menuOpen = !menuOpen; trRender(); });
+        dots.setAttribute('aria-haspopup', 'menu');
+        dots.setAttribute('aria-expanded', menuOpen ? 'true' : 'false');
+        hd.appendChild(dots);
+        hd.appendChild(icon(XX, 'Close', 'close', function () { post({ cmd: 'closeMenu' }); }));
+        box.appendChild(hd);
+
+        var body = el('div', 'trb');
+        var m = el('div', failed ? 'msg err' : 'msg', busy ? 'Translating…' : done ? 'Translated to ' + target + '.' : failed ? 'Couldn’t translate this page.' : 'Translate this page to ' + target + '?');
+        m.setAttribute('role', 'status');
+        body.appendChild(m);
+        if (busy) { var bar = el('div', 'bar'); bar.appendChild(el('i')); body.appendChild(bar); }
+        if (failed && P.err) body.appendChild(el('div', 'sub2', P.err));
+        if (done && P.limited) body.appendChild(el('div', 'sub2', 'This page has a lot of text, so part of it was left as it is.'));
+        var cr = el('button', 'crow');
+        cr.type = 'button'; cr.dataset.k = 'choose';
+        cr.appendChild(el('span', '', 'Choose Language to Translate to'));
+        cr.insertAdjacentHTML('beforeend', CHEV);
+        cr.onclick = function () { view = 'langs'; menuOpen = false; trRender(); };
+        body.appendChild(cr);
+        var acts = el('div', 'acts');
+        if (translated) {
+          var so = el('button', 'btn', 'Show original');
+          so.type = 'button'; so.dataset.k = 'orig';
+          so.onclick = function () { post({ cmd: 'trOrig' }); };
+          acts.appendChild(so);
+          primary = so;
+        } else {
+          var go = el('button', 'btn pri', failed ? 'Try again' : 'Translate');
+          go.type = 'button'; go.dataset.k = 'go';
+          go.onclick = function () { post({ cmd: 'trGo' }); };
+          acts.appendChild(go);
+          primary = go;
+        }
+        body.appendChild(acts);
+        if (!translated) body.appendChild(el('div', 'sub2', 'Translating sends the text of this page to Google.'));
+        box.appendChild(body);
+        if (menuOpen) {
+          var pop = el('div', 'pop');
+          pop.setAttribute('role', 'menu');
+          if (P.lang) {
+            pop.appendChild(item('Always translate ' + P.langName, P.always, function () { menuOpen = false; post({ cmd: 'trAlways' }); trRender(); }));
+            pop.appendChild(item('Never translate ' + P.langName, P.never, function () { menuOpen = false; post({ cmd: 'trNever' }); trRender(); }));
+          }
+          pop.appendChild(item('Language settings', false, function () { post({ cmd: 'trSettings' }); }));
+          box.appendChild(pop);
+        }
+      }
+      box.appendChild(el('div', 'trf', 'Google Translate'));
+      var back = kept ? box.querySelector('[data-k="' + kept.replace(/"/g, '') + '"]') : null;
+      if (back) back.focus();
+      else if (firstFocus && primary) { primary.focus(); firstFocus = false; }
+    };
+    window.__setPW = function (d) {
+      P = Object.assign({}, P, d || {});
+      P.focus = false;
+      trRender();
+    };
+    box.addEventListener('click', function (e) {
+      if (menuOpen && !e.target.closest('.pop') && !e.target.closest('[data-k="dots"]')) { menuOpen = false; trRender(); }
     });
-    box.appendChild(el('div', 'nt', 'Google translates the page. Its address is sent to Google.'));
-    var tacts = el('div', 'acts');
-    var go = el('button', 'btn pri', 'Translate');
-    go.onclick = function () { post({ cmd: 'trGo' }); };
-    var no = el('button', 'btn txt', 'Not now');
-    no.onclick = function () { post({ cmd: 'closeMenu' }); };
-    tacts.appendChild(go); tacts.appendChild(no);
-    box.appendChild(tacts);
-    var lk = el('div', 'lnks');
-    var al = el('button', 'lnk', 'Always translate ' + P.lang);
-    al.onclick = function () { post({ cmd: 'trAlways' }); };
-    var nv = el('button', 'lnk', 'Never translate ' + P.lang);
-    nv.onclick = function () { post({ cmd: 'trNever' }); };
-    lk.appendChild(al); lk.appendChild(nv);
-    box.appendChild(lk);
-    go.focus();
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') post({ cmd: 'closeMenu' }); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (menuOpen) { menuOpen = false; trRender(); }
+      else if (view === 'langs') { view = 'main'; trRender(); }
+      else post({ cmd: 'closeMenu' });
+    });
+    trRender();
   } else {
     var addr = P.kind === 'addr';
     box.setAttribute('role', 'listbox');

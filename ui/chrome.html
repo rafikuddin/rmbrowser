@@ -30,6 +30,13 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .ib.plus,.ib.ts{width:30px;height:30px;margin-bottom:2px}
 .ib.upd::after{content:"";position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;background:var(--accent);border:2px solid var(--surface)}
 .ib.on svg{fill:var(--accent);stroke:var(--accent)}
+#trBtn svg{fill:none;stroke:currentColor}
+#trBtn.done svg,#trBtn.busy svg{stroke:var(--accent)}
+#trBtn.done{background:var(--hover)}
+#trBtn.busy svg{animation:trpulse 1.2s ease-in-out infinite}
+#trBtn.err svg{stroke:#c0392b}
+@keyframes trpulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){#trBtn.busy svg{animation:none}}
 .addr{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:36px;margin:0 4px;padding:0 4px 0 12px;border:1px solid transparent;border-radius:18px;background:var(--bg)}
 .addr:focus-within{border-color:var(--accent);background:var(--surface)}
 .addr input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:14px;user-select:text}
@@ -92,6 +99,7 @@ body.fl:not(.mx) .rz{display:block}
       <form class="addr" id="form" autocomplete="off">
         <svg viewBox="0 0 24 24" id="lock"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
         <input id="addr" aria-label="Address or search" spellcheck="false" placeholder="Search or enter address">
+        <button type="button" class="ib" data-c="translate" id="trBtn" aria-label="Translate this page" title="Translate this page" hidden><svg viewBox="0 0 24 24"><path d="M3.5 6h9M8 4v2M5 6c.6 3 2.7 5.4 5.8 6.8M11.5 6c-.6 3-2.7 5.4-5.8 6.8M12.5 20l4-10 4 10M13.8 17h5.4"/></svg></button>
         <button type="button" class="ib" data-c="star" id="star" aria-label="Bookmark this page"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg></button>
       </form>
       <button class="ib" data-c="sync" id="sync" aria-label="Backup and Sync"><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.2A4.5 4.5 0 0117 18z"/><path id="syncOk" d="M9.5 13l2 2 3.5-3.5"/></svg></button>
@@ -152,6 +160,11 @@ window.__state = s => {
   if (document.activeElement !== $('#addr')) $('#addr').value = act.url === 'about:newtab' ? '' : act.url;
   $('#star').classList.toggle('on', s.starred);
   $('#star').hidden = s.internal;
+  const tr = s.internal ? '' : (act.tr || '');
+  const tb = $('#trBtn');
+  tb.hidden = !tr;
+  tb.className = 'ib' + (tr ? ' ' + tr : '');
+  tb.title = { busy: 'Translating this page…', done: 'This page is translated', err: 'This page could not be translated' }[tr] || 'Translate this page';
   $('#syncOk').style.display = s.sync ? '' : 'none';
   $('#sync').title = s.sync ? 'Backup is on' : 'Backup is off';
   $('#menuBtn').classList.toggle('upd', !!s.update);

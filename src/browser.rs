@@ -37,6 +37,7 @@ const ADDONS_JS: &str = include_str!("../ui/addons.js");
 /// Finds login and address fields in every page and fills them when the browser asks. See ui/autofill.js.
 const AUTOFILL_JS: &str = include_str!("../ui/autofill.js");
 const LANG_JS: &str = include_str!("../ui/lang.js");
+const PAGETR_JS: &str = include_str!("../ui/pagetr.js");
 /// The browser's own list of suggestions and its "save this password?" box (drawn outside the page).
 const PWPOPUP_HTML: &str = include_str!("../ui/pwpopup.html");
 
@@ -93,12 +94,9 @@ struct PendingPw {
     shown: bool,
 }
 
-/// A page in another language, waiting for the answer to "translate this page?".
+/// The tab the open translate box (the one under the address bar's translate button) is about.
 struct PendingTr {
     tab: u32,
-    url: String,
-    /// The language of the page (a code like "bn").
-    lang: String,
 }
 
 /// What the open list of suggestions is for.
@@ -176,12 +174,43 @@ pub enum CloudMsg {
         status: defaultbrowser::Status,
         msg: Option<String>,
     },
+    /// Google Translate answered for a batch of text of a page (tab, which translation, which batch).
+    Translated {
+        tab: u32,
+        run: u32,
+        id: u32,
+        out: Vec<String>,
+    },
+    /// Google Translate could not be asked, or its answer could not be used.
+    TranslateFailed {
+        tab: u32,
+        run: u32,
+        error: String,
+    },
 }
 
 /// What the download handler of every tab needs to know. It runs inside a web view callback, so it reads a copy.
 struct DlPrefs {
     dir: String,
     ask: bool,
+}
+
+/// Asks Google Translate for an address made by translate::request_url. The error is a sentence for the person.
+/// (The free address the translate button of the Google Translate page itself uses; it has no key and no promise.)
+fn google_get(url: &str) -> Result<String, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(8))
+        .timeout(Duration::from_secs(15))
+        .user_agent("Mozilla/5.0 (compatible; RMBrowser)")
+        .build();
+    match agent.get(url).call() {
+        Ok(r) => r.into_string().map_err(|_| "Google Translate sent an answer that could not be read.".to_string()),
+        Err(ureq::Error::Status(429, _)) | Err(ureq::Error::Status(503, _)) => {
+            Err("Google is limiting translation for now. Try again in a little while.".to_string())
+        }
+        Err(ureq::Error::Status(code, _)) => Err(format!("Google Translate said no (error {code}).")),
+        Err(_) => Err("Could not reach Google Translate. Check the connection.".to_string()),
+    }
 }
 
 /// The folder downloads go to: the chosen one if it can be used, otherwise the system Downloads folder.
@@ -321,6 +350,8 @@ struct Tab {
     baked: u32,
     /// What the add-ons blocked on the current page, as the page last reported it.
     blocked: u32,
+    /// The language of the page and whether it is translated (see translate::TabTr).
+    tr: translate::TabTr,
 }
 
 // Fields drop in this order: web views first, then the window they live in.
@@ -367,8 +398,6 @@ pub struct Browser {
     vault_err: Option<String>,
     pending_pw: Option<PendingPw>,
     pending_tr: Option<PendingTr>,
-    /// The page of a tab that was translated by itself a moment ago (so that going back to it does not translate it again).
-    tr_auto: Option<(u32, String, Instant)>,
     /// The web view start-up options for the languages this run was started with (see translate::browser_args).
     lang_boot: Option<String>,
     fill_ctx: Option<FillCtx>,
@@ -479,7 +508,6 @@ impl Browser {
             vault_err: None,
             pending_pw: None,
             pending_tr: None,
-            tr_auto: None,
             lang_boot,
             fill_ctx: None,
             fill_box: (0.0, 0.0, 300.0, 120.0),
@@ -617,7 +645,8 @@ impl Browser {
                 .map(|t| {
                     json!({
                         "id": t.id, "title": t.title, "url": display(&t.url),
-                        "private": t.private, "active": t.id == self.active
+                        "private": t.private, "active": t.id == self.active,
+                        "tr": t.tr.button()
                     })
                 })
                 .collect(),
@@ -726,7 +755,17 @@ impl Browser {
         let zoom = self.state.settings.page_zoom as f64 / 100.0;
         let view = self.build_view(id, url.clone(), private, rect(x, y, cw, ch), zoom);
         let baked = self.addons_gen;
-        self.tabs.push(Tab { id, view, url, title: String::new(), private, zoom, baked, blocked: 0 });
+        self.tabs.push(Tab {
+            id,
+            view,
+            url,
+            title: String::new(),
+            private,
+            zoom,
+            baked,
+            blocked: 0,
+            tr: translate::TabTr::default(),
+        });
         self.select(id);
         id
     }
@@ -739,7 +778,17 @@ impl Browser {
         let zoom = self.state.settings.page_zoom as f64 / 100.0;
         let view = self.build_view(id, url.clone(), false, rect(x, y, cw, ch), zoom);
         let baked = self.addons_gen;
-        self.tabs.push(Tab { id, view, url, title: String::new(), private: false, zoom, baked, blocked: 0 });
+        self.tabs.push(Tab {
+            id,
+            view,
+            url,
+            title: String::new(),
+            private: false,
+            zoom,
+            baked,
+            blocked: 0,
+            tr: translate::TabTr::default(),
+        });
         // layout() hides every tab that is not the active one.
         self.layout();
         self.push_chrome();
@@ -820,8 +869,13 @@ impl Browser {
                         body if body.starts_with(passwords::WEB_PREFIX) && body.len() < 4096 => {
                             let _ = p_ipc.send_event(UserEvent::WebPw(id, req.uri().to_string(), body.to_string()));
                         }
-                        // Which language the page is in: what is done with it is decided by on_web_tr.
-                        body if body.starts_with(translate::WEB_PREFIX) && body.len() < 400 => {
+                        // Which language the page is in, what it is doing, and the text it wants translated: what is
+                        // done with it is decided by on_web_tr, which also checks which page sent it.
+                        body if ((body.starts_with(translate::WEB_PREFIX)
+                            || body.starts_with(translate::STATUS_PREFIX))
+                            && body.len() < 400)
+                            || (body.starts_with(translate::TEXT_PREFIX) && body.len() < translate::MAX_MESSAGE) =>
+                        {
                             let _ = p_ipc.send_event(UserEvent::WebTr(id, req.uri().to_string(), body.to_string()));
                         }
                         _ => {}
@@ -831,6 +885,7 @@ impl Browser {
             .with_initialization_script(PAGE_JS)
             .with_initialization_script(addons.as_str())
             .with_initialization_script(lang.as_str())
+            .with_initialization_script(PAGETR_JS)
             .with_initialization_script(AUTOFILL_JS)
             .with_document_title_changed_handler(move |t| {
                 let _ = p_title.send_event(UserEvent::Title(id, t));
@@ -894,6 +949,10 @@ impl Browser {
         t.url = url;
         t.baked = baked;
         t.blocked = 0;
+        // A new web view shows a new page. The number keeps going up so that answers for the old one are dropped.
+        let run = t.tr.run.wrapping_add(1);
+        t.tr = translate::TabTr::default();
+        t.tr.run = run;
     }
 
     /// True when the tab's web view was made before the last change to the add-on settings.
@@ -1327,6 +1386,19 @@ impl Browser {
             "forward" => self.run_js("history.forward()"),
             "reload" => self.run_js("location.reload()"),
             "star" => self.toggle_star(),
+            "translate" => {
+                // The press that came just before this click already closed the box; do not open it again.
+                let just_closed = self
+                    .menu_closed
+                    .map(|(t, k)| k == MenuKind::Translate && t.elapsed().as_millis() < 300)
+                    .unwrap_or(false);
+                if just_closed {
+                } else if self.menu.is_some() {
+                    self.menu = None;
+                } else {
+                    self.translate_active();
+                }
+            }
             "home" => self.go_home(),
             "sync" => self.open_internal("settings#backup"),
             "menu" => self.toggle_popup(MenuKind::Main),
@@ -1431,9 +1503,23 @@ impl Browser {
             "pwFill" => self.do_fill(v["id"].as_u64().unwrap_or(0) as u32),
             "pwSave" => self.pw_save(),
             "pwNever" => self.pw_never(),
-            "trGo" => self.tr_answer(false, false),
-            "trAlways" => self.tr_answer(true, false),
-            "trNever" => self.tr_answer(false, true),
+            "trGo" => self.tr_box_go(None),
+            "trPick" => {
+                let code = v["code"].as_str().unwrap_or("").to_string();
+                self.tr_box_go(Some(code));
+            }
+            "trOrig" => {
+                if let Some(tab) = self.pending_tr.as_ref().map(|p| p.tab) {
+                    self.restore_translation(tab);
+                }
+            }
+            "trAlways" => self.tr_box_list(true),
+            "trNever" => self.tr_box_list(false),
+            "trSettings" => {
+                self.menu = None;
+                self.pending_tr = None;
+                self.open_internal("settings#languages");
+            }
             "pwManage" => {
                 let addr = v["kind"].as_str() == Some("addr");
                 self.menu = None;
@@ -1897,8 +1983,55 @@ impl Browser {
 
     // ------------------------------------------------------------ languages and translating
 
-    /// The page script looked at the language of a page. Decides between: nothing, asking, translating by itself.
+    /// What the page script of a tab sends: "rmtr:" (the language of the page), "rmts:" (a new page began; nothing
+    /// left to send) and "rmtx:" (text to translate). The address comes from the web view, not from the message:
+    /// only the page that is shown in the tab speaks for it.
     fn on_web_tr(&mut self, tab: u32, uri: &str, body: &str) {
+        let Some(origin) = translate::origin_of(uri) else { return };
+        let Some(tab_url) = self.tabs.iter().find(|t| t.id == tab).map(|t| t.url.clone()) else { return };
+        if translate::origin_of(&tab_url).as_deref() != Some(origin.as_str()) {
+            return;
+        }
+        if let Some(j) = body.strip_prefix(translate::STATUS_PREFIX) {
+            self.on_tr_status(tab, j);
+        } else if let Some(j) = body.strip_prefix(translate::TEXT_PREFIX) {
+            self.on_tr_text(tab, j);
+        } else if let Some(j) = body.strip_prefix(translate::WEB_PREFIX) {
+            self.on_tr_language(tab, j);
+        }
+    }
+
+    /// "A new page began" or "all the text found so far is translated".
+    fn on_tr_status(&mut self, tab: u32, json_text: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(json_text) else { return };
+        let Some(pid) = v["pid"].as_str().and_then(translate::clean_pid) else { return };
+        let run = v["run"].as_u64().unwrap_or(0) as u32;
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        match v["s"].as_str().unwrap_or("") {
+            "fresh" => {
+                if t.tr.fresh(&pid) {
+                    // What a box said was about the page that is gone.
+                    if self.menu.is_some()
+                        && self.menu_kind == MenuKind::Translate
+                        && self.pending_tr.as_ref().map(|p| p.tab) == Some(tab)
+                    {
+                        self.menu = None;
+                        self.pending_tr = None;
+                    }
+                    self.push_chrome();
+                }
+            }
+            "idle" => {
+                if t.tr.finished(&pid, run) {
+                    self.tr_refresh(tab);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The page script looked at the language of the page. Decides between: nothing, asking, translating by itself.
+    fn on_tr_language(&mut self, tab: u32, json_text: &str) {
         let (on, langs, chosen, always, never) = {
             let s = &self.state.settings;
             (
@@ -1912,90 +2045,238 @@ impl Browser {
         if !on {
             return;
         }
-        let Some(origin) = translate::origin_of(uri) else { return };
-        let Some((tab_url, private)) = self.tabs.iter().find(|t| t.id == tab).map(|t| (t.url.clone(), t.private))
-        else {
-            return;
-        };
-        // The address comes from the web view, not from the message: only the page on show speaks for itself.
-        if translate::origin_of(&tab_url).as_deref() != Some(origin.as_str()) {
-            return;
-        }
-        // A private tab sends nothing to Google by itself, and a tab in the background is not interrupted.
-        if private || tab != self.active || !translate::can_translate(&tab_url) {
-            return;
-        }
-        let Some(json_text) = body.strip_prefix(translate::WEB_PREFIX) else { return };
         let Ok(v) = serde_json::from_str::<Value>(json_text) else { return };
         let Some(lang) = translate::page_language(v["tag"].as_str().unwrap_or(""), v["script"].as_str().unwrap_or(""))
         else {
             return;
         };
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        // A page that is being translated (or was, or failed) is not looked at again: its lang tag is the target now.
+        if t.tr.phase != translate::Phase::Idle {
+            return;
+        }
+        t.tr.lang = lang.clone();
+        let (url, private) = (t.url.clone(), t.private);
+        // A private tab sends nothing to Google by itself, and a tab in the background is not interrupted.
+        if private || tab != self.active || !translate::can_translate(&url) {
+            return;
+        }
         let target = translate::target(&chosen, &langs);
         match translate::decide(&lang, &langs, &target, &always, &never) {
             translate::Action::Nothing => {}
-            translate::Action::Auto => {
-                // Back from the translation to this page: it is not translated again at once.
-                if let Some((t, u, at)) = &self.tr_auto {
-                    if *t == tab && *u == tab_url && at.elapsed() < Duration::from_secs(120) {
-                        return;
-                    }
-                }
-                self.tr_auto = Some((tab, tab_url.clone(), Instant::now()));
-                self.translate_tab(tab, &tab_url, &target);
-            }
+            translate::Action::Auto => self.start_translation(tab, &target),
             translate::Action::Offer => {
-                if self.menu.is_some() {
-                    return;
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
+                    t.tr.offered = true;
+                    t.tr.target = target;
                 }
-                self.pending_tr = Some(PendingTr { tab, url: tab_url, lang: lang.clone() });
-                let data = json!({ "mode": "tr", "lang": translate::name(&lang), "target": translate::name(&target) });
-                self.open_pw_popup(MenuKind::Translate, data);
+                self.push_chrome();
+                if self.menu.is_none() {
+                    self.open_tr_box(tab, false);
+                }
             }
         }
     }
 
-    /// Shows the page of a tab translated by Google Translate (the address of the translation replaces the page).
-    fn translate_tab(&mut self, tab: u32, url: &str, target: &str) {
-        if let Some(go) = translate::translate_url(url, target, target) {
-            self.load_in(tab, go);
-            self.push_chrome();
+    /// A batch of text of the page. It is only taken while a translation is going on (the person asked for it, or
+    /// the language is on the "always" list), and only as much as the page's budget allows.
+    fn on_tr_text(&mut self, tab: u32, json_text: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(json_text) else { return };
+        let Some(pid) = v["pid"].as_str().and_then(translate::clean_pid) else { return };
+        let run = v["run"].as_u64().unwrap_or(0) as u32;
+        let id = v["id"].as_u64().unwrap_or(0) as u32;
+        let Some(list) = v["q"].as_array() else { return };
+        let lines: Vec<String> = list.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+        if lines.len() != list.len() {
+            return;
+        }
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        t.tr.adopt(&pid);
+        if !t.tr.accepts(&pid, run) {
+            return;
+        }
+        if translate::check_batch(&lines).is_err() {
+            self.tr_fail(tab, run, "This page sent text that cannot be translated.");
+            return;
+        }
+        if !t.tr.spend(translate::batch_chars(&lines)) {
+            // Too much text on this page: what is translated stays, and no more is sent.
+            let _ = t.view.evaluate_script(&format!("window.__rmTr&&window.__rmTr.skip({run})"));
+            self.tr_refresh(tab);
+            return;
+        }
+        let source = translate::source_code(&t.tr.lang);
+        let target = translate::google_code(&t.tr.target).unwrap_or_else(|| "en".to_string());
+        self.spawn_cloud(tab, move || {
+            let deadline = Instant::now() + Duration::from_secs(25);
+            let mut get = |url: &str| google_get(url);
+            Ok(match translate::translate_batch(&lines, &source, &target, &mut get, deadline) {
+                Ok(out) => CloudMsg::Translated { tab, run, id, out },
+                Err(error) => CloudMsg::TranslateFailed { tab, run, error },
+            })
+        });
+    }
+
+    /// Translates the page of a tab into `target` (a language code), in place.
+    fn start_translation(&mut self, tab: u32, target: &str) {
+        let Some(i) = self.tabs.iter().position(|t| t.id == tab) else { return };
+        let to = translate::clean_code(target).map(|c| translate::base(&c)).unwrap_or_else(|| "en".to_string());
+        if !translate::can_translate(&self.tabs[i].url) {
+            let t = &mut self.tabs[i];
+            t.tr.offered = true;
+            t.tr.target = to;
+            t.tr.phase = translate::Phase::Failed;
+            t.tr.error =
+                "Only pages on the public web can be translated. The text of this one would be sent to Google.".into();
+            self.tr_refresh(tab);
+            return;
+        }
+        let run = self.tabs[i].tr.start(&to);
+        let arg = serde_json::to_string(&to).unwrap_or_else(|_| "\"en\"".to_string());
+        let _ = self.tabs[i].view.evaluate_script(&format!("window.__rmTr&&window.__rmTr.start({run},{arg})"));
+        self.tr_refresh(tab);
+    }
+
+    /// Shows the page of a tab as it was (the original text is kept by the page).
+    fn restore_translation(&mut self, tab: u32) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        let run = t.tr.restore();
+        let _ = t.view.evaluate_script(&format!("window.__rmTr&&window.__rmTr.restore({run})"));
+        self.tr_refresh(tab);
+    }
+
+    /// Translating did not work: the page goes back to the way it was and the box says why.
+    fn tr_fail(&mut self, tab: u32, run: u32, msg: &str) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        if t.tr.failed(run, msg) {
+            let _ = t.view.evaluate_script(&format!("window.__rmTr&&window.__rmTr.fail({run})"));
+            self.tr_refresh(tab);
         }
     }
 
-    /// "Translate page" in the menu.
+    /// The address bar's button and, when it is open, the translate box show what the tab's state is now.
+    fn tr_refresh(&mut self, tab: u32) {
+        self.push_chrome();
+        if self.menu_kind == MenuKind::Translate && self.pending_tr.as_ref().map(|p| p.tab) == Some(tab) {
+            let data = self.tr_box_data(tab, false, false);
+            if let Some(m) = self.menu.as_ref() {
+                let _ = m.evaluate_script(&format!("window.__setPW&&window.__setPW({data})"));
+            }
+        }
+    }
+
+    /// What the translate box shows. `with_targets` adds the list of languages (the box keeps it between updates).
+    fn tr_box_data(&self, tab: u32, focus: bool, with_targets: bool) -> Value {
+        let s = &self.state.settings;
+        let (tr, private) = match self.tabs.iter().find(|t| t.id == tab) {
+            Some(t) => (t.tr.clone(), t.private),
+            None => (translate::TabTr::default(), false),
+        };
+        let target =
+            if tr.target.is_empty() { translate::target(&s.translate_target, &s.languages) } else { tr.target.clone() };
+        let base = translate::base(&tr.lang);
+        let on = |list: &Vec<String>| !base.is_empty() && list.iter().any(|c| translate::base(c) == base);
+        let phase = match tr.phase {
+            translate::Phase::Idle => "offer",
+            translate::Phase::Working => "busy",
+            translate::Phase::Done => "done",
+            translate::Phase::Failed => "err",
+        };
+        let lang_name = if tr.lang.is_empty() { String::new() } else { translate::name(&tr.lang) };
+        let mut v = json!({
+            "mode": "tr",
+            "phase": phase,
+            "lang": tr.lang,
+            "langName": lang_name,
+            "target": target,
+            "targetName": translate::name(&target),
+            "always": on(&s.translate_always),
+            "never": on(&s.translate_never),
+            "err": tr.error,
+            "limited": tr.limited,
+            "private": private,
+            "focus": focus,
+        });
+        if with_targets {
+            let list: Vec<Value> = translate::targets().iter().map(|(c, n)| json!([c, n])).collect();
+            v["targets"] = Value::Array(list);
+        }
+        v
+    }
+
+    /// Opens the translate box for a tab. `focus` is true when the person opened it.
+    fn open_tr_box(&mut self, tab: u32, focus: bool) {
+        if self.menu.is_some() {
+            return;
+        }
+        self.pending_tr = Some(PendingTr { tab });
+        let data = self.tr_box_data(tab, focus, true);
+        self.open_pw_popup(MenuKind::Translate, data);
+    }
+
+    /// The translate button of the address bar, and "Translate page" in the menu.
     fn translate_active(&mut self) {
-        let Some(url) = self.active_tab().map(|t| t.url.clone()) else { return };
-        let target = {
-            let s = &self.state.settings;
-            translate::target(&s.translate_target, &s.languages)
-        };
         let tab = self.active;
-        self.translate_tab(tab, &url, &target);
+        if self.tabs.iter().find(|t| t.id == tab).map(|t| is_internal(&t.url)).unwrap_or(true) {
+            return;
+        }
+        self.open_tr_box(tab, true);
     }
 
-    /// The answer in the "translate this page?" box: translate once, always translate this language, or never offer it.
-    fn tr_answer(&mut self, always: bool, never: bool) {
-        let Some(p) = self.pending_tr.take() else { return };
-        self.menu = None;
-        let (target, changed) = {
-            let st = &mut self.state.settings;
-            let changed = if always {
-                translate::put_on_list(&mut st.translate_always, &mut st.translate_never, &p.lang)
-            } else if never {
-                translate::put_on_list(&mut st.translate_never, &mut st.translate_always, &p.lang)
-            } else {
-                false
-            };
-            (translate::target(&st.translate_target, &st.languages), changed)
+    /// "Translate" (into the language shown) or a language picked from the list, in the box.
+    fn tr_box_go(&mut self, code: Option<String>) {
+        let Some(tab) = self.pending_tr.as_ref().map(|p| p.tab) else { return };
+        let target = match code {
+            Some(c) => c,
+            None => {
+                let s = &self.state.settings;
+                match self.tabs.iter().find(|t| t.id == tab).map(|t| t.tr.target.clone()) {
+                    Some(t) if !t.is_empty() => t,
+                    _ => translate::target(&s.translate_target, &s.languages),
+                }
+            }
         };
-        if changed {
-            self.state.save();
-            self.push_all_pages();
+        self.start_translation(tab, &target);
+    }
+
+    /// "Always translate <language>" and "Never translate <language>" in the box: each one switches on and off.
+    /// Choosing "always" translates the page at once; choosing "never" shows the original.
+    fn tr_box_list(&mut self, always: bool) {
+        let Some(tab) = self.pending_tr.as_ref().map(|p| p.tab) else { return };
+        let Some((lang, phase, target)) =
+            self.tabs.iter().find(|t| t.id == tab).map(|t| (t.tr.lang.clone(), t.tr.phase, t.tr.target.clone()))
+        else {
+            return;
+        };
+        let b = translate::base(&lang);
+        if b.is_empty() {
+            return;
         }
-        let same_page = self.tabs.iter().any(|t| t.id == p.tab && t.url == p.url);
-        if !never && same_page {
-            self.translate_tab(p.tab, &p.url, &target);
+        let (now_on, target_now) = {
+            let st = &mut self.state.settings;
+            let (list, other) = if always {
+                (&mut st.translate_always, &mut st.translate_never)
+            } else {
+                (&mut st.translate_never, &mut st.translate_always)
+            };
+            if list.iter().any(|c| translate::base(c) == b) {
+                list.retain(|c| translate::base(c) != b);
+                (false, translate::target(&st.translate_target, &st.languages))
+            } else {
+                translate::put_on_list(list, other, &b);
+                (true, translate::target(&st.translate_target, &st.languages))
+            }
+        };
+        self.state.save();
+        self.push_all_pages();
+        let working = matches!(phase, translate::Phase::Working | translate::Phase::Done);
+        if always && now_on && !working {
+            let to = if target.is_empty() { target_now } else { target };
+            self.start_translation(tab, &to);
+        } else if !always && now_on && working {
+            self.restore_translation(tab);
+        } else {
+            self.tr_refresh(tab);
         }
     }
 
@@ -2008,10 +2289,14 @@ impl Browser {
         self.menu_kind = kind;
         let url = format!("{}#theme={}", internal("pwpopup"), self.state.settings.theme);
         let init = format!("window.__PW={};", data);
+        // "Save password?" and a box the person opened take the keyboard (Esc closes them); a translate offer that
+        // appears by itself does not, so it never interrupts typing in the page.
+        let take_focus =
+            kind == MenuKind::SavePw || (kind == MenuKind::Translate && data["focus"].as_bool() == Some(true));
         let p = self.proxy.clone();
         let builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
             .with_bounds(self.menu_rect())
-            .with_focused(matches!(kind, MenuKind::SavePw | MenuKind::Translate))
+            .with_focused(take_focus)
             .with_url(url)
             .with_custom_protocol("app".into(), |_, req| serve(&req))
             .with_ipc_handler(move |req: Request<String>| {
@@ -2021,7 +2306,7 @@ impl Browser {
             })
             .with_initialization_script(init.as_str());
         let view = attach(builder, &self.window, &self.surface);
-        if matches!(kind, MenuKind::SavePw | MenuKind::Translate) {
+        if take_focus {
             let _ = view.focus();
         }
         self.menu = Some(view);
@@ -2653,6 +2938,15 @@ impl Browser {
 
     fn on_cloud(&mut self, m: CloudMsg) {
         match m {
+            CloudMsg::Translated { tab, run, id, out } => {
+                let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
+                if t.tr.run != run || !matches!(t.tr.phase, translate::Phase::Working | translate::Phase::Done) {
+                    return;
+                }
+                let list = serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string());
+                let _ = t.view.evaluate_script(&format!("window.__rmTr&&window.__rmTr.done({run},{id},{list})"));
+            }
+            CloudMsg::TranslateFailed { tab, run, error } => self.tr_fail(tab, run, &error),
             CloudMsg::SignedIn { page, provider, account } => {
                 self.finish_sign_in(page);
                 self.state.backup.provider = Some(provider.name().to_string());
