@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -61,6 +62,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -127,6 +129,10 @@ public class MainActivity extends Activity {
     }
 
     private Store store;
+    private Backup backup;
+    /** True while the window is on screen. Messages for the pages (a finished sign-in, a restore) wait for it. */
+    private boolean resumed;
+    private final ArrayList<Runnable> deferred = new ArrayList<>();
     private Blocker blocker;
     private String addonScript = "";
     private volatile AddonCfg addons;
@@ -162,6 +168,52 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         store = new Store(getFilesDir());
+        // OneDrive backup. The pages send their backup commands to it (see onIpc).
+        backup = new Backup(store, new OneDrive(new KeystoreTokens(getFilesDir())), new Backup.Host() {
+            @Override
+            public void ui(Runnable r) {
+                runOnUiThread(r);
+            }
+
+            @Override
+            public void toast(Object page, String msg) {
+                whenVisible(() -> toastPage((Tab) page, msg));
+            }
+
+            @Override
+            public void send(Object page, JSONObject msg) {
+                whenVisible(() -> MainActivity.this.send((Tab) page, msg));
+            }
+
+            @Override
+            public void pushAll() {
+                whenVisible(() -> MainActivity.this.pushAll());
+            }
+
+            @Override
+            public void openBrowser(String url) throws Exception {
+                openSignIn(url);
+            }
+
+            @Override
+            public List<String> openTabUrls() {
+                ArrayList<String> out = new ArrayList<>();
+                for (Tab t : tabs) {
+                    if (Pages.isWeb(t.url)) out.add(t.url);
+                }
+                return out;
+            }
+
+            @Override
+            public void openTabs(List<String> urls) {
+                for (String u : urls) addTab(u, false);
+            }
+
+            @Override
+            public void settingsRestored() {
+                settingsChanged(true);
+            }
+        });
         blocker = Blocker.load(this);
         addonScript = Blocker.readAsset(this, "addons.js");
         refreshAddons();
@@ -200,9 +252,16 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    /** Runs now when the window is on screen, otherwise as soon as it is back. */
+    private void whenVisible(Runnable r) {
+        if (resumed) r.run();
+        else deferred.add(r);
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
         if (active != null && active.view != null) active.view.onPause();
         saveSession();
         CookieManager.getInstance().flush();
@@ -212,6 +271,12 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (active != null && active.view != null) active.view.onResume();
+        resumed = true;
+        if (!deferred.isEmpty()) {
+            ArrayList<Runnable> run = new ArrayList<>(deferred);
+            deferred.clear();
+            for (Runnable r : run) r.run();
+        }
     }
 
     @Override
@@ -1130,13 +1195,6 @@ public class MainActivity extends Activity {
         send(t, msg);
     }
 
-    private void errorPage(Tab t, String text) {
-        JSONObject msg = new JSONObject();
-        Store.put(msg, "type", "error");
-        Store.put(msg, "msg", text);
-        send(t, msg);
-    }
-
     private static boolean oneOf(String v, String... options) {
         for (String o : options) {
             if (o.equals(v)) return true;
@@ -1242,16 +1300,9 @@ public class MainActivity extends Activity {
             case "openDownloads":
                 openDownloads();
                 break;
-            case "connect":
-            case "listBackups":
-            case "restore":
-            case "backupNow":
-            case "deleteBackup":
-            case "disconnect":
-                errorPage(t, "Backup is not part of the Android app yet.");
-                break;
             default:
-                break; // update and backup settings do not exist on Android
+                backup.handle(t, v); // sign-in, backup, restore and the backup settings; anything else is ignored
+                break;
         }
     }
 
@@ -1302,13 +1353,40 @@ public class MainActivity extends Activity {
                 break;
         }
         store.save();
+        settingsChanged(oneOf(key, "block_trackers", "block_ads", "block_popups", "hide_cookie_popups", "dark_pages"));
+    }
+
+    /** After settings changed (by the person, or by a restored backup): apply them to what is on screen. */
+    private void settingsChanged(boolean addons) {
         refreshAddons();
-        if (oneOf(key, "block_trackers", "block_ads", "block_popups", "hide_cookie_popups", "dark_pages")) markAddonsStale();
+        if (addons) markAddonsStale();
         for (Tab t : tabs) {
             if (t.view != null) t.view.getSettings().setTextZoom(store.zoom());
         }
         applyTheme();
         refreshBar();
         pushAll();
+    }
+
+    /**
+     * Shows the Microsoft sign-in page in the phone's web browser. If RM Browser is itself the default browser the link would
+     * open in RM Browser again (the way that failed on a computer), so another browser is chosen when there is one.
+     */
+    private void openSignIn(String url) {
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        try {
+            ResolveInfo def = getPackageManager().resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
+            if (def != null && def.activityInfo != null && getPackageName().equals(def.activityInfo.packageName)) {
+                for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
+                    if (r.activityInfo != null && !getPackageName().equals(r.activityInfo.packageName)) {
+                        i.setPackage(r.activityInfo.packageName);
+                        break;
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // keep the plain intent
+        }
+        startActivity(i);
     }
 }

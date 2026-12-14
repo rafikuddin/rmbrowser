@@ -63,16 +63,16 @@ work the same. The GitHub build makes `RM-Browser-android-test.apk` (or `RM-Brow
 What it has: tabs (the number button), address bar (URL or search with the engine you chose), Home button, back and forward,
 bookmarks, history, downloads (through Android's download manager), share, file upload, full-screen video, dark mode,
 HTTPS-only for typed addresses, text size, the same Extensions add-ons (ad and tracker blocking at the network level),
-and opening web links from other apps (you can pick it as the default browser).
+**OneDrive backup and restore** (see "Backup on the phone" below), and opening web links from other apps (you can pick it
+as the default browser).
 
-What it does not have yet: **cloud backup** (OneDrive needs a different kind of sign-in key on Android),
-private tabs, vertical tabs, tab search, finding text in a page, picking a page's camera or location permission,
+What it does not have yet: private tabs, vertical tabs, tab search, finding text in a page, picking a page's camera or location permission,
 and self-updating (install the new `.apk` over the old one).
 
 Install: open the `.apk` on the phone (from **Releases**) and allow installing from that source when Android asks.
 
 **Settings on the phone** look like Chrome for Android's: a "Search settings" bar, then rounded rows under **Basics**
-(Search engine, Privacy and security, Extensions) and **Advanced** (Appearance, Downloads, About RM Browser), each with one
+(Backup and Sync, Search engine, Privacy and security, Extensions) and **Advanced** (Appearance, Downloads, About RM Browser), each with one
 line under the name (for example the search engine in use). Tapping a row opens that section under a back arrow; the phone's
 own Back key does the same. The search bar matches names and keywords ("dark" finds Appearance and Extensions). There is no
 "You and Google" account row, Address bar position, Safety check, Default browser or Autofill row because the phone app does
@@ -85,8 +85,9 @@ needs a small generated Kotlin layer (`WryActivity` and a `WebViewClient`) and `
 therefore be a different program: one web view, tabs kept as a list of addresses, the toolbar drawn on top of pages. That has
 not been built, and the Java app stays until you decide on it.
 **Updating:** a build made without your own key is signed with a throw-away key, so a newer build cannot be installed over it.
-Remove the old app first. That deletes its bookmarks and history, because the Android app has no backup yet. To make
-updates install over each other, make a key once and add four repository secrets
+Remove the old app first. That deletes its bookmarks and history, so press **Back up now** in Settings, Backup and Sync
+first and restore after the new app is installed (the sign-in key for the backup is deleted with the app, so you sign in
+again). To make updates install over each other, make a key once and add four repository secrets
 (Settings, Secrets and variables, Actions): `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
 `ANDROID_KEY_PASSWORD`. Never put the key file in the repo (`.gitignore` already skips `*.jks`).
 Keep the key and its passwords safe: if you lose them you cannot ship an update over the installed app.
@@ -99,6 +100,9 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `android/app/src/main/java/app/rmbrowser/MainActivity.java` | the window: tabs, address bar, menu, downloads, messages from the pages |
 | `.../Store.java` | the saved data (`state.json`, same shape as the computer version) |
 | `.../Pages.java` | address rules, and serving the built-in pages from `https://app.localhost` |
+| `.../OneDrive.java` | OneDrive sign-in (loopback, PKCE), token refresh, the Graph calls (list, upload, download, delete) |
+| `.../Backup.java` | what goes into a backup, the page's backup commands, and applying a restore |
+| `.../KeystoreTokens.java` | keeps the OneDrive sign-in token encrypted with an Android Keystore key |
 | `.../Blocker.java` | the block list (`ui/blocklist.txt`) and the rule that decides what to block |
 | `.../ProxyTool.java` | Unblock sites: address checks, the proxy rules for the web view, and the Check button |
 
@@ -163,6 +167,28 @@ longer read them. Typed keys that older builds saved in `state.json` are ignored
 
 The old GitHub secrets `RM_GOOGLE_CLIENT_ID`, `RM_GOOGLE_CLIENT_SECRET` and `RM_MS_CLIENT_ID` are no longer read by the
 build, so they can be deleted from the repository settings. `build.yml` does not need to change.
+
+### Backup on the phone (Android)
+
+The phone app uses the same OneDrive app folder, the same file names and the same JSON as the computer versions, so a
+backup made on a computer can be restored on the phone and the other way round. It needs **no new redirect address** in the
+app registration: the sign-in uses `http://localhost` with a free port, the same as the computer, which Microsoft accepts for
+the "Mobile and desktop applications" platform listed above. Nothing has to be typed in.
+
+- **Connect** opens Microsoft's sign-in page in the phone's web browser (`ACTION_VIEW`). If RM Browser is the default
+  browser, the app picks another browser, because the sign-in does not work inside RM Browser. While you sign in, the app
+  waits for the answer on `127.0.0.1` for a few minutes. When Microsoft redirects back, the page says **Open RM Browser**
+  (`rmbrowser://done`); that link only brings the app to the front, and it is also fine to switch back by hand.
+- The sign-in token is kept in a file in the app's private folder, **encrypted with a key in the Android Keystore**. If
+  that cannot be done the token is not kept at all (you sign in again next time); it is never written as plain text.
+  Uninstalling the app deletes it.
+- **Back up now**, **Restore a backup…** (any device's backup in the folder) and **Delete this device's backup** work as on
+  the computer. A backup holds what the switches say: bookmarks, history, open tabs and settings.
+- **Restore** adds bookmarks and history by address, replaces the settings the phone has (search engine, theme, text size,
+  home page, the add-on switches and the paused-site list; computer-only settings such as the download folder and the proxy
+  are ignored), and opens up to 10 of the saved tabs. Only web addresses are accepted, never the app's own pages.
+- Passwords and addresses: the phone app does not save any, so there is nothing to back up.
+- Backup frequency and "Wi-Fi only" are saved, but nothing schedules backups yet, as on the computer.
 
 ### Where things are stored
 
@@ -591,10 +617,22 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 - Languages: no display language for RM Browser's own menus, no Enhanced spell check, no spell-check language list and no
   custom dictionary, and no Languages section on Android. Translation is Google's page proxy, with no "Show original" button
 - There is no iPhone version, and the BSDs are not wired up
-- The Android app has no cloud backup, private tabs or self-update yet (see "Android")
+- The Android app has no private tabs or self-update yet (see "Android")
 - Restoring merges bookmarks and history by address and replaces settings
 
 ## Unverified
+
+**Android OneDrive backup:** the sign-in, token refresh, upload, list, download, delete and the backup commands were run
+on a computer's Java against a pretend Microsoft and Graph server (137 checks, including a redirect with the wrong state, a
+cancel, a time-out, a failed upload that keeps the old file, a download link that must not receive the token, and a restore
+with bad addresses and settings). That is **not** the real Microsoft and **not** a phone. Never tried on a real phone:
+- the real Microsoft sign-in (it needs the app registration described above to stay as it is);
+- whether Android keeps the app alive while you sign in in the browser. Some phones (Xiaomi, for example) stop background
+  apps quickly. If the sign-in ends with "Sign-in timed out" or nothing happens when you come back, tell me which phone;
+- whether the **Open RM Browser** link returns to the app by itself (some browsers need a tap) and whether it opens a second
+  copy of the app (the manifest uses the existing task, but this was not tried);
+- the Keystore encryption of the token (`KeystoreTokens`; the JVM has no Android Keystore);
+- choosing a different browser when RM Browser is the default (`queryIntentActivities`).
 
 **Android:** the Java was checked with a compiler against stand-in copies of the Android classes, and its address rules and
 saved-data code were run in a test. The block list rules, the paused-site list and `about:extensions` were part of that test. It has not been built with the real Android build tools, installed or run on a phone.

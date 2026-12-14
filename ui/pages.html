@@ -572,7 +572,7 @@ function aboutBlock() {
       `<div class="gl">About</div><div class="grp">` +
       `<div class="row"><div class="tx">Page engine</div><span class="sub">Android System WebView</span></div>` +
       `<div class="row"><div class="tx">This device</div><span class="sub">${esc(S.device_name)} · ${esc(osName(OS))}</span></div></div>` +
-      `<div class="gl">Backup</div><div class="grp"><div class="row"><div class="tx">Not on Android yet<div class="sub">Backup to OneDrive works in the desktop app. The phone app does not have it yet.</div></div></div></div>` +
+      `<div class="gl">Backup</div><div class="grp"><button class="row b" data-a="sec" data-s="backup"><div class="tx">${connected() ? 'Backup is on' : 'Backup is off'}<div class="sub">${connected() ? esc(S.backup.provider) + ' · ' + esc(S.backup.account || '') : 'Back up bookmarks, history and settings to OneDrive.'}</div></div></button></div>` +
       `<div class="gl">Where things are</div><div class="grp"><div class="row"><div class="tx">Bookmarks, history, downloads and settings are in the ⋮ menu at the top right.</div></div></div>`;
   }
   return updateCard() +
@@ -745,9 +745,9 @@ function showSecret(m) {
 
 // ---------------------------------------------------------------- settings
 const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
-// The phone app has no backup, default-browser, password or language sections yet (Android has its own language settings).
+// The phone app has no default-browser, password or language sections yet (Android has its own language settings).
 const isAndroid = () => OS === 'android';
-const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && ['backup', 'default', 'autofill', 'languages'].includes(s[0])));
+const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && ['default', 'autofill', 'languages'].includes(s[0])));
 const section = () => {
   const h = (location.hash || '').slice(1);
   if (sections().some(s => s[0] === h)) return h;
@@ -1046,14 +1046,14 @@ function secBackup() {
     `<div class="sub">${on ? esc(b.provider) + ' · ' + esc(b.account || '') + '<br>' + (b.last_backup ? 'Last backup ' + esc(b.last_backup) : 'No backup made yet') : 'Sign in to keep your data after an uninstall.'}</div></div>` +
     (on ? `<button class="btn pri" data-a="backup"${W.busy ? ' disabled' : ''}>${W.busy ? 'Backing up…' : 'Back up now'}</button>` : '') + `</div>`;
   h += `<div class="gl">Account</div><div class="grp">${provRow('OneDrive', 'Not connected')}</div>` +
-    `<p class="note">Signing in opens your web browser, where you choose your Microsoft account. Sign-in is all it takes to get a backup back later. There is no passphrase.</p>` +
-    (on ? '' : `<p class="note">If your computer asks which app should open the sign-in link, choose your browser. You can also <button class="lnk" data-a="connectTab" data-p="OneDrive">sign in inside RM Browser</button> (Microsoft refused this on one computer, so it may not work).</p>`);
+    `<p class="note">Signing in opens ${isAndroid() ? "your phone's web browser" : 'your web browser'}, where you choose your Microsoft account.${isAndroid() ? ' When it says you can go back, tap “Open RM Browser”.' : ''} Sign-in is all it takes to get a backup back later. There is no passphrase.</p>` +
+    (on || isAndroid() ? '' : `<p class="note">If your computer asks which app should open the sign-in link, choose your browser. You can also <button class="lnk" data-a="connectTab" data-p="OneDrive">sign in inside RM Browser</button> (Microsoft refused this on one computer, so it may not work).</p>`);
   h += `<div class="gl">What to back up</div><div class="grp">` +
     toggle('item', 'bookmarks', it.bookmarks, 'Bookmarks') +
     toggle('item', 'history', it.history, 'History') +
     toggle('item', 'tabs', it.tabs, 'Open tabs') +
     toggle('item', 'settings', it.settings, 'Settings') + `</div>` +
-    `<p class="note">Saved passwords and addresses are not included. They stay on this computer, encrypted.</p>`;
+    `<p class="note">${isAndroid() ? 'The phone app does not save passwords or addresses, so there are none to back up.' : 'Saved passwords and addresses are not included. They stay on this computer, encrypted.'}</p>`;
   h += `<div class="gl">Schedule</div><div class="grp">` +
     select('freq', b.frequency, ['Off', 'Daily', 'Weekly', 'On every change'], 'Back up') +
     toggle('wifi', 'wifi', b.wifi_only, 'Wi-Fi only') + `</div>` +
@@ -1074,6 +1074,7 @@ function phoneRows() {
   const n = ['block_ads', 'block_trackers', 'block_popups', 'hide_cookie_popups', 'dark_pages', 'proxy_on'].filter(k => s[k]).length;
   return [
     ['Basics', [
+      ['backup', 'Backup and Sync', connected() ? 'OneDrive · ' + (S.backup.account || 'connected') : 'Off', 'backup sync onedrive microsoft restore cloud account uninstall'],
       ['search', 'Search engine', s.engine || 'Google', 'google duckduckgo bing ecosia address bar default'],
       ['privacy', 'Privacy and security', 'HTTPS only, trackers, browsing history', 'https tracker trackers history clear browsing data security private'],
       ['extensions', 'Extensions', n + (n === 1 ? ' add-on is on' : ' add-ons are on'), 'add-on ad blocker tracker pop-up cookie dark pages unblock proxy cloudflare warp vpn'],
@@ -1128,7 +1129,7 @@ function dialogBody() {
       return `<h2 id="dt">${welcome ? 'Bring your data back' : 'Sign in to restore'}</h2>` +
         `<p class="mut">Sign in to the Microsoft account that holds your backup. That is all it takes. There is no passphrase.</p>${provButtons(welcome)}`;
     case 'wait':
-      return `<h2 id="dt">Finish signing in</h2><p class="mut">${W.tab ? 'A sign-in tab opened next to this one. Choose your account in it. The tab closes by itself when you are done.' : 'A sign-in page opened in your web browser. Choose your account there, then come back here.'}</p>` +
+      return `<h2 id="dt">Finish signing in</h2><p class="mut">${W.tab ? 'A sign-in tab opened next to this one. Choose your account in it. The tab closes by itself when you are done.' : (isAndroid() ? 'A sign-in page opened in your phone\'s web browser. Choose your account there, tap “Open RM Browser” when it appears, or just switch back to this app.' : 'A sign-in page opened in your web browser. Choose your account there, then come back here.')}</p>` +
         `<span class="prog" role="progressbar" aria-label="Waiting for sign-in"><i></i></span><div class="acts"><button class="btn txt" data-a="cancel">Cancel</button></div>`;
     case 'load':
       return `<h2 id="dt">Looking for your backups</h2><p class="mut">Checking ${esc(prov)}${acct ? ' (' + esc(acct) + ')' : ''}…</p><span class="prog" role="progressbar" aria-label="Loading backups"><i></i></span>`;

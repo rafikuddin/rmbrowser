@@ -143,7 +143,7 @@ final class Store {
         int zoom = s.optInt("page_zoom", 100);
         put(s, "page_zoom", Math.max(25, Math.min(300, zoom)));
 
-        // Backup is not part of the Android app yet. The pages still expect these fields.
+        // OneDrive backup: which account, when it last ran, and what goes into a backup.
         JSONObject b = obj(root, "backup");
         ensure(b, "provider", JSONObject.NULL);
         ensure(b, "account", JSONObject.NULL);
@@ -318,6 +318,161 @@ final class Store {
         next.put(item);
         for (int i = 0; i < old.length() && next.length() < 200; i++) next.put(old.opt(i));
         put(root, "downloads", next);
+    }
+
+
+    // ------------------------------------------------------------ backup and restore
+
+    /** The settings this app has. A backup carries only these, and a restore takes only these. */
+    private static final String[] BACKUP_FLAGS = {"https_only", "block_trackers", "block_ads", "block_popups",
+            "hide_cookie_popups", "dark_pages", "show_home"};
+
+    JSONObject backup() {
+        return obj(root, "backup");
+    }
+
+    String deviceId() {
+        return root.optString("device_id", "");
+    }
+
+    String deviceName() {
+        return root.optString("device_name", "This phone");
+    }
+
+    private static String str(JSONObject o, String key) {
+        Object v = o.opt(key);
+        return v instanceof String ? (String) v : "";
+    }
+
+    /** A web address that is safe to keep: http or https, one line, no longer than 2048 characters. Otherwise null. */
+    static String cleanUrl(String raw) {
+        if (raw == null) return null;
+        String u = raw.trim();
+        if (u.length() == 0 || u.length() > 2048) return null;
+        String lower = u.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null;
+        for (int i = 0; i < u.length(); i++) {
+            char c = u.charAt(i);
+            if (c <= ' ' || c == 0x7f) return null;
+        }
+        return u;
+    }
+
+    JSONArray bookmarksCopy() {
+        JSONArray out = new JSONArray();
+        JSONArray a = arr(root, "bookmarks");
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject b = a.optJSONObject(i);
+            if (b == null) continue;
+            JSONObject c = new JSONObject();
+            put(c, "title", str(b, "title"));
+            put(c, "url", str(b, "url"));
+            out.put(c);
+        }
+        return out;
+    }
+
+    JSONArray historyCopy() {
+        JSONArray out = new JSONArray();
+        JSONArray a = arr(root, "history");
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject h = a.optJSONObject(i);
+            if (h == null) continue;
+            JSONObject c = new JSONObject();
+            put(c, "title", str(h, "title"));
+            put(c, "url", str(h, "url"));
+            put(c, "time", str(h, "time"));
+            out.put(c);
+        }
+        return out;
+    }
+
+    /** The settings for a backup, in the shape the computer versions read (they fill in whatever is missing). */
+    JSONObject backupSettings() {
+        JSONObject s = settings();
+        JSONObject out = new JSONObject();
+        for (String k : BACKUP_FLAGS) put(out, k, s.optBoolean(k, false));
+        put(out, "theme", s.optString("theme", "System"));
+        put(out, "engine", s.optString("engine", "Google"));
+        put(out, "home_url", str(s, "home_url"));
+        put(out, "page_zoom", zoom());
+        JSONArray off = new JSONArray();
+        for (String h : offSites()) off.put(h);
+        put(out, "addon_off_sites", off);
+        put(out, "version", SETTINGS_VERSION);
+        return out;
+    }
+
+    /** Takes bookmarks from a backup. Returns how many were new. */
+    int restoreBookmarks(JSONArray in) {
+        int added = 0;
+        JSONArray mine = arr(root, "bookmarks");
+        for (int i = 0; i < in.length() && i < 5000 && mine.length() < 5000; i++) {
+            JSONObject b = in.optJSONObject(i);
+            if (b == null) continue;
+            String url = cleanUrl(str(b, "url"));
+            if (url == null || Pages.isInternal(url) || isBookmarked(url)) continue;
+            String title = OneDrive.oneLine(str(b, "title"), 200);
+            addBookmark(title.isEmpty() ? url : title, url);
+            added++;
+        }
+        return added;
+    }
+
+    /** Adds history from a backup after what is here, up to 500 entries. */
+    void restoreHistory(JSONArray in) {
+        JSONArray mine = arr(root, "history");
+        for (int i = 0; i < in.length() && i < 1000 && mine.length() < 500; i++) {
+            JSONObject h = in.optJSONObject(i);
+            if (h == null) continue;
+            String url = cleanUrl(str(h, "url"));
+            if (url == null || Pages.isInternal(url)) continue;
+            boolean known = false;
+            for (int j = 0; j < mine.length() && !known; j++) {
+                JSONObject m = mine.optJSONObject(j);
+                known = m != null && url.equals(m.optString("url"));
+            }
+            if (known) continue;
+            JSONObject item = new JSONObject();
+            put(item, "title", OneDrive.oneLine(str(h, "title"), 200));
+            put(item, "url", url);
+            put(item, "time", OneDrive.oneLine(str(h, "time"), 40));
+            mine.put(item);
+        }
+    }
+
+    /**
+     * Takes settings from a backup, but only the ones this app has and only values that make sense. Anything that belongs
+     * to another device (a proxy, a download folder, the computer's toolbar layout) is left alone.
+     */
+    void restoreSettings(JSONObject in) {
+        JSONObject s = settings();
+        for (String k : BACKUP_FLAGS) {
+            if (in.opt(k) instanceof Boolean) put(s, k, in.opt(k));
+        }
+        String theme = str(in, "theme");
+        if (theme.equals("System") || theme.equals("Light") || theme.equals("Dark")) put(s, "theme", theme);
+        String engine = str(in, "engine");
+        if (engine.equals("Google") || engine.equals("DuckDuckGo") || engine.equals("Bing") || engine.equals("Ecosia")) {
+            put(s, "engine", engine);
+        }
+        if (in.opt("home_url") instanceof String) {
+            String home = str(in, "home_url").trim();
+            if (home.isEmpty() || cleanUrl(home) != null) put(s, "home_url", home);
+        }
+        if (in.opt("page_zoom") instanceof Number) {
+            put(s, "page_zoom", Math.max(25, Math.min(300, ((Number) in.opt("page_zoom")).intValue())));
+        }
+        JSONArray off = in.optJSONArray("addon_off_sites");
+        if (off != null) {
+            JSONArray cleaned = new JSONArray();
+            for (int i = 0; i < off.length() && cleaned.length() < 200; i++) {
+                Object v = off.opt(i);
+                String h = v instanceof String ? Blocker.cleanSite((String) v) : null;
+                if (h != null && !contains(cleaned, h)) cleaned.put(h);
+            }
+            put(s, "addon_off_sites", cleaned);
+        }
     }
 
     // ------------------------------------------------------------ open tabs
