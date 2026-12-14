@@ -83,6 +83,26 @@ h2{margin:0}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);max-width:calc(100% - 32px);padding:10px 16px;border-radius:10px;background:var(--fg);color:var(--surface);font-size:13px;text-align:center;z-index:20}
 @media (max-width:700px){.set{grid-template-columns:minmax(0,1fr);gap:12px}.snav{flex-direction:row;overflow-x:auto}.snav button{white-space:nowrap}}
 @media (prefers-reduced-motion:reduce){.prog i{animation:none;width:100%}}
+.sh{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:6px;height:64px;padding:0 8px;background:var(--bg)}
+.sh h1{font:400 22px/1.2 system-ui,sans-serif;letter-spacing:0;margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh .bk{width:48px;height:48px;border:0;border-radius:50%;background:transparent;display:grid;place-items:center;color:var(--fg)}
+.sh .bk:hover{background:var(--hover)}
+.sh .bk svg{width:24px;height:24px}
+.sp{max-width:640px;margin:0 auto;padding:0 12px 48px}
+.sp .sbox.flt{width:100%;height:52px;margin:4px 0 8px;border:0;border-radius:26px;background:var(--surface)}
+.sp .sbox.flt:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
+.sp .gl{margin:22px 16px 10px}
+.srows{display:flex;flex-direction:column;gap:3px}
+.srow{display:block;width:100%;min-height:62px;padding:12px 20px;border:0;border-radius:6px;background:var(--surface);text-align:left;color:var(--fg)}
+.srow:first-child{border-radius:24px 24px 6px 6px}
+.srow:last-child{border-radius:6px 6px 24px 24px}
+.srow:only-child{border-radius:24px}
+.srow:hover,.srow:active{background:var(--tint)}
+.srow b{display:block;font-weight:400;font-size:17px}
+.srow span{display:block;margin-top:2px;color:var(--muted);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp .sbody{padding:0 4px}
+body:has(.sp){background:var(--bg)}
+.sp .grp{background:var(--surface);border-color:transparent;border-radius:20px}
 .ntp h1{margin:0}
 .logo{display:block;width:72px;height:72px;object-fit:contain}
 .logo.big{width:96px;height:96px}
@@ -730,7 +750,8 @@ const isAndroid = () => OS === 'android';
 const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && ['backup', 'default', 'autofill', 'languages'].includes(s[0])));
 const section = () => {
   const h = (location.hash || '').slice(1);
-  return sections().some(s => s[0] === h) ? h : 'appearance';
+  if (sections().some(s => s[0] === h)) return h;
+  return isAndroid() ? 'home' : 'appearance';
 };
 
 const ZOOMS = [['50', '50%'], ['75', '75%'], ['80', '80%'], ['90', '90%'], ['100', '100%'], ['110', '110%'], ['125', '125%'], ['150', '150%'], ['175', '175%'], ['200', '200%']];
@@ -1044,9 +1065,50 @@ function secBackup() {
   return h;
 }
 
-function pageSettings() {
+const sectionBody = sec => ({ appearance: secAppearance, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
+
+// Chrome for Android's Settings: a "Search settings" bar and rounded rows (title and one line under it). Tapping a row
+// opens that section under a header with a back arrow. Only sections the phone app really has are listed.
+function phoneRows() {
+  const s = S.settings;
+  const n = ['block_ads', 'block_trackers', 'block_popups', 'hide_cookie_popups', 'dark_pages', 'proxy_on'].filter(k => s[k]).length;
+  return [
+    ['Basics', [
+      ['search', 'Search engine', s.engine || 'Google', 'google duckduckgo bing ecosia address bar default'],
+      ['privacy', 'Privacy and security', 'HTTPS only, trackers, browsing history', 'https tracker trackers history clear browsing data security private'],
+      ['extensions', 'Extensions', n + (n === 1 ? ' add-on is on' : ' add-ons are on'), 'add-on ad blocker tracker pop-up cookie dark pages unblock proxy cloudflare warp vpn'],
+    ]],
+    ['Advanced', [
+      ['appearance', 'Appearance', 'Theme: ' + (s.theme || 'System') + ', text size ' + (s.page_zoom || 100) + '%', 'theme dark light mode text size zoom home button toolbar'],
+      ['downloads', 'Downloads', 'Saved to the Downloads folder on this phone', 'download downloads files folder'],
+      ['about', 'About RM Browser', U && U.version ? 'Version ' + U.version : 'Version and page engine', 'version update about engine webview'],
+    ]],
+  ];
+}
+
+function pageSettingsPhone() {
   const sec = section();
-  const body = { appearance: secAppearance, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock }[sec]();
+  if (sec !== 'home') {
+    return `<div class="sp"><header class="sh"><button class="bk" data-a="shome" aria-label="Back to Settings">${PI.back}</button>` +
+      `<h1>${esc(sections().find(x => x[0] === sec)[1])}</h1></header><div class="sbody">${sectionBody(sec)}</div></div>`;
+  }
+  const words = (F.sq || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const groups = phoneRows()
+    .map(([g, rows]) => [g, rows.filter(r => words.every(w => (r[1] + ' ' + r[2] + ' ' + r[3]).toLowerCase().includes(w)))])
+    .filter(g => g[1].length);
+  return `<div class="sp"><header class="sh"><h1>Settings</h1></header>` +
+    `<form class="sbox flt" onsubmit="return false" role="search">${I.search}<input id="sq" data-keep="1" aria-label="Search settings" placeholder="Search settings" autocomplete="off" value="${esc(F.sq || '')}"></form>` +
+    (groups.length
+      ? groups.map(([g, rows]) => `<div class="gl">${g}</div><div class="srows">` +
+          rows.map(r => `<button class="srow" data-a="sec" data-s="${r[0]}"><b>${r[1]}</b><span>${esc(r[2])}</span></button>`).join('') + `</div>`).join('')
+      : `<p class="note" style="margin:18px 16px">No settings match “${esc((F.sq || '').trim())}”.</p>`) +
+    `</div>`;
+}
+
+function pageSettings() {
+  if (isAndroid()) return pageSettingsPhone();
+  const sec = section();
+  const body = sectionBody(sec);
   return `<div class="set"><nav class="snav" aria-label="Settings sections">` +
     sections().map(s => `<button data-a="sec" data-s="${s[0]}"${s[0] === sec ? ' aria-current="true"' : ''}>${s[1]}</button>`).join('') +
     `</nav><main><h1>${sections().find(s => s[0] === sec)[1]}</h1>${body}</main></div>`;
@@ -1138,7 +1200,8 @@ function act(a, d) {
     case 'go': post({ cmd: 'openUrl', text: d.u }); break;
     case 'about': post({ cmd: 'openUrl', text: 'about:' + d.p }); break;
     case 'fresh': post({ cmd: 'startFresh' }); break;
-    case 'sec': location.hash = d.s; break;
+    case 'sec': F.pushed = true; location.hash = d.s; break;
+    case 'shome': if (F.pushed) { F.pushed = false; history.back(); } else location.replace('#home'); break;
     case 'tog': post({ cmd: 'setSetting', key: d.k, value: !S.settings[d.k] }); break;
     case 'lgOpen': F.lgPick = F.lgPick === d.w ? '' : d.w; F.lgq = ''; render(); { const el = $('#lgq'); if (el) el.focus(); } break;
     case 'lgClose': F.lgPick = ''; F.lgq = ''; render(); break;
@@ -1312,6 +1375,7 @@ document.addEventListener('input', e => {
     if (l) l.innerHTML = xcards();
   }
   else if (e.target.id === 'lgq') { F.lgq = e.target.value; render(); }
+  else if (e.target.id === 'sq') { F.sq = e.target.value; render(); }
   else if (e.target.id === 'dlq') {
     F.dlq = e.target.value;
     const l = $('#dllist');
@@ -1340,7 +1404,7 @@ document.addEventListener('keydown', e => {
   }
 });
 
-window.addEventListener('hashchange', () => { if (route === 'settings') render(); });
+window.addEventListener('hashchange', () => { if (route === 'settings') { render(); window.scrollTo(0, 0); } });
 
 // ---------------------------------------------------------------- start
 post({ cmd: 'getState' });

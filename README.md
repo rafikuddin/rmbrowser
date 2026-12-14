@@ -56,7 +56,7 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
 
 ## Android
 
-The phone app lives in `android/` (Java, Gradle, no Rust). It is a separate program from the computer ones, but it shows
+The phone app lives in `android/` (Java, Gradle, no Rust; see "Why the phone app is still Java" below). It is a separate program from the computer ones, but it shows
 the same pages: `ui/pages.html` is built into the app, so the new tab page, settings, history, bookmarks and downloads look and
 work the same. The GitHub build makes `RM-Browser-android-test.apk` (or `RM-Browser-android.apk` if you set the signing key).
 
@@ -70,6 +70,20 @@ private tabs, vertical tabs, tab search, finding text in a page, picking a page'
 and self-updating (install the new `.apk` over the old one).
 
 Install: open the `.apk` on the phone (from **Releases**) and allow installing from that source when Android asks.
+
+**Settings on the phone** look like Chrome for Android's: a "Search settings" bar, then rounded rows under **Basics**
+(Search engine, Privacy and security, Extensions) and **Advanced** (Appearance, Downloads, About RM Browser), each with one
+line under the name (for example the search engine in use). Tapping a row opens that section under a back arrow; the phone's
+own Back key does the same. The search bar matches names and keywords ("dark" finds Appearance and Extensions). There is no
+"You and Google" account row, Address bar position, Safety check, Default browser or Autofill row because the phone app does
+not have those features. This is the shared `ui/pages.html`, so it needs no Java change; computers keep the sidebar layout.
+
+**Why the phone app is still Java, not Rust.** The computer versions use wry (the Rust web view library). On Android wry
+supports one web view only: its Android `build_as_child` is the same as a normal web view and `set_bounds` does nothing, so
+the layout the computer versions use (a toolbar web view plus one web view per tab) cannot be built there. wry also always
+needs a small generated Kotlin layer (`WryActivity` and a `WebViewClient`) and `cargo-ndk` in the build. A Rust phone app would
+therefore be a different program: one web view, tabs kept as a list of addresses, the toolbar drawn on top of pages. That has
+not been built, and the Java app stays until you decide on it.
 **Updating:** a build made without your own key is signed with a throw-away key, so a newer build cannot be installed over it.
 Remove the old app first. That deletes its bookmarks and history, because the Android app has no backup yet. To make
 updates install over each other, make a key once and add four repository secrets
@@ -595,6 +609,7 @@ download manager. If the red Android job shows an error, send the text.
 These are the calls most likely to need a small change when you first build, because their exact
 shape depends on the `wry` / `tao` version:
 
+- **Phone Settings list:** shown in a desktop browser at phone width only, never on a phone. It colours the page background with `body:has(...)`, which needs a recent Android System WebView (105 or newer); on an older one the page keeps its old background but still works. Whether the phone's Back key and the arrow both land on the list inside the real app is untried.
 - `WebViewBuilder::with_incognito`, `WebView::zoom`, `WebView::print`
 - `WebView::load_url`, `evaluate_script`, `set_bounds`, `set_visible`, `focus`, and `with_bounds` on the builder
 - `build_gtk` on Linux and `build_as_child` elsewhere
