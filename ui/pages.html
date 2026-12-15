@@ -516,11 +516,6 @@ const OK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy=
 
 // The Edge-style "About" card: version, update status, one button, two switches.
 function updateCard() {
-  if (isAndroid()) {
-    return `<div class="ucard"><div class="uhead"><img class="logo s" src="/logo.png" alt="" width="32" height="32"><b>RM Browser</b></div>` +
-      `<div class="urow"><div class="tx"><div>Version ${esc((U && U.version) || '')}${U && U.build ? ' (build ' + U.build + ')' : ''}</div>` +
-      `<div class="sub">To update, install the newer file from the project's Releases page on GitHub.</div></div></div></div>`;
-  }
   if (!U) return '';
   const i = U.info || {}, st = i.status || 'idle';
   const last = S.updates && S.updates.last_check;
@@ -535,11 +530,22 @@ function updateCard() {
       bar = i.percent ? `<span class="prog det" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${i.percent}"><i style="width:${i.percent}%"></i></span>` : indet;
       break;
     case 'ready':
-      icon = OK_ICON; line = 'To finish updating, restart RM Browser.';
-      btn = '<button class="btn" data-a="restartUpdate">Restart</button>'; break;
+      icon = OK_ICON;
+      if (isAndroid()) {
+        line = `Version ${esc(i.version)} is ready to install.`;
+        sub = 'Android asks you to confirm. RM Browser closes while it updates, then open it again.';
+        btn = '<button class="btn" data-a="installUpdate">Install</button>';
+      } else {
+        line = 'To finish updating, restart RM Browser.';
+        btn = '<button class="btn" data-a="restartUpdate">Restart</button>';
+      }
+      break;
     case 'available':
       line = `Version ${esc(i.version)} is available.`;
-      btn = `<button class="btn" data-a="downloadUpdate">${i.manual ? 'Download' : 'Download and install'}</button>`; break;
+      btn = `<button class="btn" data-a="downloadUpdate">${i.manual || isAndroid() ? 'Download' : 'Download and install'}</button>`; break;
+    case 'blocked':
+      line = `Version ${i.version ? esc(i.version) + ' ' : ''}can't be installed over this app.`; sub = esc(i.message);
+      btn = '<button class="btn" data-a="checkUpdate">Check again</button>'; break;
     case 'error':
       line = "Couldn't check for updates."; sub = esc(i.message);
       btn = '<button class="btn" data-a="checkUpdate">Try again</button>'; break;
@@ -554,7 +560,9 @@ function updateCard() {
   }
   let opts = '';
   if (U.enabled) {
-    opts += toggle('updAuto', 'auto', S.updates.auto, 'Download updates automatically', 'Looks about every 6 hours and downloads in the background. You choose when to restart.');
+    opts += isAndroid()
+      ? toggle('updAuto', 'auto', S.updates.auto, 'Update automatically', 'Looks about every 6 hours when you open the app, and downloads a new version by itself on Wi-Fi. Android always asks you to confirm the install.')
+      : toggle('updAuto', 'auto', S.updates.auto, 'Download updates automatically', 'Looks about every 6 hours and downloads in the background. You choose when to restart.');
     if (U.self) {
       opts += `<div class="row"><div class="tx"><div>Restart to update on idle <span class="pill gray">Preview</span></div>` +
         `<div class="sub">Automatically restart RM Browser to finish an update while you are away. Your tabs come back.</div></div>` +
@@ -1282,6 +1290,7 @@ function act(a, d) {
     case 'checkUpdate': post({ cmd: 'checkUpdate' }); break;
     case 'downloadUpdate': post({ cmd: 'downloadUpdate' }); break;
     case 'restartUpdate': post({ cmd: 'restartUpdate' }); break;
+    case 'installUpdate': post({ cmd: 'installUpdate' }); break;
     case 'updAuto': post({ cmd: 'setUpdateAuto', value: !S.updates.auto }); break;
     case 'updIdle': post({ cmd: 'setUpdateIdle', value: !S.updates.idle_restart }); break;
     case 'backup':

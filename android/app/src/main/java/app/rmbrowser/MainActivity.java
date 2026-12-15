@@ -60,6 +60,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -88,6 +89,7 @@ public class MainActivity extends Activity {
     private static final int M_ABOUT = 9;
     private static final int M_EXTENSIONS = 10;
     private static final int M_SITE = 11;
+    private static final int M_UPDATE = 12;
 
     private static final class Tab {
         final int id;
@@ -132,6 +134,8 @@ public class MainActivity extends Activity {
     private Backup backup;
     /** True while the window is on screen. Messages for the pages (a finished sign-in, a restore) wait for it. */
     private boolean resumed;
+    private AppUpdate update;
+    private boolean updatePushQueued;
     private final ArrayList<Runnable> deferred = new ArrayList<>();
     private Blocker blocker;
     private String addonScript = "";
@@ -214,6 +218,85 @@ public class MainActivity extends Activity {
                 settingsChanged(true);
             }
         });
+        // Updating the app: look for a newer build, download it, and hand it to Android's installer when asked.
+        update = new AppUpdate(new AppUpdate.Host() {
+            @Override
+            public void ui(Runnable r) {
+                runOnUiThread(r);
+            }
+
+            @Override
+            public void changed() {
+                if (updatePushQueued) return; // many progress steps while away: one push when back
+                updatePushQueued = true;
+                whenVisible(() -> {
+                    updatePushQueued = false;
+                    pushAll();
+                });
+            }
+
+            @Override
+            public void toast(String text) {
+                MainActivity.this.toast(text);
+            }
+
+            @Override
+            public long build() {
+                return versionCode();
+            }
+
+            @Override
+            public boolean auto() {
+                return store.updates().optBoolean("auto", true);
+            }
+
+            @Override
+            public boolean metered() {
+                return Installer.metered(MainActivity.this);
+            }
+
+            @Override
+            public long lastCheckMs() {
+                return store.updates().optLong("last_check_ms", 0);
+            }
+
+            @Override
+            public void checked(long ms) {
+                Store.put(store.updates(), "last_check_ms", ms);
+                Store.put(store.updates(), "last_check", Store.nowHuman());
+                store.save();
+            }
+
+            @Override
+            public File dir() {
+                return new File(getFilesDir(), "updates");
+            }
+
+            @Override
+            public long now() {
+                return System.currentTimeMillis();
+            }
+
+            @Override
+            public String problem(File apk) {
+                return Installer.problem(MainActivity.this, apk);
+            }
+
+            @Override
+            public boolean canInstall() {
+                return Installer.canInstall(MainActivity.this);
+            }
+
+            @Override
+            public void askInstallPermission() {
+                Installer.askPermission(MainActivity.this);
+            }
+
+            @Override
+            public void install(File apk) throws Exception {
+                Installer.install(MainActivity.this, apk);
+            }
+        }, Updater.forRepo(Installer.repo(this)));
         blocker = Blocker.load(this);
         addonScript = Blocker.readAsset(this, "addons.js");
         refreshAddons();
@@ -272,6 +355,7 @@ public class MainActivity extends Activity {
         super.onResume();
         if (active != null && active.view != null) active.view.onResume();
         resumed = true;
+        if (update != null) update.startup(); // looks for a newer build when it is time (about every 6 hours)
         if (!deferred.isEmpty()) {
             ArrayList<Runnable> run = new ArrayList<>(deferred);
             deferred.clear();
@@ -718,6 +802,7 @@ public class MainActivity extends Activity {
         Menu m = pm.getMenu();
         boolean web = Pages.isWeb(active.url);
         boolean starred = web && store.isBookmarked(active.url);
+        if (update.isReady()) m.add(Menu.NONE, M_UPDATE, Menu.NONE, "Install update");
         m.add(Menu.NONE, M_NEWTAB, Menu.NONE, "New tab");
         m.add(Menu.NONE, M_FORWARD, Menu.NONE, "Forward").setEnabled(active.view != null && active.view.canGoForward());
         m.add(Menu.NONE, M_STAR, Menu.NONE, starred ? "Remove bookmark" : "Add bookmark").setEnabled(web);
@@ -736,6 +821,9 @@ public class MainActivity extends Activity {
         m.add(Menu.NONE, M_ABOUT, Menu.NONE, "Help and About");
         pm.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
+                case M_UPDATE:
+                    update.install();
+                    break;
                 case M_NEWTAB:
                     addTab(Pages.internal("newtab"), true);
                     break;
@@ -1148,22 +1236,29 @@ public class MainActivity extends Activity {
         t.view.evaluateJavascript("window.__recv && window.__recv(" + msg.toString() + ")", null);
     }
 
+    private long versionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0;
+        }
+    }
+
     private JSONObject updateInfo() {
         JSONObject u = new JSONObject();
         String version = "";
-        long build = 0;
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
             if (pi.versionName != null) version = pi.versionName;
-            build = pi.getLongVersionCode();
         } catch (PackageManager.NameNotFoundException e) {
-            // keep the empty values
+            // keep the empty value
         }
         Store.put(u, "version", version);
-        Store.put(u, "build", build);
+        Store.put(u, "build", versionCode());
         Store.put(u, "arch", Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "");
-        Store.put(u, "enabled", false);
+        Store.put(u, "enabled", update.enabled());
         Store.put(u, "self", false);
+        Store.put(u, "info", update.info());
         return u;
     }
 
@@ -1299,6 +1394,21 @@ public class MainActivity extends Activity {
                 break;
             case "openDownloads":
                 openDownloads();
+                break;
+            case "checkUpdate":
+                update.check(true);
+                break;
+            case "downloadUpdate":
+                update.download();
+                break;
+            case "installUpdate":
+                update.install();
+                break;
+            case "setUpdateAuto":
+                Store.put(store.updates(), "auto", v.optBoolean("value", true));
+                store.save();
+                pushAll();
+                if (v.optBoolean("value", true)) update.startup();
                 break;
             default:
                 backup.handle(t, v); // sign-in, backup, restore and the backup settings; anything else is ignored

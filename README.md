@@ -63,11 +63,11 @@ work the same. The GitHub build makes `RM-Browser-android-test.apk` (or `RM-Brow
 What it has: tabs (the number button), address bar (URL or search with the engine you chose), Home button, back and forward,
 bookmarks, history, downloads (through Android's download manager), share, file upload, full-screen video, dark mode,
 HTTPS-only for typed addresses, text size, the same Extensions add-ons (ad and tracker blocking at the network level),
-**OneDrive backup and restore** (see "Backup on the phone" below), and opening web links from other apps (you can pick it
-as the default browser).
+**OneDrive backup and restore** (see "Backup on the phone" below), **self-updating** (see "Updating the phone app" below),
+and opening web links from other apps (you can pick it as the default browser).
 
-What it does not have yet: private tabs, vertical tabs, tab search, finding text in a page, picking a page's camera or location permission,
-and self-updating (install the new `.apk` over the old one).
+What it does not have yet: private tabs, vertical tabs, tab search, finding text in a page, and picking a page's camera or
+location permission.
 
 Install: open the `.apk` on the phone (from **Releases**) and allow installing from that source when Android asks.
 
@@ -84,7 +84,8 @@ the layout the computer versions use (a toolbar web view plus one web view per t
 needs a small generated Kotlin layer (`WryActivity` and a `WebViewClient`) and `cargo-ndk` in the build. A Rust phone app would
 therefore be a different program: one web view, tabs kept as a list of addresses, the toolbar drawn on top of pages. That has
 not been built, and the Java app stays until you decide on it.
-**Updating:** a build made without your own key is signed with a throw-away key, so a newer build cannot be installed over it.
+**Updating:** the app can update itself (see "Updating the phone app" below), but only when builds are signed with your own key.
+A build made without your own key is signed with a throw-away key, so a newer build cannot be installed over it.
 Remove the old app first. That deletes its bookmarks and history, so press **Back up now** in Settings, Backup and Sync
 first and restore after the new app is installed (the sign-in key for the backup is deleted with the app, so you sign in
 again). To make updates install over each other, make a key once and add four repository secrets
@@ -100,6 +101,8 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `android/app/src/main/java/app/rmbrowser/MainActivity.java` | the window: tabs, address bar, menu, downloads, messages from the pages |
 | `.../Store.java` | the saved data (`state.json`, same shape as the computer version) |
 | `.../Pages.java` | address rules, and serving the built-in pages from `https://app.localhost` |
+| `.../Updater.java`, `AppUpdate.java` | looks for a newer build on GitHub, downloads it and checks its SHA-256; the steps and the page's status |
+| `.../Installer.java`, `UpdateResult.java` | the Android side of updating: the signing-key check, the install session and Android's answer |
 | `.../OneDrive.java` | OneDrive sign-in (loopback, PKCE), token refresh, the Graph calls (list, upload, download, delete) |
 | `.../Backup.java` | what goes into a backup, the page's backup commands, and applying a restore |
 | `.../KeystoreTokens.java` | keeps the OneDrive sign-in token encrypted with an Android Keystore key |
@@ -166,7 +169,33 @@ sign-in from the system keychain. Old backups in Google Drive are not touched or
 longer read them. Typed keys that older builds saved in `state.json` are ignored.
 
 The old GitHub secrets `RM_GOOGLE_CLIENT_ID`, `RM_GOOGLE_CLIENT_SECRET` and `RM_MS_CLIENT_ID` are no longer read by the
-build, so they can be deleted from the repository settings. `build.yml` does not need to change.
+build, so they can be deleted from the repository settings. The newest `build.yml` no longer mentions them.
+
+### Updating the phone app (Android)
+
+Settings, About RM Browser has the update card and a switch, **Update automatically** (on by default), like the computer
+versions. The app reads `update.json` from the **latest** release on GitHub (the same file the computer versions read; the
+build now lists the phone file in it, so **`build.yml` has to be replaced with this version**) and compares the build number
+with its own.
+
+- **Automatic** means: when you open the app and it has been about 6 hours since the last look, it checks. A newer build is
+  downloaded by itself when the connection is **not metered** (Wi-Fi); on mobile data it only says a version is available and
+  you press **Download**. The download is checked against the SHA-256 in `update.json` and thrown away if it differs.
+- **Android always asks.** An app cannot install itself silently, so a downloaded update waits for you: press **Install** on
+  the About page (or **Install update** in the ⋮ menu, which appears when one is ready), allow "Install apps" for RM Browser
+  the first time (Android opens that screen), then confirm in Android's own dialog. RM Browser closes while it updates;
+  open it again. Your bookmarks, history and settings stay.
+- **It only works with your own signing key.** Android installs an update only if it is signed with the same key as the
+  installed app. Without the four `ANDROID_*` secrets, GitHub signs each build with a new throw-away key, so the app cannot
+  be updated and says so (the file is listed as `test_key` and not downloaded). Add the secrets once, install the first build
+  made with them by hand (removing the old app first; back up to OneDrive before that), and every later build updates itself.
+- Before offering **Install**, the app compares the downloaded file's signing certificate with its own and refuses a file
+  that is not RM Browser, not newer, or signed with another key, with the reason on the About page.
+- The file is given to Android's installer in a session, so Android never has to open a file of ours (this avoids the
+  "problem parsing the package, EACCES" error that opening an APK from inside another app can cause).
+- Needs two permissions in the manifest: `REQUEST_INSTALL_PACKAGES` and `ACCESS_NETWORK_STATE` (to see whether the connection is
+  metered). The repository to ask is the one that built the app (`RM_UPDATE_REPO`, put in the manifest by Gradle); a build
+  made by hand has none and says "Updates are off in this build." A private repository cannot be read by the app.
 
 ### Backup on the phone (Android)
 
@@ -617,10 +646,22 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 - Languages: no display language for RM Browser's own menus, no Enhanced spell check, no spell-check language list and no
   custom dictionary, and no Languages section on Android. Translation is Google's page proxy, with no "Show original" button
 - There is no iPhone version, and the BSDs are not wired up
-- The Android app has no private tabs or self-update yet (see "Android")
+- The Android app has no private tabs yet (see "Android"), and it can only update itself when builds are signed with your own key
 - Restoring merges bookmarks and history by address and replaces settings
 
 ## Unverified
+
+**Android updating:** the check, download, checksum and the steps (automatic on Wi-Fi, waiting on mobile data, refusing a
+test-key build, failures, install hand-off) were run on a computer's Java against a pretend GitHub (124 checks), the
+`update.json` writer in `build.yml` was run on fake build files, and the About page was checked in a desktop browser. **Not**
+tried on a phone:
+- the install itself (`PackageInstaller` session, Android's confirm dialog, the result receiver, `REQUEST_INSTALL_PACKAGES`);
+  some phones (Xiaomi, for example) add their own installer screens or ask for more;
+- the signing-key comparison (`getPackageArchiveInfo` with `GET_SIGNING_CERTIFICATES`) and the metered-network check;
+- whether the app is allowed to download while it is in the background, and whether GitHub's real redirect works the same as
+  my pretend one;
+- reading the repository name from the manifest (`UPDATE_REPO`) at run time.
+If **Install** does nothing or Android shows an error, send me the exact words.
 
 **Android OneDrive backup:** the sign-in, token refresh, upload, list, download, delete and the backup commands were run
 on a computer's Java against a pretend Microsoft and Graph server (137 checks, including a redirect with the wrong state, a

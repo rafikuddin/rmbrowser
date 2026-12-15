@@ -25,6 +25,9 @@ android {
         targetSdk 35
         versionCode (runNumber.isInteger() ? runNumber.toInteger() : 1)
         versionName readVersion()
+        // The GitHub repository ("owner/repo") this build looks at for newer builds. Set by the GitHub build.
+        // ("none" when unset: an empty manifest value is easy to get wrong, and "none" is not a repository name, so updates stay off)
+        manifestPlaceholders = [updateRepo: ((System.getenv('RM_UPDATE_REPO') ?: '').trim() ?: 'none')]
     }
 
     // Your own signing key (made from the four GitHub secrets) when there is one. Without it the build is

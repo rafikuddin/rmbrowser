@@ -160,6 +160,7 @@ final class Store {
         ensure(u, "auto", true);
         ensure(u, "idle_restart", false);
         ensure(u, "last_check", JSONObject.NULL);
+        ensure(u, "last_check_ms", 0);
     }
 
     // ------------------------------------------------------------ saving
@@ -329,6 +330,10 @@ final class Store {
 
     JSONObject backup() {
         return obj(root, "backup");
+    }
+
+    JSONObject updates() {
+        return obj(root, "updates");
     }
 
     String deviceId() {
