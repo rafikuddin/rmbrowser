@@ -3,6 +3,7 @@ package app.rmbrowser;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.role.RoleManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -18,12 +19,12 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -43,7 +44,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -74,22 +74,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class MainActivity extends Activity {
     private static final int REQ_FILE = 71;
+    private static final int REQ_DEFAULT = 72;
     private static final int MAX_TABS = 40;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
-
-    private static final int M_NEWTAB = 1;
-    private static final int M_FORWARD = 2;
-    private static final int M_STAR = 3;
-    private static final int M_BOOKMARKS = 4;
-    private static final int M_HISTORY = 5;
-    private static final int M_DOWNLOADS = 6;
-    private static final int M_SETTINGS = 7;
-    private static final int M_SHARE = 8;
-    private static final int M_ABOUT = 9;
-    private static final int M_EXTENSIONS = 10;
-    private static final int M_SITE = 11;
-    private static final int M_UPDATE = 12;
 
     private static final class Tab {
         final int id;
@@ -154,6 +142,9 @@ public class MainActivity extends Activity {
     private ImageButton homeBtn;
     private ImageButton reloadBtn;
     private ImageButton menuBtn;
+    private MenuPopup menu;
+    private int insetTop;
+    private int insetBottom;
     private TextView tabsBtn;
 
     private int cBg;
@@ -345,6 +336,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        closeMenu();
         if (active != null && active.view != null) active.view.onPause();
         saveSession();
         CookieManager.getInstance().flush();
@@ -378,6 +370,7 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
+        closeMenu();
         applyTheme();
         refreshBar();
     }
@@ -510,6 +503,8 @@ public class MainActivity extends Activity {
 
         // Keep the bar clear of the status bar, the gesture bar and the keyboard.
         root.setOnApplyWindowInsetsListener((v, ins) -> {
+            insetTop = ins.getSystemWindowInsetTop();
+            insetBottom = ins.getSystemWindowInsetBottom();
             column.setPadding(ins.getSystemWindowInsetLeft(), ins.getSystemWindowInsetTop(),
                     ins.getSystemWindowInsetRight(), ins.getSystemWindowInsetBottom());
             return ins;
@@ -796,73 +791,128 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ menu
 
+    private void closeMenu() {
+        if (menu != null) {
+            menu.dismiss();
+            menu = null;
+        }
+    }
+
     private void showMenu() {
         if (active == null) return;
-        PopupMenu pm = new PopupMenu(this, menuBtn);
-        Menu m = pm.getMenu();
+        closeMenu();
         boolean web = Pages.isWeb(active.url);
-        boolean starred = web && store.isBookmarked(active.url);
-        if (update.isReady()) m.add(Menu.NONE, M_UPDATE, Menu.NONE, "Install update");
-        m.add(Menu.NONE, M_NEWTAB, Menu.NONE, "New tab");
-        m.add(Menu.NONE, M_FORWARD, Menu.NONE, "Forward").setEnabled(active.view != null && active.view.canGoForward());
-        m.add(Menu.NONE, M_STAR, Menu.NONE, starred ? "Remove bookmark" : "Add bookmark").setEnabled(web);
-        m.add(Menu.NONE, M_SHARE, Menu.NONE, "Share").setEnabled(web);
-        m.add(Menu.NONE, M_BOOKMARKS, Menu.NONE, "Bookmarks");
-        m.add(Menu.NONE, M_HISTORY, Menu.NONE, "History");
-        m.add(Menu.NONE, M_DOWNLOADS, Menu.NONE, "Downloads");
-        int blockedNow = active.blocked.get();
-        m.add(Menu.NONE, M_EXTENSIONS, Menu.NONE, blockedNow > 0 ? "Extensions (" + blockedNow + " blocked)" : "Extensions");
         final String site = web ? Blocker.cleanSite(Uri.parse(active.url).getHost()) : null;
-        if (site != null) {
-            boolean paused = Blocker.pausedFor(addons.off, site);
-            m.add(Menu.NONE, M_SITE, Menu.NONE, paused ? "Turn add-ons back on for " + site : "Pause add-ons on " + site);
+        MenuModel.State s = new MenuModel.State();
+        s.web = web;
+        s.starred = web && store.isBookmarked(active.url);
+        s.canBack = active.view != null && active.view.canGoBack();
+        s.canForward = active.view != null && active.view.canGoForward();
+        s.loading = active.loading;
+        s.updateReady = update.isReady();
+        s.canMakeDefault = !isDefaultBrowser();
+        s.blocked = active.blocked.get();
+        s.site = site;
+        s.paused = site != null && Blocker.pausedFor(addons.off, site);
+        menu = new MenuPopup(this, root, new MenuPopup.Colors(cSurface, cBg, cFg, cMuted, cAccent), id -> onMenuPick(id, site));
+        menu.show(MenuModel.buttons(s), MenuModel.sections(s), insetTop, insetBottom);
+    }
+
+    private void onMenuPick(int id, String site) {
+        if (active == null) return;
+        switch (id) {
+            case MenuModel.B_BACK:
+                if (active.view != null && active.view.canGoBack()) active.view.goBack();
+                break;
+            case MenuModel.B_FORWARD:
+                if (active.view != null && active.view.canGoForward()) active.view.goForward();
+                break;
+            case MenuModel.B_STAR:
+                toggleBookmark();
+                break;
+            case MenuModel.B_SHARE:
+                share(active.url);
+                break;
+            case MenuModel.B_RELOAD:
+                if (active.view != null) {
+                    if (active.loading) active.view.stopLoading();
+                    else active.view.reload();
+                }
+                break;
+            case MenuModel.R_UPDATE:
+                update.install();
+                break;
+            case MenuModel.R_NEWTAB:
+                addTab(Pages.internal("newtab"), true);
+                break;
+            case MenuModel.R_HISTORY:
+                openPage("history");
+                break;
+            case MenuModel.R_BOOKMARKS:
+                openPage("bookmarks");
+                break;
+            case MenuModel.R_DOWNLOADS:
+                openPage("downloads");
+                break;
+            case MenuModel.R_EXTENSIONS:
+                openPage("settings#extensions");
+                break;
+            case MenuModel.R_SITE:
+                if (site != null) toggleSite(site);
+                break;
+            case MenuModel.R_DELETE:
+                openPage("settings#privacy");
+                break;
+            case MenuModel.R_SETTINGS:
+                openPage("settings");
+                break;
+            case MenuModel.R_HELP:
+                openPage("help");
+                break;
+            case MenuModel.R_DEFAULT:
+                makeDefault();
+                break;
+            default:
+                break;
         }
-        m.add(Menu.NONE, M_SETTINGS, Menu.NONE, "Settings");
-        m.add(Menu.NONE, M_ABOUT, Menu.NONE, "Help and About");
-        pm.setOnMenuItemClickListener(item -> {
-            switch (item.getItemId()) {
-                case M_UPDATE:
-                    update.install();
-                    break;
-                case M_NEWTAB:
-                    addTab(Pages.internal("newtab"), true);
-                    break;
-                case M_FORWARD:
-                    if (active.view != null) active.view.goForward();
-                    break;
-                case M_STAR:
-                    toggleBookmark();
-                    break;
-                case M_SHARE:
-                    share(active.url);
-                    break;
-                case M_BOOKMARKS:
-                    openPage("bookmarks");
-                    break;
-                case M_HISTORY:
-                    openPage("history");
-                    break;
-                case M_DOWNLOADS:
-                    openPage("downloads");
-                    break;
-                case M_EXTENSIONS:
-                    openPage("settings#extensions");
-                    break;
-                case M_SITE:
-                    if (site != null) toggleSite(site);
-                    break;
-                case M_SETTINGS:
-                    openPage("settings");
-                    break;
-                case M_ABOUT:
-                    openPage("help");
-                    break;
-                default:
-                    break;
+    }
+
+    /** True when Android already sends web links to RM Browser. */
+    private boolean isDefaultBrowser() {
+        try {
+            RoleManager rm = (RoleManager) getSystemService(Context.ROLE_SERVICE);
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_BROWSER)) return rm.isRoleHeld(RoleManager.ROLE_BROWSER);
+        } catch (RuntimeException ignored) {
+            // fall through to asking which app a web link would open in
+        }
+        try {
+            ResolveInfo ri = getPackageManager().resolveActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/")), PackageManager.MATCH_DEFAULT_ONLY);
+            return ri != null && ri.activityInfo != null && getPackageName().equals(ri.activityInfo.packageName);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Asks Android to make RM Browser the default browser. Android shows its own question, and RM Browser cannot answer it. */
+    private void makeDefault() {
+        try {
+            RoleManager rm = (RoleManager) getSystemService(Context.ROLE_SERVICE);
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_BROWSER)) {
+                if (rm.isRoleHeld(RoleManager.ROLE_BROWSER)) {
+                    toast("RM Browser is already your default browser");
+                    return;
+                }
+                startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_BROWSER), REQ_DEFAULT);
+                return;
             }
-            return true;
-        });
-        pm.show();
+        } catch (RuntimeException ignored) {
+            // fall through to the settings screen
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+        } catch (RuntimeException e) {
+            toast("Open Settings, then Apps, then Default apps, and choose RM Browser as the browser");
+        }
     }
 
     private void toggleBookmark() {

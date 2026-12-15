@@ -78,6 +78,21 @@ own Back key does the same. The search bar matches names and keywords ("dark" fi
 "You and Google" account row, Address bar position, Safety check, Default browser or Autofill row because the phone app does
 not have those features. This is the shared `ui/pages.html`, so it needs no Java change; computers keep the sidebar layout.
 
+**The menu on the phone** (the three dots) looks like Chrome for Android's: a rounded card at the top right with a row of five
+round buttons (Back, Forward, Add or Remove bookmark, Share, Reload, which turns into Stop while a page loads), then rows in
+groups with a thin line between them:
+- **Install update** (only when a downloaded update is waiting, in the accent colour) and **New tab**;
+- **History**, **Bookmarks**, **Downloads**;
+- **Extensions** (with the number of ads and trackers blocked on the page) and, on a web page, **Pause add-ons on this site**
+  or **Turn add-ons back on for this site**;
+- **Delete browsing data** (opens Settings, Privacy and security, where history is cleared), **Settings**, **Help and About**;
+- **Make RM Browser default**, only while RM Browser is not the default browser. It asks Android's own question
+  (`RoleManager`, Android 10 and later) and falls back to the Default apps screen in Settings.
+Back and Forward are greyed out when there is no page behind or ahead, and Bookmark and Share are greyed out on the new tab
+page and other built-in pages. Chrome's Incognito, tab groups, Recent tabs, Customize and Download-page rows are left out
+because RM Browser has none of those. A long menu scrolls on a small phone. The colours follow the app's Light and Dark theme.
+`MenuModel.java` decides what is shown (and is tested on a computer), `MenuPopup.java` draws it.
+
 **Why the phone app is still Java, not Rust.** The computer versions use wry (the Rust web view library). On Android wry
 supports one web view only: its Android `build_as_child` is the same as a normal web view and `set_bounds` does nothing, so
 the layout the computer versions use (a toolbar web view plus one web view per tab) cannot be built there. wry also always
@@ -101,6 +116,7 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `android/app/src/main/java/app/rmbrowser/MainActivity.java` | the window: tabs, address bar, menu, downloads, messages from the pages |
 | `.../Store.java` | the saved data (`state.json`, same shape as the computer version) |
 | `.../Pages.java` | address rules, and serving the built-in pages from `https://app.localhost` |
+| `.../MenuModel.java`, `MenuPopup.java` | the three-dot menu: which buttons and rows show for the page in front, and the card that draws them |
 | `.../Updater.java`, `AppUpdate.java` | looks for a newer build on GitHub, downloads it and checks its SHA-256; the steps and the page's status |
 | `.../Installer.java`, `UpdateResult.java` | the Android side of updating: the signing-key check, the install session and Android's answer |
 | `.../OneDrive.java` | OneDrive sign-in (loopback, PKCE), token refresh, the Graph calls (list, upload, download, delete) |
@@ -662,6 +678,21 @@ tried on a phone:
   my pretend one;
 - reading the repository name from the manifest (`UPDATE_REPO`) at run time.
 If **Install** does nothing or Android shows an error, send me the exact words.
+
+**Android menu (new):** which buttons and rows show, their names, the greyed-out states, and the order were run on a computer's
+Java (109 checks), and the card's code was compiled against stand-in Android classes. A rough drawing of it at the same sizes
+was looked at in a desktop browser. The real card was **never drawn by Android**: nothing was run on a phone. Things to look
+at first:
+- where the card lands (top right, under the status bar, with the shadow not cut off) and whether it clears the camera cut-out
+  or the rounded corners on your phone;
+- that a tap on an empty part of the screen or the Back key closes it, and that the card closes when you turn the phone;
+- that the five round buttons fit side by side on a narrow screen, and that a long page address in **Pause add-ons on ...**
+  is shortened with dots instead of pushing the card wider;
+- that the card scrolls when the phone's screen is too short for all rows (it is about 700 dp tall with every row shown);
+- that the greyed-out buttons really do nothing when touched;
+- **Make RM Browser default:** `RoleManager.createRequestRoleIntent` shows Android's question on your phone. On some phones
+  (Xiaomi, for example) it may instead open the Default apps screen, or show nothing. The row is hidden once RM Browser is the
+  default. Android does not let an app make itself the default without asking.
 
 **Android OneDrive backup:** the sign-in, token refresh, upload, list, download, delete and the backup commands were run
 on a computer's Java against a pretend Microsoft and Graph server (137 checks, including a redirect with the wrong state, a
