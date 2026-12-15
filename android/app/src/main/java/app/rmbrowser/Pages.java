@@ -19,7 +19,7 @@ import java.util.Map;
  */
 final class Pages {
     static final String ORIGIN = "https://app.localhost";
-    private static final String[] ROUTES = {"newtab", "settings", "history", "bookmarks", "downloads", "help", "welcome"};
+    private static final String[] ROUTES = {"newtab", "settings", "history", "bookmarks", "downloads", "help", "welcome", "private"};
 
     // What the internal pages are allowed to do: run their own inline script and show their own logo. Nothing
     // else, and no other site can put them in a frame.
@@ -88,14 +88,19 @@ final class Pages {
         if (url == null) return "";
         if (!isInternal(url)) return url;
         String r = route(url);
-        return r.equals("newtab") ? "" : "about:" + r;
+        return r.equals("newtab") || r.equals("private") ? "" : "about:" + r;
     }
 
     /** Turns what was typed into an address to load. Same rules as the desktop program. */
     static String resolve(String text, Store store) {
         String t = text == null ? "" : text.trim();
         if (t.isEmpty()) return null;
-        if (t.startsWith("about:")) return internal(t.substring(6));
+        if (t.startsWith("about:")) {
+            String p = t.substring(6);
+            // the private tab's start page belongs to private tabs only; typed in another tab it is just the new tab page
+            if (p.replace("/", "").startsWith("private")) p = "newtab";
+            return internal(p);
+        }
         if (t.startsWith("http://")) {
             String rest = t.substring(7);
             boolean local = rest.startsWith("localhost") || rest.startsWith("127.0.0.1");

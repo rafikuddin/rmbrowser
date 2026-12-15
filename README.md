@@ -66,7 +66,7 @@ HTTPS-only for typed addresses, text size, the same Extensions add-ons (ad and t
 **OneDrive backup and restore** (see "Backup on the phone" below), **self-updating** (see "Updating the phone app" below),
 and opening web links from other apps (you can pick it as the default browser).
 
-What it does not have yet: private tabs, vertical tabs, tab search, finding text in a page, and picking a page's camera or
+What it does not have yet: vertical tabs, tab search, finding text in a page, and picking a page's camera or
 location permission.
 
 Install: open the `.apk` on the phone (from **Releases**) and allow installing from that source when Android asks.
@@ -81,7 +81,9 @@ not have those features. This is the shared `ui/pages.html`, so it needs no Java
 **The menu on the phone** (the three dots) looks like Chrome for Android's: a rounded card at the top right with a row of five
 round buttons (Back, Forward, Add or Remove bookmark, Share, Reload, which turns into Stop while a page loads), then rows in
 groups with a thin line between them:
-- **Install update** (only when a downloaded update is waiting, in the accent colour) and **New tab**;
+- **Install update** (only when a downloaded update is waiting, in the accent colour), **New tab**, **New Incognito tab** and
+  **Add tab to new group** (it reads **Add tab to group** once a group exists, and **Remove tab from group** when the tab
+  is in one; it is left out in a private tab);
 - **History**, **Bookmarks**, **Downloads**;
 - **Extensions** (with the number of ads and trackers blocked on the page) and, on a web page, **Pause add-ons on this site**
   or **Turn add-ons back on for this site**;
@@ -89,9 +91,38 @@ groups with a thin line between them:
 - **Make RM Browser default**, only while RM Browser is not the default browser. It asks Android's own question
   (`RoleManager`, Android 10 and later) and falls back to the Default apps screen in Settings.
 Back and Forward are greyed out when there is no page behind or ahead, and Bookmark and Share are greyed out on the new tab
-page and other built-in pages. Chrome's Incognito, tab groups, Recent tabs, Customize and Download-page rows are left out
+page and other built-in pages. Chrome's Recent tabs, Customize and Download-page rows are left out
 because RM Browser has none of those. A long menu scrolls on a small phone. The colours follow the app's Light and Dark theme.
 `MenuModel.java` decides what is shown (and is tested on a computer), `MenuPopup.java` draws it.
+
+**Private (Incognito) tabs on the phone.** **New Incognito tab** in the menu, or **Private tab** in the tab list, opens a tab
+that works like this:
+- It gets its own web view *profile* (`androidx.webkit` multi-profile: `WebViewCompat.setProfile`), so its cookies, site
+  storage and cache are apart from every other tab's. All private tabs share one profile for the session, so a site you sign
+  in to in one private tab is signed in in the others, and nothing carries over from your normal tabs.
+- It is never added to history, never saved in the session (so it is gone when you restart the app or Android closes it in
+  the background), and left out of OneDrive backups. Downloads still go to the Downloads folder but are not added to the
+  Downloads page. Bookmarks you add are kept.
+- Android's autofill is switched off for it, and on Android 13 and later it shows no picture in the list of recent apps.
+  Screenshots are **not** blocked.
+- While a private tab is in front the whole app is dark with a lavender accent, and the address box has the Incognito icon.
+  The start page of a private tab (`about:private`, built into `ui/pages.html`) says what is and is not kept.
+- It needs an Android System WebView that supports multi-profile. If it does not, the phone says "Private tabs need a newer
+  Android System WebView" and no private tab is made. A private tab never falls back to the shared profile: if its own
+  storage cannot be set up, the tab is closed.
+- When the last private tab is closed its cookies and site data are cleared. Android will not delete a profile that was
+  used in the running app, so each private session has a new profile name (`rm_private_<time>`) and the old ones are deleted
+  the next time the app starts, before any web view exists (`PrivateProfile.purgeOld`).
+- Private tabs cannot be put in a group.
+
+**Tab groups on the phone.** **Add tab to new group** asks for a name and one of nine colours (Grey, Blue, Red, Yellow, Green,
+Pink, Purple, Cyan, Orange; the first colour no group uses is suggested). The tab list shows a group as a coloured heading
+with the group's name and number of tabs, and a coloured bar beside each of its tabs. Touch the heading to hide or show its
+tabs (this is not saved); its ⋮ has **Rename or change colour**, **Ungroup tabs** and **Close group**. A tab can be added to
+an existing group from the menu (**Add tab to group**) and taken out again (**Remove tab from group**). The tabs of a group
+always sit next to each other, and a group with no tab left is dropped. Groups, their names and colours are saved with the
+session (`restore_groups` and `restore_tab_groups` in `state.json`; the computer versions ignore these keys).
+`TabGroups.java` holds the rules and is tested on a computer.
 
 **Why the phone app is still Java, not Rust.** The computer versions use wry (the Rust web view library). On Android wry
 supports one web view only: its Android `build_as_child` is the same as a normal web view and `set_bounds` does nothing, so
@@ -117,6 +148,8 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `.../Store.java` | the saved data (`state.json`, same shape as the computer version) |
 | `.../Pages.java` | address rules, and serving the built-in pages from `https://app.localhost` |
 | `.../MenuModel.java`, `MenuPopup.java` | the three-dot menu: which buttons and rows show for the page in front, and the card that draws them |
+| `.../TabGroups.java` | tab group rules: colours, name cleaning, and where a tab goes so a group stays in one piece |
+| `.../PrivateProfile.java` | the web view profile for private tabs: attach, cookies for downloads, end of session, clean-up at start |
 | `.../Updater.java`, `AppUpdate.java` | looks for a newer build on GitHub, downloads it and checks its SHA-256; the steps and the page's status |
 | `.../Installer.java`, `UpdateResult.java` | the Android side of updating: the signing-key check, the install session and Android's answer |
 | `.../OneDrive.java` | OneDrive sign-in (loopback, PKCE), token refresh, the Graph calls (list, upload, download, delete) |
@@ -679,8 +712,27 @@ tried on a phone:
 - reading the repository name from the manifest (`UPDATE_REPO`) at run time.
 If **Install** does nothing or Android shows an error, send me the exact words.
 
-**Android menu (new):** which buttons and rows show, their names, the greyed-out states, and the order were run on a computer's
-Java (109 checks), and the card's code was compiled against stand-in Android classes. A rough drawing of it at the same sizes
+**Android private tabs and tab groups (new):** the group rules (where a tab lands so a group stays in one piece, names, ids,
+colours) and which menu rows show were run on a computer's Java (60 checks for groups, 130 for the menu; I broke the rules on
+purpose and the tests caught it), and the private start page was checked in a desktop browser at phone width in the light,
+dark and system themes. All the Android code was compiled against stand-in Android classes, which can hide a wrong name, so
+the first real build may show one. **Nothing was run on a phone.** Things to look at first:
+- that a private tab really has its own cookies: sign in to a site in a normal tab, open the same site in a private tab (it must
+  not be signed in), then close the private tab, open a new one and check nothing is left;
+- that `WebViewCompat.setProfile` is accepted right after `new WebView(...)` (it must be the first thing done with it) and that
+  the private tab's page loads, including the built-in start page and its search box;
+- that old `rm_private_*` profiles are really deleted at the next start (`ProfileStore.deleteProfile`), and that a phone with an
+  old WebView says "Private tabs need a newer Android System WebView" instead of failing;
+- the whole-app dark lavender palette switching on and off as you move between a private and a normal tab, and the status and
+  gesture bars following it;
+- that a private tab's downloads work with the private cookies and do not appear on the Downloads page;
+- the tab list: the group headings, the coloured bars, hiding and showing a group, the ⋮ actions, the colour picker and the
+  name box with the keyboard (these are plain Android dialogs and were never drawn);
+- that the picture in the list of recent apps is hidden for a private tab on Android 13 and later;
+- that Xiaomi's own recent-apps screen and "Close all" behave (a private session ends when the app is closed).
+
+**Android menu:** which buttons and rows show, their names, the greyed-out states, and the order were run on a computer's
+Java (109 checks before the private and group rows were added), and the card's code was compiled against stand-in Android classes. A rough drawing of it at the same sizes
 was looked at in a desktop browser. The real card was **never drawn by Android**: nothing was run on a phone. Things to look
 at first:
 - where the card lands (top right, under the status bar, with the shadow not cut off) and whether it clears the camera cut-out

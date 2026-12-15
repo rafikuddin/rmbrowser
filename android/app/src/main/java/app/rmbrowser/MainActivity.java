@@ -79,8 +79,27 @@ public class MainActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
+    /** A tab group: a name and a colour. The tabs in it point to it by number. */
+    private static final class Group {
+        final int id;
+        String name;
+        int color; // an index into TabGroups.COLORS
+        /** Hidden in the tab list. Not saved. */
+        boolean collapsed;
+
+        Group(int id, String name, int color) {
+            this.id = id;
+            this.name = name;
+            this.color = color;
+        }
+    }
+
     private static final class Tab {
         final int id;
+        /** A private tab: its own cookies and storage, no history, not kept when the app restarts. */
+        final boolean priv;
+        /** The number of the tab group this tab is in, or 0. */
+        int group;
         WebView view; // made when the tab is first shown, so restored tabs do not all load at once
         String url;
         String title = "";
@@ -93,9 +112,14 @@ public class MainActivity extends Activity {
         /** An add-on setting changed after this page loaded: it loads again the next time the tab is used. */
         boolean stale;
 
-        Tab(int id, String url) {
+        Tab(int id, String url, boolean priv) {
             this.id = id;
             this.url = url;
+            this.priv = priv;
+        }
+
+        Tab(int id, String url) {
+            this(id, url, false);
         }
     }
 
@@ -129,6 +153,9 @@ public class MainActivity extends Activity {
     private String addonScript = "";
     private volatile AddonCfg addons;
     private final ArrayList<Tab> tabs = new ArrayList<>();
+    private final ArrayList<Group> groups = new ArrayList<>();
+    private int nextGroupId = 1;
+    private final PrivateProfile privProfile = new PrivateProfile();
     private Tab active;
     private int nextId = 1;
 
@@ -194,7 +221,7 @@ public class MainActivity extends Activity {
             public List<String> openTabUrls() {
                 ArrayList<String> out = new ArrayList<>();
                 for (Tab t : tabs) {
-                    if (Pages.isWeb(t.url)) out.add(t.url);
+                    if (!t.priv && Pages.isWeb(t.url)) out.add(t.url);
                 }
                 return out;
             }
@@ -288,6 +315,7 @@ public class MainActivity extends Activity {
                 Installer.install(MainActivity.this, apk);
             }
         }, Updater.forRepo(Installer.repo(this)));
+        PrivateProfile.purgeOld(); // before any web view exists: what private tabs of earlier runs left behind
         blocker = Blocker.load(this);
         addonScript = Blocker.readAsset(this, "addons.js");
         refreshAddons();
@@ -296,10 +324,17 @@ public class MainActivity extends Activity {
         applyTheme();
 
         JSONArray urls = store.savedTabs();
+        JSONArray gids = store.savedTabGroups();
+        restoreGroups(store.savedGroups());
         for (int i = 0; i < urls.length() && tabs.size() < MAX_TABS; i++) {
             String u = urls.optString(i, "");
-            if (!u.isEmpty()) tabs.add(new Tab(nextId++, u));
+            if (u.isEmpty()) continue;
+            Tab t = new Tab(nextId++, u);
+            int gid = gids.optInt(i, 0);
+            if (groupOf(gid) != null) t.group = gid;
+            tabs.add(t);
         }
+        pruneGroups();
         if (tabs.isEmpty()) tabs.add(new Tab(nextId++, Pages.internal("newtab")));
         int idx = Math.max(0, Math.min(store.savedActive(), tabs.size() - 1));
         select(tabs.get(idx));
@@ -364,6 +399,7 @@ public class MainActivity extends Activity {
                 t.view = null;
             }
         }
+        privProfile.end();
         super.onDestroy();
     }
 
@@ -376,13 +412,35 @@ public class MainActivity extends Activity {
     }
 
     private void saveSession() {
+        // Private tabs are never saved: they are gone when the app restarts.
         JSONArray urls = new JSONArray();
+        JSONArray gids = new JSONArray();
         int act = 0;
-        for (int i = 0; i < tabs.size(); i++) {
-            urls.put(tabs.get(i).url);
-            if (tabs.get(i) == active) act = i;
+        int kept = 0;
+        for (Tab t : tabs) {
+            if (t.priv) {
+                if (t == active) act = Math.max(0, kept - 1);
+                continue;
+            }
+            if (t == active) act = kept;
+            urls.put(t.url);
+            gids.put(t.group);
+            kept++;
+        }
+        JSONArray gs = new JSONArray();
+        try {
+            for (Group g : groups) {
+                JSONObject o = new JSONObject();
+                o.put("id", g.id);
+                o.put("name", g.name);
+                o.put("color", g.color);
+                gs.put(o);
+            }
+        } catch (org.json.JSONException ignored) {
+            gs = new JSONArray();
         }
         store.saveTabs(urls, act);
+        store.saveGroups(gs, gids);
         store.save();
     }
 
@@ -512,6 +570,11 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
+    /** True while a private tab is the one in front. */
+    private boolean privateUi() {
+        return active != null && active.priv;
+    }
+
     private boolean isDark() {
         String t = store.setting("theme");
         if ("Dark".equals(t)) return true;
@@ -528,6 +591,13 @@ public class MainActivity extends Activity {
         cFg = d ? 0xFFE6EBE9 : 0xFF1B1F23;
         cMuted = d ? 0xFF9AA6A2 : 0xFF58616A;
         cAccent = d ? 0xFF45C2AA : 0xFF0B6E5F;
+        if (privateUi()) { // a private tab in front: always dark, and a different tint so it is easy to tell
+            cBg = 0xFF16151B;
+            cSurface = 0xFF25242C;
+            cFg = 0xFFEDEBF2;
+            cMuted = 0xFFA9A6B5;
+            cAccent = 0xFFB9A8FF;
+        }
 
         root.setBackgroundColor(cSurface);
         bar.setBackgroundColor(cSurface);
@@ -562,7 +632,7 @@ public class MainActivity extends Activity {
 
     /** Status bar and gesture bar: same colour as the toolbar, with icons that can be read on it. */
     private void applyBars() {
-        boolean d = isDark();
+        boolean d = isDark() || privateUi();
         getWindow().setStatusBarColor(cSurface);
         getWindow().setNavigationBarColor(cSurface);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -587,6 +657,9 @@ public class MainActivity extends Activity {
         if (!urlBox.hasFocus()) urlBox.setText(Pages.display(active.url));
         urlBox.setHint("Search " + store.setting("engine") + " or type a URL");
         homeBtn.setVisibility(store.flag("show_home") ? View.VISIBLE : View.GONE);
+        urlBox.setCompoundDrawablesRelativeWithIntrinsicBounds(active.priv ? R.drawable.ic_incognito : 0, 0, 0, 0);
+        urlBox.setCompoundDrawablePadding(dp(10));
+        urlBox.setCompoundDrawableTintList(ColorStateList.valueOf(cFg));
         reloadBtn.setImageResource(active.loading ? R.drawable.ic_close : R.drawable.ic_refresh);
         reloadBtn.setContentDescription(active.loading ? "Stop" : "Reload");
         refreshProgress();
@@ -652,15 +725,28 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ tabs
 
     private Tab addTab(String url, boolean show) {
+        return addTab(url, show, false);
+    }
+
+    private Tab addTab(String url, boolean show, boolean priv) {
         if (tabs.size() >= MAX_TABS) {
             toast("Too many tabs open. Close one first.");
             return active;
         }
-        Tab t = new Tab(nextId++, url);
+        Tab t = new Tab(nextId++, url, priv);
         tabs.add(t);
         if (show) select(t);
         else refreshBar();
         return t;
+    }
+
+    /** A private tab: its own cookies and storage, no history, gone when the app restarts. */
+    private void newPrivateTab() {
+        if (!PrivateProfile.supported()) {
+            toast("Private tabs need a newer Android System WebView. Update it in Google Play.");
+            return;
+        }
+        addTab(Pages.internal("private"), true, true);
     }
 
     private void select(Tab t) {
@@ -668,7 +754,12 @@ public class MainActivity extends Activity {
         if (prev != null && prev != t && prev.view != null) prev.view.onPause();
         active = t;
         boolean fresh = t.view == null;
-        ensureView(t);
+        if (!ensureView(t)) {
+            // A private tab must never fall back to the shared storage, so it is closed instead.
+            toast("Private tabs are not available on this phone.");
+            closeTab(t);
+            return;
+        }
         // An add-on setting changed since this page loaded: load it again now that it is shown.
         if (t.stale) {
             t.stale = false;
@@ -677,6 +768,9 @@ public class MainActivity extends Activity {
         content.removeAllViews();
         content.addView(t.view, new FrameLayout.LayoutParams(MATCH, MATCH));
         t.view.onResume();
+        if (prev == null || prev.priv != t.priv) applyTheme();
+        // A private tab does not show its page in the list of recent apps.
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!t.priv);
         refreshBar();
     }
 
@@ -690,6 +784,12 @@ public class MainActivity extends Activity {
             t.view.destroy();
             t.view = null;
         }
+        if (t.priv) {
+            boolean more = false;
+            for (Tab o : tabs) if (o.priv) more = true;
+            if (!more) privProfile.end(); // the last private tab: forget the private session
+        }
+        pruneGroups();
         if (tabs.isEmpty()) {
             active = null;
             addTab(Pages.internal("newtab"), true);
@@ -713,7 +813,7 @@ public class MainActivity extends Activity {
     private void goHome() {
         String home = store.setting("home_url").trim();
         String url = home.isEmpty() ? null : Pages.resolve(home, store);
-        if (active != null) load(active, url != null ? url : Pages.internal("newtab"));
+        if (active != null) load(active, url != null ? url : Pages.internal(active.priv ? "private" : "newtab"));
     }
 
     private void openPage(String route) {
@@ -736,7 +836,26 @@ public class MainActivity extends Activity {
         if (!t.title.isEmpty()) return t.title;
         String d = Pages.display(t.url);
         if (!d.isEmpty()) return Pages.isInternal(t.url) ? d : hostOf(t.url);
-        return "New tab";
+        return t.priv ? "New private tab" : "New tab";
+    }
+
+    /** The text colour of the system dialogs, so the small icons in them can be read in light and dark. */
+    private int dialogTextColor() {
+        TypedValue tv = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.textColorPrimary, tv, true)) {
+            return tv.resourceId != 0 ? getColor(tv.resourceId) : tv.data;
+        }
+        return cFg;
+    }
+
+    private View dot(int color, int size) {
+        View v = new View(this);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(color);
+        v.setBackground(g);
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
+        return v;
     }
 
     private void showTabs() {
@@ -747,22 +866,42 @@ public class MainActivity extends Activity {
 
         final AlertDialog[] dialog = new AlertDialog[1];
         final Runnable[] fill = new Runnable[1];
+        final int ink = dialogTextColor();
         fill[0] = () -> {
             list.removeAllViews();
+            int previous = 0;
             for (final Tab t : new ArrayList<>(tabs)) {
+                final Group g = groupOf(t.group);
+                if (g != null && t.group != previous) list.addView(groupHeader(g, fill[0], ink));
+                previous = g != null ? t.group : 0;
+                if (g != null && g.collapsed) continue;
+
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(20), dp(2), dp(8), dp(2));
+                row.setPadding(dp(g != null ? 12 : 20), dp(2), dp(8), dp(2));
+                if (g != null) {
+                    View bar = new View(this);
+                    bar.setBackgroundColor(TabGroups.COLORS[g.color]);
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(4), dp(40));
+                    blp.setMargins(0, 0, dp(12), 0);
+                    row.addView(bar, blp);
+                }
 
                 TextView label = new TextView(this);
-                String second = Pages.isWeb(t.url) ? "\n" + hostOf(t.url) : "";
+                String host = Pages.isWeb(t.url) ? hostOf(t.url) : "";
+                String second = t.priv ? "\nPrivate tab" + (host.isEmpty() ? "" : " \u00b7 " + host) : host.isEmpty() ? "" : "\n" + host;
                 label.setText(labelOf(t) + second);
                 label.setMaxLines(2);
                 label.setEllipsize(TextUtils.TruncateAt.END);
                 label.setTextSize(15);
                 label.setMinHeight(dp(52));
                 label.setGravity(Gravity.CENTER_VERTICAL);
+                if (t.priv) {
+                    label.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_incognito, 0, 0, 0);
+                    label.setCompoundDrawablePadding(dp(10));
+                    label.setCompoundDrawableTintList(ColorStateList.valueOf(ink));
+                }
                 if (t == active) label.setTypeface(Typeface.DEFAULT_BOLD);
                 label.setOnClickListener(v -> {
                     dialog[0].dismiss();
@@ -774,6 +913,7 @@ public class MainActivity extends Activity {
                     closeTab(t);
                     fill[0].run();
                 });
+                x.setColorFilter(ink);
                 row.addView(x);
                 list.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
             }
@@ -784,9 +924,261 @@ public class MainActivity extends Activity {
                 .setTitle("Tabs")
                 .setView(scroll)
                 .setPositiveButton("New tab", (d, w) -> addTab(Pages.internal("newtab"), true))
+                .setNeutralButton("Private tab", (d, w) -> newPrivateTab())
                 .setNegativeButton("Close", null)
                 .create();
         dialog[0].show();
+    }
+
+    /** The line above the tabs of a group: its colour, its name and how many tabs it has. Touch it to hide or show them. */
+    private View groupHeader(final Group g, final Runnable refresh, int ink) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), dp(2), dp(8), dp(2));
+        row.setMinimumHeight(dp(48));
+
+        View d = dot(TabGroups.COLORS[g.color], 14);
+        LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) d.getLayoutParams();
+        dlp.setMargins(0, 0, dp(12), 0);
+        row.addView(d);
+
+        int n = tabsIn(g);
+        TextView label = new TextView(this);
+        label.setText((g.collapsed ? "\u25B8 " : "\u25BE ") + groupTitle(g) + " \u00b7 " + n + (n == 1 ? " tab" : " tabs"));
+        label.setTextSize(14);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setMaxLines(1);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setMinHeight(dp(48));
+        label.setGravity(Gravity.CENTER_VERTICAL);
+        label.setContentDescription((g.collapsed ? "Show " : "Hide ") + "tabs of " + groupTitle(g));
+        label.setOnClickListener(v -> {
+            g.collapsed = !g.collapsed;
+            refresh.run();
+        });
+        row.addView(label, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        ImageButton more = iconButton(R.drawable.ic_more, "Group options", v -> showGroupActions(g, refresh));
+        more.setColorFilter(ink);
+        row.addView(more);
+        return row;
+    }
+
+    // ------------------------------------------------------------ tab groups
+
+    private Group groupOf(int id) {
+        if (id == 0) return null;
+        for (Group g : groups) if (g.id == id) return g;
+        return null;
+    }
+
+    private String groupTitle(Group g) {
+        return g.name.isEmpty() ? "Unnamed group" : g.name;
+    }
+
+    private int tabsIn(Group g) {
+        int n = 0;
+        for (Tab t : tabs) if (t.group == g.id) n++;
+        return n;
+    }
+
+    private void restoreGroups(JSONArray saved) {
+        for (int i = 0; i < saved.length() && groups.size() < MAX_TABS; i++) {
+            JSONObject o = saved.optJSONObject(i);
+            if (o == null) continue;
+            int id = o.optInt("id", 0);
+            if (id <= 0 || groupOf(id) != null) continue;
+            groups.add(new Group(id, TabGroups.cleanName(o.optString("name", "")), TabGroups.safeColor(o.optInt("color", 0))));
+            if (id >= nextGroupId) nextGroupId = id + 1;
+        }
+    }
+
+    /** Drops groups that have no tab left. */
+    private void pruneGroups() {
+        for (int i = groups.size() - 1; i >= 0; i--) {
+            if (tabsIn(groups.get(i)) == 0) groups.remove(i);
+        }
+    }
+
+    /** Moves the tab so it sits next to the other tabs of a group (or, leaving a group, right after it). */
+    private void moveNextToGroup(Tab t, int group) {
+        int[] ids = new int[tabs.size()];
+        for (int i = 0; i < ids.length; i++) ids[i] = tabs.get(i).group;
+        int from = tabs.indexOf(t);
+        if (from < 0) return;
+        int to = TabGroups.slot(ids, from, group);
+        tabs.remove(from);
+        tabs.add(Math.min(to, tabs.size()), t);
+    }
+
+    private void addToGroup(Tab t, Group g) {
+        moveNextToGroup(t, g.id);
+        t.group = g.id;
+        pruneGroups(); // the group it came from may be empty now
+        toast("Tab added to " + groupTitle(g));
+        refreshBar();
+    }
+
+    private void removeFromGroup(Tab t) {
+        if (t.group == 0) return;
+        moveNextToGroup(t, t.group); // after the group's other tabs, so the group stays in one piece
+        t.group = 0;
+        pruneGroups();
+        toast("Tab removed from group");
+        refreshBar();
+    }
+
+    /** The first colour no group uses yet (not grey), so new groups are easy to tell apart. */
+    private int freshColor() {
+        for (int c = 1; c < TabGroups.COLORS.length; c++) {
+            boolean used = false;
+            for (Group g : groups) if (g.color == c) used = true;
+            if (!used) return c;
+        }
+        return groups.size() % TabGroups.COLORS.length;
+    }
+
+    /**
+     * A name and a colour for a group. With g null it makes a new group and puts addTo in it; otherwise it changes g.
+     * done runs after a change, so the tab list can draw itself again.
+     */
+    private void showGroupEditor(final Group g, final Tab addTo, final Runnable done) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(8), dp(24), 0);
+
+        final EditText name = new EditText(this);
+        name.setHint("Group name");
+        name.setSingleLine(true);
+        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        name.setText(g == null ? "" : g.name);
+        box.addView(name, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        final int[] chosen = {g == null ? freshColor() : g.color};
+        final ArrayList<TextView> swatches = new ArrayList<>();
+        final Runnable mark = () -> {
+            for (int i = 0; i < swatches.size(); i++) swatches.get(i).setText(i == chosen[0] ? "\u2713" : "");
+        };
+        LinearLayout line = null;
+        for (int i = 0; i < TabGroups.COLORS.length; i++) {
+            if (i % 5 == 0) {
+                line = new LinearLayout(this);
+                line.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(MATCH, WRAP);
+                llp.setMargins(0, dp(12), 0, 0);
+                box.addView(line, llp);
+            }
+            final int index = i;
+            TextView sw = new TextView(this);
+            GradientDrawable gd = new GradientDrawable();
+            gd.setShape(GradientDrawable.OVAL);
+            gd.setColor(TabGroups.COLORS[i]);
+            sw.setBackground(gd);
+            sw.setGravity(Gravity.CENTER);
+            sw.setTextColor(Color.WHITE);
+            sw.setTextSize(16);
+            sw.setContentDescription(TabGroups.COLOR_NAMES[i]);
+            sw.setOnClickListener(v -> {
+                chosen[0] = index;
+                mark.run();
+            });
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(40), dp(40));
+            slp.setMargins(0, 0, dp(12), 0);
+            line.addView(sw, slp);
+            swatches.add(sw);
+        }
+        mark.run();
+
+        new AlertDialog.Builder(this)
+                .setTitle(g == null ? "New tab group" : "Edit tab group")
+                .setView(box)
+                .setPositiveButton("Done", (d, w) -> {
+                    String n = TabGroups.cleanName(name.getText().toString());
+                    if (g == null) {
+                        Group made = new Group(nextGroupId++, n, chosen[0]);
+                        groups.add(made);
+                        if (addTo != null) addToGroup(addTo, made);
+                    } else {
+                        g.name = n;
+                        g.color = chosen[0];
+                    }
+                    if (done != null) done.run();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Choose a group for the tab, or make a new one. */
+    private void showGroupPicker(final Tab t) {
+        final ScrollView scroll = new ScrollView(this);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list, new ViewGroup.LayoutParams(MATCH, WRAP));
+        final AlertDialog[] dialog = new AlertDialog[1];
+
+        for (final Group g : groups) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(24), 0, dp(24), 0);
+            row.setMinimumHeight(dp(52));
+            View d = dot(TabGroups.COLORS[g.color], 14);
+            ((LinearLayout.LayoutParams) d.getLayoutParams()).setMargins(0, 0, dp(14), 0);
+            row.addView(d);
+            int n = tabsIn(g);
+            TextView label = new TextView(this);
+            label.setText(groupTitle(g) + " \u00b7 " + n + (n == 1 ? " tab" : " tabs"));
+            label.setTextSize(15);
+            label.setMaxLines(1);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(label, new LinearLayout.LayoutParams(0, WRAP, 1f));
+            row.setOnClickListener(v -> {
+                dialog[0].dismiss();
+                addToGroup(t, g);
+            });
+            list.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
+        }
+        TextView fresh = new TextView(this);
+        fresh.setText("New group");
+        fresh.setTextSize(15);
+        fresh.setTypeface(Typeface.DEFAULT_BOLD);
+        fresh.setGravity(Gravity.CENTER_VERTICAL);
+        fresh.setMinHeight(dp(52));
+        fresh.setPadding(dp(24), 0, dp(24), 0);
+        fresh.setOnClickListener(v -> {
+            dialog[0].dismiss();
+            showGroupEditor(null, t, null);
+        });
+        list.addView(fresh, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        dialog[0] = new AlertDialog.Builder(this)
+                .setTitle("Add tab to group")
+                .setView(scroll)
+                .setNegativeButton("Cancel", null)
+                .create();
+        dialog[0].show();
+    }
+
+    private void showGroupActions(final Group g, final Runnable refresh) {
+        new AlertDialog.Builder(this)
+                .setTitle(groupTitle(g))
+                .setItems(new CharSequence[]{"Rename or change colour", "Ungroup tabs", "Close group"}, (d, which) -> {
+                    if (which == 0) {
+                        showGroupEditor(g, null, refresh);
+                    } else if (which == 1) {
+                        for (Tab t : tabs) if (t.group == g.id) t.group = 0;
+                        pruneGroups();
+                        refresh.run();
+                    } else {
+                        for (Tab t : new ArrayList<>(tabs)) if (t.group == g.id) closeTab(t);
+                        pruneGroups();
+                        refresh.run();
+                    }
+                    refreshBar();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     // ------------------------------------------------------------ menu
@@ -814,6 +1206,9 @@ public class MainActivity extends Activity {
         s.blocked = active.blocked.get();
         s.site = site;
         s.paused = site != null && Blocker.pausedFor(addons.off, site);
+        s.priv = active.priv;
+        s.inGroup = active.group != 0;
+        s.hasGroups = !groups.isEmpty();
         menu = new MenuPopup(this, root, new MenuPopup.Colors(cSurface, cBg, cFg, cMuted, cAccent), id -> onMenuPick(id, site));
         menu.show(MenuModel.buttons(s), MenuModel.sections(s), insetTop, insetBottom);
     }
@@ -844,6 +1239,15 @@ public class MainActivity extends Activity {
                 break;
             case MenuModel.R_NEWTAB:
                 addTab(Pages.internal("newtab"), true);
+                break;
+            case MenuModel.R_INCOGNITO:
+                newPrivateTab();
+                break;
+            case MenuModel.R_GROUP:
+                if (active.priv) break;
+                if (active.group != 0) removeFromGroup(active);
+                else if (groups.isEmpty()) showGroupEditor(null, active, null);
+                else showGroupPicker(active);
                 break;
             case MenuModel.R_HISTORY:
                 openPage("history");
@@ -948,13 +1352,26 @@ public class MainActivity extends Activity {
         return ua.replace("; wv)", ")").replace(" Version/4.0", "");
     }
 
-    private void ensureView(Tab t) {
-        if (t.view != null) return;
+    /** Makes the tab's web view when it has none. False when a private tab could not get its own storage. */
+    private boolean ensureView(Tab t) {
+        if (t.view != null) return true;
         WebView w = new WebView(this);
+        if (t.priv) {
+            // First thing, before the web view does anything: its own storage, apart from every other tab.
+            try {
+                privProfile.attach(w);
+            } catch (RuntimeException e) {
+                w.destroy();
+                return false;
+            }
+            // Keep what is typed in a private tab away from Android's autofill service.
+            w.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        }
         t.view = w;
         w.setBackgroundColor(cSurface);
         configure(w, t);
         w.loadUrl(t.url);
+        return true;
     }
 
     private void configure(final WebView w, final Tab t) {
@@ -1017,7 +1434,7 @@ public class MainActivity extends Activity {
                 t.loading = false;
                 t.progress = 100;
                 injectAddons(view, url); // does nothing when the page already has it
-                if (Pages.isWeb(url)) {
+                if (Pages.isWeb(url) && !t.priv) {
                     store.setHistoryTitle(url, view.getTitle());
                     store.save();
                 }
@@ -1027,7 +1444,7 @@ public class MainActivity extends Activity {
             @Override
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
                 t.url = url;
-                if (Pages.isWeb(url)) {
+                if (Pages.isWeb(url) && !t.priv) {
                     store.pushHistory(url, hostOf(url));
                     store.save();
                     pushAll();
@@ -1046,7 +1463,7 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedTitle(WebView view, String title) {
                 t.title = title == null ? "" : title;
-                if (Pages.isWeb(t.url)) store.setHistoryTitle(t.url, t.title);
+                if (Pages.isWeb(t.url) && !t.priv) store.setHistoryTitle(t.url, t.title);
             }
 
             @Override
@@ -1074,7 +1491,7 @@ public class MainActivity extends Activity {
         });
 
         w.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) ->
-                startDownload(url, userAgent, contentDisposition, mimeType));
+                startDownload(t, url, userAgent, contentDisposition, mimeType));
 
         // window.ipc exists only for pages from https://app.localhost, which are the browser's own pages.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -1242,7 +1659,7 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ downloads
 
-    private void startDownload(String url, String userAgent, String contentDisposition, String mimeType) {
+    private void startDownload(Tab t, String url, String userAgent, String contentDisposition, String mimeType) {
         if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
             toast("This kind of download is not supported yet.");
             return;
@@ -1251,7 +1668,8 @@ public class MainActivity extends Activity {
             String name = URLUtil.guessFileName(url, contentDisposition, mimeType);
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
             if (mimeType != null && !mimeType.isEmpty()) r.setMimeType(mimeType);
-            String cookie = CookieManager.getInstance().getCookie(url);
+            // A private tab signs in with its own cookies, not the shared ones.
+            String cookie = t.priv ? privProfile.cookies(url) : CookieManager.getInstance().getCookie(url);
             if (cookie != null) r.addRequestHeader("Cookie", cookie);
             if (userAgent != null) r.addRequestHeader("User-Agent", userAgent);
             r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
@@ -1262,9 +1680,11 @@ public class MainActivity extends Activity {
                 return;
             }
             dm.enqueue(r);
-            store.addDownload(name);
-            store.save();
-            pushAll();
+            if (!t.priv) { // the file still lands in Downloads, but a private tab keeps no list of it
+                store.addDownload(name);
+                store.save();
+                pushAll();
+            }
             toast("Downloading " + name);
         } catch (RuntimeException e) {
             toast("Could not start the download.");

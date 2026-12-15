@@ -494,4 +494,21 @@ final class Store {
     int savedActive() {
         return root.optInt("restore_active", 0);
     }
+
+    /**
+     * Tab groups: the groups themselves ({id, name, color}) and, for each saved tab in the same order as saveTabs,
+     * the number of the group it is in (0 for none).
+     */
+    void saveGroups(JSONArray groups, JSONArray tabGroups) {
+        put(root, "restore_groups", groups);
+        put(root, "restore_tab_groups", tabGroups);
+    }
+
+    JSONArray savedGroups() {
+        return arr(root, "restore_groups");
+    }
+
+    JSONArray savedTabGroups() {
+        return arr(root, "restore_tab_groups");
+    }
 }

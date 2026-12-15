@@ -31,6 +31,8 @@ final class MenuModel {
     static final int R_SETTINGS = 18;
     static final int R_HELP = 19;
     static final int R_DEFAULT = 20;
+    static final int R_INCOGNITO = 21;
+    static final int R_GROUP = 22;
 
     /** What the app knows about the page in front when the menu opens. */
     static final class State {
@@ -44,6 +46,9 @@ final class MenuModel {
         int blocked;           // ads and trackers blocked on this page
         String site;           // the page's site, or null when it is not a web page
         boolean paused;        // add-ons are paused on that site
+        boolean priv;          // the tab in front is a private tab
+        boolean inGroup;       // the tab in front is in a tab group
+        boolean hasGroups;     // at least one tab group exists
     }
 
     /** A round button in the top row. */
@@ -97,6 +102,12 @@ final class MenuModel {
         List<Row> a = new ArrayList<>();
         if (s.updateReady) a.add(new Row(R_UPDATE, R.drawable.ic_system_update, "Install update", true, true));
         a.add(new Row(R_NEWTAB, R.drawable.ic_add_box, "New tab", false, true));
+        a.add(new Row(R_INCOGNITO, R.drawable.ic_incognito, "New Incognito tab", false, true));
+        // Private tabs are not grouped: a group that mixed private and other tabs would give away which is which.
+        if (!s.priv) {
+            a.add(new Row(R_GROUP, R.drawable.ic_widgets,
+                    s.inGroup ? "Remove tab from group" : s.hasGroups ? "Add tab to group" : "Add tab to new group", false, true));
+        }
         all.add(a);
 
         List<Row> b = new ArrayList<>();

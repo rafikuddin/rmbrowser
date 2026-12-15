@@ -8,6 +8,7 @@
 :root{--bg:#edf0ee;--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--accent:#0b6e5f;--accent-fg:#fff;--tint:#e1f0ec;--danger:#b3261e;--hover:rgba(27,31,35,.08);--shadow:0 10px 30px rgba(20,30,28,.2);color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1514;--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--accent:#45c2aa;--accent-fg:#04201a;--tint:#1a3a34;--danger:#ff8f85;--hover:rgba(255,255,255,.09);--shadow:0 10px 30px rgba(0,0,0,.55)}}
 :root[data-theme="dark"]{--bg:#0f1514;--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--accent:#45c2aa;--accent-fg:#04201a;--tint:#1a3a34;--danger:#ff8f85;--hover:rgba(255,255,255,.09);--shadow:0 10px 30px rgba(0,0,0,.55)}
+:root[data-priv]{--bg:#16151b;--surface:#25242c;--fg:#edebf2;--muted:#a9a6b5;--line:#3a3944;--accent:#b9a8ff;--accent-fg:#1d1535;--tint:#322d4a;--hover:rgba(255,255,255,.09);--shadow:0 10px 30px rgba(0,0,0,.55);color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
 body{background:var(--surface);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -104,6 +105,14 @@ h2{margin:0}
 body:has(.sp){background:var(--bg)}
 .sp .grp{background:var(--surface);border-color:transparent;border-radius:20px}
 .ntp h1{margin:0}
+.privico{width:72px;height:72px;fill:currentColor;stroke:none;color:var(--accent)}
+.priv .brand-t{margin:0}
+.priv .lead{max-width:560px;margin:0;color:var(--muted);font-size:15px;line-height:1.5}
+.privcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;width:min(760px,100%);text-align:left}
+.privcard{background:var(--bg);border-radius:20px;padding:18px 20px}
+.privcard b{display:block;margin-bottom:8px;font-size:15px}
+.privcard ul{margin:0;padding-left:18px;color:var(--muted);font-size:14px;line-height:1.6}
+.privfoot{width:min(760px,100%);margin:0;color:var(--muted);font-size:13px;text-align:left}
 .logo{display:block;width:72px;height:72px;object-fit:contain}
 .logo.big{width:96px;height:96px}
 .brand{display:flex;align-items:center;gap:16px;margin-bottom:8px}
@@ -250,7 +259,7 @@ const I = {
 };
 
 const route = (location.pathname.replace(/^\/+/, '').split('/')[0]) || 'newtab';
-const TITLES = { newtab: 'New tab', settings: 'Settings', history: 'History', bookmarks: 'Bookmarks', downloads: 'Downloads', passwords: 'Passwords', addresses: 'Addresses', help: 'Help and About', welcome: 'Welcome to RM Browser' };
+const TITLES = { newtab: 'New tab', private: 'New private tab', settings: 'Settings', history: 'History', bookmarks: 'Bookmarks', downloads: 'Downloads', passwords: 'Passwords', addresses: 'Addresses', help: 'Help and About', welcome: 'Welcome to RM Browser' };
 document.title = TITLES[route] || 'Browser';
 
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return u; } };
@@ -287,6 +296,8 @@ const connected = () => !!(S && S.backup && S.backup.provider);
 function applyTheme() {
   const t = S && S.settings && S.settings.theme;
   const r = document.documentElement;
+  // The private tab's start page keeps its own dark palette, whatever the theme setting says.
+  if (route === 'private') { r.dataset.theme = 'dark'; r.dataset.priv = '1'; return; }
   if (t === 'Light') r.dataset.theme = 'light';
   else if (t === 'Dark') r.dataset.theme = 'dark';
   else delete r.dataset.theme;
@@ -397,6 +408,21 @@ function pageNewtab() {
     `<form class="sbox pill" id="sf" role="search">${I.search}<input id="q" aria-label="${esc(ph)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false" value="${esc(F.q)}"></form>` +
     (tiles.length ? `<div class="tiles">${tiles.map(t =>
       `<button class="tile" data-a="go" data-u="${esc(t.url)}"><span class="fav" style="background:hsl(${hue(hostOf(t.url))} 42% 38%)">${esc(initial(t.title))}</span><span class="sub">${esc(t.title)}</span></button>`).join('')}</div>` : '') +
+    `</div></div>`;
+}
+
+function pagePrivate() {
+  const eng = (S.settings && S.settings.engine) || 'Google';
+  const ph = 'Search ' + eng + ' or type a URL';
+  const hat = '<svg class="privico" viewBox="0 0 24 24" aria-hidden="true" fill-rule="evenodd"><path d="M8,3h8l2,6h4v2H2V9h4z M3.9,17a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z M5.7,17a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z M12.9,17a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z M14.7,17a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z M11.1,16h1.8v1.6h-1.8z"/></svg>';
+  return `<div class="pg"><div class="ntp priv">${hat}<h1 class="brand-t">You\u2019ve gone Incognito</h1>` +
+    `<p class="lead">Pages you open in a private tab are not saved in your history, and their cookies and site data are cleared when you close the last private tab.</p>` +
+    `<form class="sbox pill" id="sf" role="search">${I.search}<input id="q" aria-label="${esc(ph)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false" value="${esc(F.q)}"></form>` +
+    `<div class="privcols">` +
+    `<div class="privcard"><b>RM Browser won\u2019t save</b><ul><li>Your browsing history</li><li>Cookies and site data, once you close all private tabs</li><li>A saved copy of these tabs for next time</li></ul></div>` +
+    `<div class="privcard"><b>Still visible to</b><ul><li>The websites you visit</li><li>Your school, employer or internet provider</li><li>Anyone who can see your screen</li></ul></div>` +
+    `</div>` +
+    `<p class="privfoot">Files you download and bookmarks you add are kept. Private tabs close when you close RM Browser or Android closes it in the background.</p>` +
     `</div></div>`;
 }
 
@@ -1186,7 +1212,7 @@ function render() {
   if (route === 'settings' && section() === 'default' && !F.defAsked && !isAndroid()) { F.defAsked = true; post({ cmd: 'defaultCheck' }); }
   const ae = document.activeElement;
   const refocus = ae && (ae.id === 'q' || ae.id === 'flt' || ae.id === 'dlq' || ae.id === 'xq' || (ae.dataset && ae.dataset.keep)) ? ae.id : null;
-  const page = { newtab: pageNewtab, settings: pageSettings, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, passwords: pagePasswords, addresses: pageAddresses, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
+  const page = { newtab: pageNewtab, private: pagePrivate, settings: pageSettings, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, passwords: pagePasswords, addresses: pageAddresses, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
   app.innerHTML = page() + dialogHtml();
   if (refocus) {
     const el = $('#' + refocus);
