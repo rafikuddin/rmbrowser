@@ -154,7 +154,6 @@ final class MenuPopup {
         PopupWindow p = new PopupWindow(shell, cardW + 2 * pad, ViewGroup.LayoutParams.WRAP_CONTENT, true);
         p.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         p.setOutsideTouchable(true);
-        p.setAnimationStyle(android.R.style.Animation_DropDownDown);
         popup = p;
         try {
             p.showAtLocation(anchor, Gravity.TOP | Gravity.END, 0, top);
