@@ -37,12 +37,6 @@ env:
   # Baked into the program, so it knows its own build number and which repo to ask for updates.
   RM_BUILD: ${{ github.run_number }}
   RM_UPDATE_REPO: ${{ github.repository }}
-  # Optional: sign-in keys for Google Drive and OneDrive. Add them under Settings, Secrets and variables, Actions
-  # (names exactly as below) and every build has them built in. An empty or missing secret is fine: the keys can
-  # also be typed in the app (Settings, Backup and Sync, Sign-in keys).
-  RM_GOOGLE_CLIENT_ID: ${{ secrets.RM_GOOGLE_CLIENT_ID }}
-  RM_GOOGLE_CLIENT_SECRET: ${{ secrets.RM_GOOGLE_CLIENT_SECRET }}
-  RM_MS_CLIENT_ID: ${{ secrets.RM_MS_CLIENT_ID }}
 
 jobs:
   # ------------------------------------------------------------------ Windows
@@ -313,6 +307,20 @@ jobs:
                   with open(path, "rb") as f:
                       digest = hashlib.sha256(f.read()).hexdigest()
                   out["files"][plat] = {"name": name, "sha256": digest, "size": os.path.getsize(path)}
+
+          # The phone app. A file signed with your own key (RM-Browser-android.apk) can update an installed copy.
+          # The throw-away test key (RM-Browser-android-test.apk) changes with every build, so Android refuses it as an
+          # update; it is listed with "test_key" so the app can say so instead of downloading it.
+          for name, test_key in (("RM-Browser-android.apk", False), ("RM-Browser-android-test.apk", True)):
+              path = os.path.join("dist", name)
+              if os.path.isfile(path):
+                  with open(path, "rb") as f:
+                      digest = hashlib.sha256(f.read()).hexdigest()
+                  entry = {"name": name, "sha256": digest, "size": os.path.getsize(path)}
+                  if test_key:
+                      entry["test_key"] = True
+                  out["files"]["android"] = entry
+                  break
           with open("dist/update.json", "w") as f:
               json.dump(out, f, indent=2)
           print(json.dumps(out, indent=2))
@@ -332,7 +340,7 @@ jobs:
           gh release create latest "${files[@]}" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease \
             --title "RM Browser, latest build" \
-            --notes "Automatic build ${RM_BUILD} of commit ${GITHUB_SHA::7}. Installed copies of RM Browser update themselves from this release. Windows, macOS and Linux files update themselves. The Android file (.apk) is installed by hand: open it on the phone and allow installing from this source. There is no iPhone version."
+            --notes "Automatic build ${RM_BUILD} of commit ${GITHUB_SHA::7}. Installed copies of RM Browser update themselves from this release. Windows, macOS and Linux files update themselves. The Android file (.apk) updates itself too if it was built with your own signing key (the first install is by hand: open it on the phone and allow installing from this source); the -test file uses a throw-away key and cannot update an installed copy. There is no iPhone version."
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="$GITHUB_REF_NAME"
             gh release delete "$TAG" --yes --repo "$GITHUB_REPOSITORY" || true
