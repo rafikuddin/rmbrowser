@@ -219,6 +219,14 @@ final class MenuPopup {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lp.setMargins(dp(20), 0, 0, 0);
         row.addView(label, lp);
+        if (r.check >= 0) {
+            // A checkbox at the end of the row, for a setting that is on or off.
+            ImageView box = new ImageView(ctx);
+            box.setImageResource(r.check == 1 ? R.drawable.ic_check_box : R.drawable.ic_check_box_blank);
+            box.setColorFilter(r.check == 1 ? c.accent : c.text);
+            box.setContentDescription(r.check == 1 ? "On" : "Off");
+            row.addView(box, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        }
         return row;
     }
 

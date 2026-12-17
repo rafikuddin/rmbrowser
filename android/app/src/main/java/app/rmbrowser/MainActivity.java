@@ -9,18 +9,27 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -64,7 +73,11 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -111,6 +124,12 @@ public class MainActivity extends Activity {
         final AtomicInteger blocked = new AtomicInteger();
         /** An add-on setting changed after this page loaded: it loads again the next time the tab is used. */
         boolean stale;
+        /** "Desktop site" is on for this tab: sites get a desktop browser's user agent. Not saved. */
+        boolean desktop;
+        /** The page is shown in Reading mode. */
+        boolean reading;
+        /** Translates this tab's page. Made the first time it is needed. */
+        PageTranslator tr;
 
         Tab(int id, String url, boolean priv) {
             this.id = id;
@@ -173,6 +192,26 @@ public class MainActivity extends Activity {
     private int insetTop;
     private int insetBottom;
     private TextView tabsBtn;
+    private LinearLayout findBar;
+    private EditText findBox;
+    private TextView findCount;
+    private ImageButton findUp;
+    private ImageButton findDown;
+    private ImageButton findClose;
+
+    /** The phone's own user agent (what a site sees when Desktop site is off). */
+    private String mobileAgent;
+    private String readerScript = "";
+    private String pageTrScript = "";
+    private ExecutorService netPool;
+    private final PageTranslate.Fetcher netFetcher = new HttpFetcher();
+    private TextToSpeech tts;
+    private boolean ttsReady;
+    private Runnable ttsAfter;
+    /** The tab being read aloud, or null. */
+    private Tab listenTab;
+    private int ttsRun;
+    private String ttsLast = "";
 
     private int cBg;
     private int cSurface;
@@ -318,6 +357,8 @@ public class MainActivity extends Activity {
         PrivateProfile.purgeOld(); // before any web view exists: what private tabs of earlier runs left behind
         blocker = Blocker.load(this);
         addonScript = Blocker.readAsset(this, "addons.js");
+        readerScript = Blocker.readAsset(this, "reader.js");
+        pageTrScript = Blocker.readAsset(this, "pagetr.js");
         refreshAddons();
         applyProxy();
         buildUi();
@@ -372,6 +413,7 @@ public class MainActivity extends Activity {
         super.onPause();
         resumed = false;
         closeMenu();
+        stopListening(); // the voice stops when the app is left
         if (active != null && active.view != null) active.view.onPause();
         saveSession();
         CookieManager.getInstance().flush();
@@ -382,6 +424,7 @@ public class MainActivity extends Activity {
         super.onResume();
         if (active != null && active.view != null) active.view.onResume();
         resumed = true;
+        if (active != null && active.tr != null) active.tr.resume();
         if (update != null) update.startup(); // looks for a newer build when it is time (about every 6 hours)
         if (!deferred.isEmpty()) {
             ArrayList<Runnable> run = new ArrayList<>(deferred);
@@ -392,7 +435,14 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopListening();
+        if (tts != null) {
+            tts.shutdown();
+            tts = null;
+        }
+        if (netPool != null) netPool.shutdownNow();
         for (Tab t : tabs) {
+            if (t.tr != null) t.tr.stop();
             if (t.view != null) {
                 content.removeView(t.view);
                 t.view.destroy();
@@ -448,6 +498,10 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (customView != null) {
             hideCustomView();
+        } else if (findBar.getVisibility() == View.VISIBLE) {
+            closeFind();
+        } else if (active != null && active.reading) {
+            toggleReading(active);
         } else if (urlBox.hasFocus()) {
             urlBox.clearFocus();
             hideKeyboard();
@@ -548,8 +602,56 @@ public class MainActivity extends Activity {
 
         content = new FrameLayout(this);
 
+        // The bar for "Find in page": under the address bar, hidden until asked for.
+        findBar = new LinearLayout(this);
+        findBar.setOrientation(LinearLayout.HORIZONTAL);
+        findBar.setGravity(Gravity.CENTER_VERTICAL);
+        findBar.setPadding(dp(6), dp(2), dp(6), dp(6));
+        findBar.setVisibility(View.GONE);
+        findBox = new EditText(this);
+        findBox.setInputType(InputType.TYPE_CLASS_TEXT);
+        findBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        findBox.setSingleLine(true);
+        findBox.setHint("Find in page");
+        findBox.setGravity(Gravity.CENTER_VERTICAL);
+        findBox.setTextSize(15);
+        findBox.setPadding(dp(16), 0, dp(8), 0);
+        findBox.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence c, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence c, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable e) {
+                runFind();
+            }
+        });
+        findBox.setOnEditorActionListener((tv, actionId, ev) -> {
+            findStep(true);
+            hideKeyboard();
+            return true;
+        });
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        flp.setMargins(dp(4), 0, dp(4), 0);
+        findBox.setLayoutParams(flp);
+        findCount = new TextView(this);
+        findCount.setTextSize(13);
+        findCount.setGravity(Gravity.CENTER);
+        findCount.setPadding(dp(4), 0, dp(4), 0);
+        findUp = iconButton(R.drawable.ic_arrow_up, "Previous match", v -> findStep(false));
+        findDown = iconButton(R.drawable.ic_arrow_down, "Next match", v -> findStep(true));
+        findClose = iconButton(R.drawable.ic_close, "Close find", v -> closeFind());
+        findBar.addView(findBox);
+        findBar.addView(findCount);
+        findBar.addView(findUp);
+        findBar.addView(findDown);
+        findBar.addView(findClose);
+
         column.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
         column.addView(progress, new LinearLayout.LayoutParams(MATCH, dp(3)));
+        column.addView(findBar, new LinearLayout.LayoutParams(MATCH, WRAP));
         column.addView(content, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
         fullscreen = new FrameLayout(this);
@@ -622,6 +724,18 @@ public class MainActivity extends Activity {
 
         progress.setProgressTintList(ColorStateList.valueOf(cAccent));
         progress.setProgressBackgroundTintList(ColorStateList.valueOf(cBg));
+
+        findBar.setBackgroundColor(cSurface);
+        GradientDrawable findField = new GradientDrawable();
+        findField.setColor(cBg);
+        findField.setCornerRadius(dp(21));
+        findBox.setBackground(findField);
+        findBox.setTextColor(cFg);
+        findBox.setHintTextColor(cMuted);
+        findCount.setTextColor(cMuted);
+        findUp.setColorFilter(cFg);
+        findDown.setColorFilter(cFg);
+        findClose.setColorFilter(cFg);
 
         for (Tab t : tabs) {
             if (t.view != null) t.view.setBackgroundColor(cSurface);
@@ -750,6 +864,8 @@ public class MainActivity extends Activity {
     }
 
     private void select(Tab t) {
+        closeFind();
+        if (listenTab != null && listenTab != t) stopListening();
         Tab prev = active;
         if (prev != null && prev != t && prev.view != null) prev.view.onPause();
         active = t;
@@ -772,11 +888,14 @@ public class MainActivity extends Activity {
         // A private tab does not show its page in the list of recent apps.
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!t.priv);
         refreshBar();
+        if (t.tr != null) t.tr.resume(); // a translation that was going on keeps going
     }
 
     private void closeTab(Tab t) {
         int i = tabs.indexOf(t);
         if (i < 0) return;
+        if (t.tr != null) t.tr.stop();
+        if (listenTab == t) stopListening();
         tabs.remove(i);
         if (t.view != null) {
             content.removeView(t.view);
@@ -1209,6 +1328,11 @@ public class MainActivity extends Activity {
         s.priv = active.priv;
         s.inGroup = active.group != 0;
         s.hasGroups = !groups.isEmpty();
+        s.translated = active.tr != null && active.tr.isOn();
+        s.listening = listenTab == active;
+        s.reading = active.reading;
+        s.desktop = active.desktop;
+        s.canShortcut = canPinShortcut();
         menu = new MenuPopup(this, root, new MenuPopup.Colors(cSurface, cBg, cFg, cMuted, cAccent), id -> onMenuPick(id, site));
         menu.show(MenuModel.buttons(s), MenuModel.sections(s), insetTop, insetBottom);
     }
@@ -1225,14 +1349,37 @@ public class MainActivity extends Activity {
             case MenuModel.B_STAR:
                 toggleBookmark();
                 break;
-            case MenuModel.B_SHARE:
-                share(active.url);
-                break;
             case MenuModel.B_RELOAD:
                 if (active.view != null) {
                     if (active.loading) active.view.stopLoading();
                     else active.view.reload();
                 }
+                break;
+            case MenuModel.R_SHARE:
+                share(active.url);
+                break;
+            case MenuModel.R_FIND:
+                showFind();
+                break;
+            case MenuModel.R_TRANSLATE:
+                if (active.tr != null && active.tr.isOn()) {
+                    active.tr.restore();
+                    toast("Showing the original page");
+                } else {
+                    showTranslateDialog(active);
+                }
+                break;
+            case MenuModel.R_LISTEN:
+                toggleListening(active);
+                break;
+            case MenuModel.R_READER:
+                toggleReading(active);
+                break;
+            case MenuModel.R_SHORTCUT:
+                pinShortcut(active);
+                break;
+            case MenuModel.R_DESKTOP:
+                toggleDesktop(active);
                 break;
             case MenuModel.R_UPDATE:
                 update.install();
@@ -1344,6 +1491,329 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------------------ the page rows of the menu
+
+    // ---- Find in page
+
+    private void showFind() {
+        if (active == null || active.view == null) return;
+        findBar.setVisibility(View.VISIBLE);
+        findBox.requestFocus();
+        findBox.post(() -> {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(findBox, 0);
+        });
+        runFind();
+    }
+
+    private void closeFind() {
+        if (findBar.getVisibility() != View.VISIBLE) return;
+        findBar.setVisibility(View.GONE);
+        findBox.setText("");
+        findCount.setText("");
+        if (active != null && active.view != null) active.view.clearMatches();
+        hideKeyboard();
+    }
+
+    private void runFind() {
+        if (active == null || active.view == null || findBar.getVisibility() != View.VISIBLE) return;
+        String q = findBox.getText().toString();
+        if (q.isEmpty()) {
+            active.view.clearMatches();
+            findCount.setText("");
+        } else {
+            active.view.findAllAsync(q);
+        }
+    }
+
+    private void findStep(boolean forward) {
+        if (active == null || active.view == null || findBox.getText().length() == 0) return;
+        active.view.findNext(forward);
+    }
+
+    // ---- Desktop site
+
+    /** Gives the web view the phone's user agent, or the desktop one when Desktop site is on for the tab. */
+    private void applyAgent(WebView w, Tab t) {
+        String base = mobileAgent == null ? "" : mobileAgent;
+        w.getSettings().setUserAgentString(t.desktop ? PageTools.desktopAgent(base) : base);
+    }
+
+    private void toggleDesktop(Tab t) {
+        if (t.view == null) return;
+        t.desktop = !t.desktop;
+        applyAgent(t.view, t);
+        t.view.reload();
+        toast(t.desktop ? "Asking sites for their desktop version" : "Asking sites for their phone version");
+    }
+
+    // ---- Add to Home screen
+
+    private boolean canPinShortcut() {
+        try {
+            ShortcutManager sm = getSystemService(ShortcutManager.class);
+            return sm != null && sm.isRequestPinShortcutSupported();
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private void pinShortcut(Tab t) {
+        if (!Pages.isWeb(t.url) || t.priv) return;
+        try {
+            ShortcutManager sm = getSystemService(ShortcutManager.class);
+            if (sm == null || !sm.isRequestPinShortcutSupported()) {
+                toast("This home screen cannot take shortcuts.");
+                return;
+            }
+            String host = hostOf(t.url);
+            String label = PageTools.shortcutLabel(t.title, host);
+            Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(t.url));
+            open.setClass(this, MainActivity.class);
+            ShortcutInfo info = new ShortcutInfo.Builder(this, PageTools.shortcutId(t.url))
+                    .setShortLabel(label)
+                    .setIcon(shortcutIcon(label, host))
+                    .setIntent(open)
+                    .build();
+            if (sm.requestPinShortcut(info, null)) {
+                // Some phones (Xiaomi) refuse in silence until "shortcuts" is allowed for the app, so say where to look.
+                Toast.makeText(this, "If nothing appears, allow shortcuts for RM Browser in the phone's app settings.", Toast.LENGTH_LONG).show();
+            } else {
+                toast("The home screen did not accept the shortcut.");
+            }
+        } catch (RuntimeException e) {
+            toast("Could not add a shortcut.");
+        }
+    }
+
+    /** A round picture with the first letter of the page's name on the colour of its site. */
+    private Icon shortcutIcon(String label, String host) {
+        int size = 192;
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(PageTools.shortcutColor(host));
+        c.drawCircle(size / 2f, size / 2f, size / 2f, p);
+        p.setColor(Color.WHITE);
+        p.setTextSize(104);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setTypeface(Typeface.DEFAULT_BOLD);
+        Paint.FontMetrics fm = p.getFontMetrics();
+        c.drawText(PageTools.shortcutLetter(label), size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, p);
+        return Icon.createWithBitmap(b);
+    }
+
+    // ---- Reading mode
+
+    /** Puts the page's article over the page in a clean layout, or takes it away again. */
+    private void toggleReading(final Tab t) {
+        if (t.view == null || readerScript.isEmpty()) {
+            toast("Reading mode is not available.");
+            return;
+        }
+        final boolean dark = isDark() || t.priv;
+        t.view.evaluateJavascript(PageTools.readerCall(readerScript, "show", dark), value -> {
+            String a = PageTools.readerAnswer(value);
+            if ("on".equals(a)) {
+                t.reading = true;
+            } else if ("off".equals(a)) {
+                t.reading = false;
+            } else {
+                t.reading = false;
+                toast("Reading mode is not available for this page.");
+            }
+        });
+    }
+
+    // ---- Listen to this page
+
+    private void toggleListening(final Tab t) {
+        if (listenTab != null) {
+            stopListening();
+            toast("Stopped reading");
+            return;
+        }
+        if (t.view == null || readerScript.isEmpty()) {
+            toast("Listening is not available.");
+            return;
+        }
+        t.view.evaluateJavascript(PageTools.readerCall(readerScript, "text", false), value -> {
+            String[] r = PageTools.readerText(value);
+            if (r == null) {
+                toast("There is no text to read aloud on this page.");
+                return;
+            }
+            if (t.view == null || t != active) return; // the person has moved on
+            startListening(t, r[0], r[2]);
+        });
+    }
+
+    private int speechLimit() {
+        return Math.min(3500, TextToSpeech.getMaxSpeechInputLength());
+    }
+
+    private void startListening(Tab t, final String lang, String text) {
+        final List<String> parts = PageTools.chunks(text, speechLimit());
+        if (parts.isEmpty()) {
+            toast("There is no text to read aloud on this page.");
+            return;
+        }
+        stopListening();
+        listenTab = t;
+        final int mine = ++ttsRun;
+        ttsAfter = () -> speakParts(mine, lang, parts);
+        toast("Reading this page aloud");
+        if (tts != null && ttsReady) {
+            Runnable go = ttsAfter;
+            ttsAfter = null;
+            go.run();
+        } else if (tts == null) {
+            ttsReady = false;
+            tts = new TextToSpeech(this, status -> runOnUiThread(() -> onTtsInit(status)));
+        }
+    }
+
+    private void onTtsInit(int status) {
+        if (status != TextToSpeech.SUCCESS) {
+            if (tts != null) tts.shutdown();
+            tts = null;
+            ttsReady = false;
+            ttsAfter = null;
+            listenTab = null;
+            toast("This phone has no text-to-speech voice. Add one in Android's settings.");
+            return;
+        }
+        ttsReady = true;
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override
+            public void onStart(String id) {}
+
+            @Override
+            public void onDone(final String id) {
+                runOnUiThread(() -> {
+                    // The last piece finished: the page has been read to the end.
+                    if (id != null && id.equals(ttsLast) && listenTab != null) listenTab = null;
+                });
+            }
+
+            @Override
+            public void onError(final String id) {
+                runOnUiThread(() -> {
+                    if (id != null && id.startsWith("rm" + ttsRun + "_")) {
+                        stopListening();
+                        toast("Could not read this page aloud.");
+                    }
+                });
+            }
+        });
+        Runnable go = ttsAfter;
+        ttsAfter = null;
+        if (go != null) go.run();
+    }
+
+    private void speakParts(int mine, String lang, List<String> parts) {
+        if (mine != ttsRun || tts == null || !ttsReady) return;
+        String tag = PageTools.speechTag(lang);
+        int ok = TextToSpeech.LANG_NOT_SUPPORTED;
+        if (!tag.isEmpty()) ok = tts.setLanguage(Locale.forLanguageTag(tag));
+        if (ok < TextToSpeech.LANG_AVAILABLE) {
+            // No voice for the page's language: the phone's own language is the next best thing.
+            int d = tts.setLanguage(Locale.getDefault());
+            if (d < TextToSpeech.LANG_AVAILABLE) {
+                listenTab = null;
+                toast("No voice for this page's language. Add one in Android's text-to-speech settings.");
+                return;
+            }
+            if (!tag.isEmpty()) toast("No voice for this page's language, so the phone's voice reads it.");
+        }
+        ttsLast = "rm" + mine + "_" + (parts.size() - 1);
+        for (int i = 0; i < parts.size(); i++) {
+            tts.speak(parts.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, "rm" + mine + "_" + i);
+        }
+    }
+
+    /** Stops the voice and forgets what was queued. Safe to call at any time. */
+    private void stopListening() {
+        ttsRun++;
+        ttsAfter = null;
+        listenTab = null;
+        if (tts != null && ttsReady) {
+            try {
+                tts.stop();
+            } catch (RuntimeException ignored) {
+                // nothing to stop
+            }
+        }
+    }
+
+    // ---- Translate
+
+    private void showTranslateDialog(final Tab t) {
+        if (t.view == null || pageTrScript.isEmpty()) {
+            toast("Translating is not available.");
+            return;
+        }
+        final List<String[]> langs = PageTools.languageList(Locale.getDefault().toLanguageTag());
+        String[] names = new String[langs.size()];
+        for (int i = 0; i < names.length; i++) names[i] = langs.get(i)[1];
+        new AlertDialog.Builder(this)
+                .setTitle("Translate with Google to…")
+                .setItems(names, (d, which) -> {
+                    if (t.view == null) return;
+                    translator(t).start(langs.get(which)[0]);
+                    toast("Translating this page…");
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** The translator of a tab, made the first time it is asked for. */
+    private PageTranslator translator(final Tab t) {
+        if (t.tr != null) return t.tr;
+        if (netPool == null) {
+            netPool = Executors.newFixedThreadPool(3, new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread th = new Thread(r, "rm-translate");
+                    th.setDaemon(true);
+                    return th;
+                }
+            });
+        }
+        t.tr = new PageTranslator(new PageTranslator.Host() {
+            @Override
+            public void run(String js, ValueCallback<String> result) {
+                if (t.view == null) {
+                    // always answer, so the translator never waits for a page that is gone
+                    if (result != null) result.onReceiveValue(null);
+                    return;
+                }
+                t.view.evaluateJavascript(js, result);
+            }
+
+            @Override
+            public void post(Runnable r, long delayMs) {
+                root.postDelayed(r, Math.max(0L, delayMs));
+            }
+
+            @Override
+            public boolean live() {
+                return t.view != null && t == active && resumed;
+            }
+
+            @Override
+            public void changed() {
+                // the menu reads the state when it opens, so there is nothing to refresh
+            }
+
+            @Override
+            public void say(String text) {
+                toast(text);
+            }
+        }, netFetcher, netPool, pageTrScript);
+        return t.tr;
+    }
+
     // ------------------------------------------------------------ web views
 
     private static String cleanAgent(String ua) {
@@ -1386,7 +1856,11 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setTextZoom(store.zoom());
-        s.setUserAgentString(cleanAgent(s.getUserAgentString()));
+        if (mobileAgent == null) mobileAgent = cleanAgent(s.getUserAgentString());
+        applyAgent(w, t);
+        w.setFindListener((ordinal, count, done) -> {
+            if (t == active && findBar.getVisibility() == View.VISIBLE) findCount.setText(PageTools.findLabel(ordinal, count));
+        });
 
         w.setWebViewClient(new WebViewClient() {
             @Override
@@ -1425,7 +1899,13 @@ public class MainActivity extends Activity {
                 t.progress = 5;
                 t.blocked.set(0);
                 t.pageHost = Pages.isWeb(url) ? Blocker.cleanSite(Uri.parse(url).getHost()) : null;
+                // A new page: Reading mode, a translation and the voice belonged to the one that was here.
+                t.reading = false;
+                if (t.tr != null) t.tr.stop();
+                if (listenTab == t) stopListening();
+                if (t == active) closeFind();
                 injectAddons(view, url);
+                if (t.desktop && Pages.isWeb(url)) view.evaluateJavascript(PageTools.VIEWPORT_JS, null);
                 if (t == active) refreshBar();
             }
 
@@ -1434,6 +1914,7 @@ public class MainActivity extends Activity {
                 t.loading = false;
                 t.progress = 100;
                 injectAddons(view, url); // does nothing when the page already has it
+                if (t.desktop && Pages.isWeb(url)) view.evaluateJavascript(PageTools.VIEWPORT_JS, null);
                 if (Pages.isWeb(url) && !t.priv) {
                     store.setHistoryTitle(url, view.getTitle());
                     store.save();

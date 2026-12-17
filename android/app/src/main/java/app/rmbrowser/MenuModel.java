@@ -16,7 +16,6 @@ final class MenuModel {
     static final int B_BACK = 1;
     static final int B_FORWARD = 2;
     static final int B_STAR = 3;
-    static final int B_SHARE = 4;
     static final int B_RELOAD = 5;
 
     // the rows underneath
@@ -33,6 +32,13 @@ final class MenuModel {
     static final int R_DEFAULT = 20;
     static final int R_INCOGNITO = 21;
     static final int R_GROUP = 22;
+    static final int R_SHARE = 23;
+    static final int R_FIND = 24;
+    static final int R_TRANSLATE = 25;
+    static final int R_LISTEN = 26;
+    static final int R_READER = 27;
+    static final int R_SHORTCUT = 28;
+    static final int R_DESKTOP = 29;
 
     /** What the app knows about the page in front when the menu opens. */
     static final class State {
@@ -49,6 +55,11 @@ final class MenuModel {
         boolean priv;          // the tab in front is a private tab
         boolean inGroup;       // the tab in front is in a tab group
         boolean hasGroups;     // at least one tab group exists
+        boolean translated;    // the page in front is being shown translated
+        boolean listening;     // the page in front is being read aloud
+        boolean reading;       // the page in front is shown in Reading mode
+        boolean desktop;       // the tab in front asks sites for their desktop version
+        boolean canShortcut;   // the phone's home screen can take a shortcut
     }
 
     /** A round button in the top row. */
@@ -73,13 +84,19 @@ final class MenuModel {
         final String label;
         final boolean accent; // drawn in the accent colour, for the update row
         final boolean tint;   // false when the icon is a picture that keeps its own colours
+        final int check;      // -1 for a plain row, else a checkbox at the end of the row: 1 ticked, 0 empty
 
-        Row(int id, int icon, String label, boolean accent, boolean tint) {
+        Row(int id, int icon, String label, boolean accent, boolean tint, int check) {
             this.id = id;
             this.icon = icon;
             this.label = label;
             this.accent = accent;
             this.tint = tint;
+            this.check = check;
+        }
+
+        Row(int id, int icon, String label, boolean accent, boolean tint) {
+            this(id, icon, label, accent, tint, -1);
         }
     }
 
@@ -89,7 +106,6 @@ final class MenuModel {
         b.add(new Btn(B_FORWARD, R.drawable.ic_arrow_forward, "Forward", s.canForward));
         b.add(new Btn(B_STAR, s.starred ? R.drawable.ic_star : R.drawable.ic_star_border,
                 s.starred ? "Remove bookmark" : "Add bookmark", s.web));
-        b.add(new Btn(B_SHARE, R.drawable.ic_share, "Share", s.web));
         b.add(new Btn(B_RELOAD, s.loading ? R.drawable.ic_close : R.drawable.ic_refresh,
                 s.loading ? "Stop loading" : "Reload", true));
         return b;
@@ -115,6 +131,23 @@ final class MenuModel {
         b.add(new Row(R_BOOKMARKS, R.drawable.ic_star, "Bookmarks", false, true));
         b.add(new Row(R_DOWNLOADS, R.drawable.ic_download_done, "Downloads", false, true));
         all.add(b);
+
+        // What can be done with the page in front. Only web pages have these.
+        List<Row> p = new ArrayList<>();
+        if (s.web) {
+            p.add(new Row(R_SHARE, R.drawable.ic_share, "Share\u2026", false, true));
+            p.add(new Row(R_FIND, R.drawable.ic_find_in_page, "Find in page", false, true));
+            p.add(new Row(R_TRANSLATE, R.drawable.ic_translate, s.translated ? "Show original" : "Translate\u2026", false, true));
+            p.add(new Row(R_LISTEN, s.listening ? R.drawable.ic_stop_circle : R.drawable.ic_listen,
+                    s.listening ? "Stop listening" : "Listen to this page", false, true));
+            p.add(new Row(R_READER, R.drawable.ic_reader, s.reading ? "Exit Reading mode" : "Show Reading mode", false, true));
+            // A shortcut would put the address of a private page on the home screen.
+            if (s.canShortcut && !s.priv) {
+                p.add(new Row(R_SHORTCUT, R.drawable.ic_add_to_home, "Add to Home screen", false, true));
+            }
+            p.add(new Row(R_DESKTOP, R.drawable.ic_desktop, "Desktop site", false, true, s.desktop ? 1 : 0));
+        }
+        all.add(p);
 
         List<Row> c = new ArrayList<>();
         c.add(new Row(R_EXTENSIONS, R.drawable.ic_extension,

@@ -12,6 +12,11 @@
 // value: nothing is ever written as HTML. The original of everything changed is kept, so the page can be shown as it
 // was. The browser decides what is sent to Google; this script cannot send anything the browser did not ask for,
 // because the browser refuses batches while no translation is going on.
+//
+// On the phone there is no ipc: the app wraps this script as (function (RM_PHONE) { ... })(true) and runs it when a
+// translation is asked for. The messages that would be posted are then kept in a list, and the app collects them with
+// __rmTr.take() (a JSON list of the same "rmts:" and "rmtx:" texts). No web page can call the app, and the app never
+// accepts anything a page sends: it only reads this list from the page it asked.
 (function () {
   'use strict';
   try {
@@ -23,9 +28,22 @@
     if (window.__rmTr) return;
 
     var pid = (Math.random().toString(36).slice(2, 12) || 'p') + Date.now().toString(36);
-    var ipc = window.ipc;
+    // RM_PHONE is a parameter of the function the phone app wraps this script in, so a page cannot set it.
+    var PHONE = (typeof RM_PHONE !== 'undefined' && RM_PHONE === true);
+    var ipc = PHONE ? null : window.ipc;
+    var out = [];
     function post(text) {
+      if (PHONE) {
+        if (out.length < 400) out.push(text);
+        return;
+      }
       try { (ipc || window.ipc).postMessage(text); } catch (e) {}
+    }
+    // The phone app collects what the script has to say.
+    function take() {
+      var t = JSON.stringify(out);
+      out = [];
+      return t;
     }
     function status(o) {
       o.pid = pid;
@@ -392,7 +410,7 @@
     }
 
     Object.defineProperty(window, '__rmTr', {
-      value: Object.freeze({ start: start, restore: restore, done: done, fail: fail, skip: skip,
+      value: Object.freeze({ start: start, restore: restore, done: done, fail: fail, skip: skip, take: take,
         active: function () { return active; } }),
       writable: false, configurable: false, enumerable: false
     });

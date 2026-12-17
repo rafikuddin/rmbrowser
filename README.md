@@ -78,22 +78,55 @@ own Back key does the same. The search bar matches names and keywords ("dark" fi
 "You and Google" account row, Address bar position, Safety check, Default browser or Autofill row because the phone app does
 not have those features. This is the shared `ui/pages.html`, so it needs no Java change; computers keep the sidebar layout.
 
-**The menu on the phone** (the three dots) looks like Chrome for Android's: a rounded card at the top right with a row of five
-round buttons (Back, Forward, Add or Remove bookmark, Share, Reload, which turns into Stop while a page loads), then rows in
+**The menu on the phone** (the three dots) looks like Chrome for Android's: a rounded card at the top right with a row of four
+round buttons (Back, Forward, Add or Remove bookmark, Reload, which turns into Stop while a page loads), then rows in
 groups with a thin line between them:
 - **Install update** (only when a downloaded update is waiting, in the accent colour), **New tab**, **New Incognito tab** and
   **Add tab to new group** (it reads **Add tab to group** once a group exists, and **Remove tab from group** when the tab
   is in one; it is left out in a private tab);
 - **History**, **Bookmarks**, **Downloads**;
+- the page rows, on a web page only: **Share…**, **Find in page**, **Translate…** (it reads **Show original** while the page is
+  translated), **Listen to this page** (**Stop listening** while it reads), **Show Reading mode** (**Exit Reading mode**),
+  **Add to Home screen** and **Desktop site** with a checkbox at the end of the row (see "The page rows" below);
 - **Extensions** (with the number of ads and trackers blocked on the page) and, on a web page, **Pause add-ons on this site**
   or **Turn add-ons back on for this site**;
 - **Delete browsing data** (opens Settings, Privacy and security, where history is cleared), **Settings**, **Help and About**;
 - **Make RM Browser default**, only while RM Browser is not the default browser. It asks Android's own question
   (`RoleManager`, Android 10 and later) and falls back to the Default apps screen in Settings.
-Back and Forward are greyed out when there is no page behind or ahead, and Bookmark and Share are greyed out on the new tab
-page and other built-in pages. Chrome's Recent tabs, Customize and Download-page rows are left out
+Back and Forward are greyed out when there is no page behind or ahead, and Bookmark is greyed out on the new tab
+page and other built-in pages (the page rows are simply left out there). Chrome's Recent tabs, Customize and Download-page rows are left out
 because RM Browser has none of those. A long menu scrolls on a small phone. The colours follow the app's Light and Dark theme.
 `MenuModel.java` decides what is shown (and is tested on a computer), `MenuPopup.java` draws it.
+
+**The page rows (Android).** What each one does, and what it cannot do:
+- **Share…** opens Android's share sheet with the page's address (it used to be a round button).
+- **Find in page** shows a find bar under the address bar: type to search (`WebView.findAllAsync`), up and down arrows step
+  through the matches and the count shows `2/7` or `No matches`. The bar closes with its X, with the Back key, when you switch
+  tab or when a new page starts loading.
+- **Translate…** asks for one of 76 languages (the phone's own first) and translates the page *in place* with Google Translate,
+  with the same page script as the computer versions (`ui/pagetr.js`). **The page's text is sent to Google**, and the list is
+  headed "Translate with Google to…" so it is clear. The app asks the page for text a few times a second and puts the
+  translation back, so a web page cannot call the app (`PageTranslator.java`, `PageTranslate.java`). It translates up to 600,000
+  characters per page; if Google fails, the page is put back and the reason is shown. **Show original** puts the text back. A
+  new page, closing the tab, or leaving the page ends it. Text that appears later on the page is translated while the app is on
+  screen. There is no automatic offer to translate, and no "always translate this language" list on the phone, and it works in
+  private tabs too.
+- **Listen to this page** reads the page's main text aloud with Android's text-to-speech (`TextToSpeech`), in the page's language
+  when the phone has a voice for it, otherwise in the phone's language, and says so. It stops when you press **Stop listening**,
+  switch tab, close the tab, start a new page or leave the app. It needs a voice installed on the phone. The article is found
+  by `ui/reader.js` (the longest run of paragraphs; menus, side bars and footers are left out).
+- **Show Reading mode** puts a clean copy of the article over the page: large readable text, the page's title and site on top,
+  headings, lists, quotes, code and larger pictures. The page's own script cannot reach it (it lives in a closed shadow root)
+  and nothing from the page is written back as HTML, only text. It follows the app's light or dark theme. The Back key leaves
+  it first. A page without a recognisable article says "Reading mode is not available for this page".
+- **Add to Home screen** asks the phone's launcher (`ShortcutManager.requestPinShortcut`) to put the page on the home screen. The
+  picture is a round letter on a colour chosen from the site (a favicon is not fetched). It is left out when the launcher
+  cannot take shortcuts, and in private tabs. **Some phones (Xiaomi included) refuse in silence until "Home screen shortcuts"
+  is allowed for RM Browser in the phone's app settings**, so the app says where to look. Chrome calls this row "Install and
+  create shortcut"; RM Browser has no installable web apps, so it is named for what it does.
+- **Desktop site** (checkbox) makes sites see a Linux computer instead of an Android phone (the phone's user agent with `Linux;
+  Android ...` replaced and `Mobile` removed) and asks for a 1024-pixel-wide window, then reloads. It is kept per tab while the
+  app runs and is not saved.
 
 **Private (Incognito) tabs on the phone.** **New Incognito tab** in the menu, or **Private tab** in the tab list, opens a tab
 that works like this:
@@ -148,6 +181,8 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `.../Store.java` | the saved data (`state.json`, same shape as the computer version) |
 | `.../Pages.java` | address rules, and serving the built-in pages from `https://app.localhost` |
 | `.../MenuModel.java`, `MenuPopup.java` | the three-dot menu: which buttons and rows show for the page in front, and the card that draws them |
+| `.../PageTools.java` | the rules behind the page rows: desktop user agent, find count, shortcut name and colour, cutting text for the voice, language list |
+| `.../PageTranslator.java`, `PageTranslate.java`, `HttpFetcher.java`, `MiniJson.java` | translating a page in place: the per-tab engine, Google's requests and answers, the network call, and a small JSON reader |
 | `.../TabGroups.java` | tab group rules: colours, name cleaning, and where a tab goes so a group stays in one piece |
 | `.../PrivateProfile.java` | the web view profile for private tabs: attach, cookies for downloads, end of session, clean-up at start |
 | `.../Updater.java`, `AppUpdate.java` | looks for a newer build on GitHub, downloads it and checks its SHA-256; the steps and the page's status |
@@ -738,13 +773,33 @@ at first:
 - where the card lands (top right, under the status bar, with the shadow not cut off) and whether it clears the camera cut-out
   or the rounded corners on your phone;
 - that a tap on an empty part of the screen or the Back key closes it, and that the card closes when you turn the phone;
-- that the five round buttons fit side by side on a narrow screen, and that a long page address in **Pause add-ons on ...**
+- that the four round buttons fit side by side on a narrow screen, and that a long page address in **Pause add-ons on ...**
   is shortened with dots instead of pushing the card wider;
 - that the card scrolls when the phone's screen is too short for all rows (it is about 700 dp tall with every row shown);
 - that the greyed-out buttons really do nothing when touched;
 - **Make RM Browser default:** `RoleManager.createRequestRoleIntent` shows Android's question on your phone. On some phones
   (Xiaomi, for example) it may instead open the Default apps screen, or show nothing. The row is hidden once RM Browser is the
   default. Android does not let an app make itself the default without asking.
+
+
+**Android page rows (Find, Translate, Listen, Reading mode, Add to Home screen, Desktop site):** 577 checks of the rules, 77
+of the translating engine (a pretend page and a pretend Google, with the clock under the test's control) and 214 of what the menu
+shows ran on a computer's Java, and the page scripts were run in a computer's Chromium with the real Java engine driving them
+(translate, put back, a failing Google, a page that refuses the script, Reading mode in light, dark and under a strict content
+policy, the text for the voice, the Desktop-site window). That caught one real bug (choosing **Show original** and then
+Translate again at once left translating stuck), now fixed. It is **not** a phone. Never tried on a real phone:
+- the find bar: that typing finds and highlights matches in the real web view, that the arrows move between them, and that the
+  keyboard shows and hides properly (`findAllAsync` and the find listener were not run);
+- **Listen to this page**: that `TextToSpeech` starts, that a voice exists for your language, that the pieces follow each other
+  without gaps, and that it stops when you leave the app. Newer Android hides other apps' voices unless the manifest declares
+  them (the `TTS_SERVICE` query is declared, but it was not tried);
+- **Add to Home screen**: whether your launcher accepts the request, and on Xiaomi whether you must allow shortcuts first;
+- **Desktop site**: that sites really send their desktop version. The 1024-pixel window is set by a small script after the page
+  starts and again when it finishes, so a page may jump once; a few sites ignore both;
+- **Translate** on a phone: speed and battery use with the app asking the page several times a second, very large pages, and
+  pages that rebuild their text all the time;
+- **Reading mode** on real news sites: the article finder was tried on test pages only, not on real sites;
+- that the longer menu (about 18 rows) scrolls smoothly and the checkbox at the end of **Desktop site** lines up.
 
 **Android OneDrive backup:** the sign-in, token refresh, upload, list, download, delete and the backup commands were run
 on a computer's Java against a pretend Microsoft and Graph server (137 checks, including a redirect with the wrong state, a
