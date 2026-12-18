@@ -61,6 +61,7 @@ import android.widget.Toast;
 import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.ProxyConfig;
 import androidx.webkit.ProxyController;
+import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
@@ -130,6 +131,8 @@ public class MainActivity extends Activity {
         boolean reading;
         /** Translates this tab's page. Made the first time it is needed. */
         PageTranslator tr;
+        /** The script that runs at the start of every page of this tab (see WebScript). */
+        ScriptHandler webScript;
 
         Tab(int id, String url, boolean priv) {
             this.id = id;
@@ -198,6 +201,15 @@ public class MainActivity extends Activity {
     private ImageButton findUp;
     private ImageButton findDown;
     private ImageButton findClose;
+    /** Saved passwords and addresses, and what a web page may ask of them. */
+    private Autofill autofill;
+    private String autofillJs = "";
+    private String langJs = "";
+    /** The list of saved logins and the offer to translate, at the bottom of the page area. */
+    private BottomBars bars;
+    /** The language of the page the translate offer is about: {action, page language, target}. */
+    private String[] offerNow;
+    private Tab offerTab;
 
     /** The phone's own user agent (what a site sees when Desktop site is off). */
     private String mobileAgent;
@@ -359,6 +371,9 @@ public class MainActivity extends Activity {
         addonScript = Blocker.readAsset(this, "addons.js");
         readerScript = Blocker.readAsset(this, "reader.js");
         pageTrScript = Blocker.readAsset(this, "pagetr.js");
+        autofillJs = Blocker.readAsset(this, "autofill.js");
+        langJs = Blocker.readAsset(this, "lang.js");
+        autofill = makeAutofill();
         refreshAddons();
         applyProxy();
         buildUi();
@@ -498,6 +513,8 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (customView != null) {
             hideCustomView();
+        } else if (autofill.suggesting()) {
+            autofill.dismissSuggestions();
         } else if (findBar.getVisibility() == View.VISIBLE) {
             closeFind();
         } else if (active != null && active.reading) {
@@ -652,7 +669,12 @@ public class MainActivity extends Activity {
         column.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
         column.addView(progress, new LinearLayout.LayoutParams(MATCH, dp(3)));
         column.addView(findBar, new LinearLayout.LayoutParams(MATCH, WRAP));
-        column.addView(content, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+        FrameLayout stage = new FrameLayout(this);
+        stage.addView(content, new FrameLayout.LayoutParams(MATCH, MATCH));
+        LinearLayout overlay = new LinearLayout(this);
+        stage.addView(overlay, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM));
+        bars = new BottomBars(this, overlay);
+        column.addView(stage, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
         fullscreen = new FrameLayout(this);
         fullscreen.setBackgroundColor(Color.BLACK);
@@ -747,6 +769,7 @@ public class MainActivity extends Activity {
     /** Status bar and gesture bar: same colour as the toolbar, with icons that can be read on it. */
     private void applyBars() {
         boolean d = isDark() || privateUi();
+        if (bars != null) bars.theme(cSurface, cFg, cMuted, cAccent);
         getWindow().setStatusBarColor(cSurface);
         getWindow().setNavigationBarColor(cSurface);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -867,6 +890,10 @@ public class MainActivity extends Activity {
         closeFind();
         if (listenTab != null && listenTab != t) stopListening();
         Tab prev = active;
+        if (prev != null && prev != t) {
+            autofill.pageChanged(prev); // the list of saved logins was about the page that is leaving
+            hideOffer();
+        }
         if (prev != null && prev != t && prev.view != null) prev.view.onPause();
         active = t;
         boolean fresh = t.view == null;
@@ -896,6 +923,8 @@ public class MainActivity extends Activity {
         if (i < 0) return;
         if (t.tr != null) t.tr.stop();
         if (listenTab == t) stopListening();
+        autofill.tabClosed(t);
+        if (offerTab == t) hideOffer();
         tabs.remove(i);
         if (t.view != null) {
             content.removeView(t.view);
@@ -1746,6 +1775,235 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------------------ passwords, addresses and languages
+
+    /** Builds the password manager and joins it to this window (see Autofill.Host for what it may ask). */
+    private Autofill makeAutofill() {
+        return new Autofill(new File(getFilesDir(), "vault.bin"), new KeystoreAead(), new Autofill.Settings() {
+            @Override
+            public boolean offerSave() {
+                return store.flag("offer_save_passwords");
+            }
+
+            @Override
+            public boolean fillPasswords() {
+                return store.flag("autofill_passwords");
+            }
+
+            @Override
+            public boolean fillAddresses() {
+                return store.flag("autofill_addresses");
+            }
+        }, new Autofill.Host() {
+            @Override
+            public void toast(Object page, String msg) {
+                toastPage((Tab) page, msg);
+            }
+
+            @Override
+            public void sendPage(Object page, String json) {
+                try {
+                    send((Tab) page, new JSONObject(json));
+                } catch (JSONException e) {
+                    // not a message
+                }
+            }
+
+            @Override
+            public void pushAll() {
+                MainActivity.this.pushAll();
+            }
+
+            @Override
+            public String tabUrl(Object tab) {
+                String u = ((Tab) tab).url;
+                return u == null ? "" : u;
+            }
+
+            @Override
+            public boolean tabPrivate(Object tab) {
+                return ((Tab) tab).priv;
+            }
+
+            @Override
+            public boolean tabActive(Object tab) {
+                return tab == active && resumed;
+            }
+
+            @Override
+            public void runScript(Object tab, String js) {
+                Tab t = (Tab) tab;
+                if (t.view == null) return;
+                t.view.evaluateJavascript(js, null);
+                t.view.requestFocus();
+            }
+
+            @Override
+            public void showSuggestions(final Object tab, String host, boolean addr, List<String[]> items) {
+                bars.showSuggestions(host, addr, items, new BottomBars.Pick() {
+                    @Override
+                    public void pick(int id) {
+                        autofill.fill(tab, id);
+                    }
+                }, new Runnable() {
+                    @Override
+                    public void run() {
+                        autofill.dismissSuggestions();
+                    }
+                });
+            }
+
+            @Override
+            public void hideSuggestions() {
+                bars.hideSuggestions();
+            }
+
+            @Override
+            public void askSave(Object tab, String host, String user, boolean update) {
+                askSaveDialog(host, user, update);
+            }
+
+            @Override
+            public String nowHuman() {
+                return Store.nowHuman();
+            }
+
+            @Override
+            public long nowMs() {
+                return System.currentTimeMillis();
+            }
+        });
+    }
+
+    /** "Save password?" The browser asks, in its own dialog; the page cannot see it or answer it. */
+    private void askSaveDialog(String host, String user, boolean update) {
+        String who = user.isEmpty() ? host : host + "\n" + user;
+        new AlertDialog.Builder(this)
+                .setTitle(update ? "Update password?" : "Save password?")
+                .setMessage(who)
+                .setPositiveButton(update ? "Update" : "Save", (d, w) -> autofill.saveAnswer(Autofill.ANSWER_SAVE))
+                .setNeutralButton("Never", (d, w) -> autofill.saveAnswer(Autofill.ANSWER_NEVER))
+                .setNegativeButton("Not now", (d, w) -> autofill.saveAnswer(Autofill.ANSWER_NOT_NOW))
+                .setOnCancelListener(d -> autofill.saveAnswer(Autofill.ANSWER_NOT_NOW))
+                .show();
+    }
+
+    /**
+     * Gives every web page of the tab a channel to the browser ("rmweb") and a script that runs before the page's own.
+     * Only the top page of a tab is listened to, and a message counts only for the site the tab shows.
+     */
+    private void installWebChannel(final Tab t, WebView w) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
+        Set<String> all = Collections.singleton("*");
+        WebViewCompat.addWebMessageListener(w, WebScript.CHANNEL, all, new WebViewCompat.WebMessageListener() {
+            @Override
+            public void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin,
+                                      boolean isMainFrame, JavaScriptReplyProxy replyProxy) {
+                if (!isMainFrame) return;
+                String data = message.getData();
+                if (data != null) onWebMessage(t, sourceOrigin.toString(), data);
+            }
+        });
+        refreshWebScript(t);
+    }
+
+    /** (Re)installs the start-of-page script of one tab. It takes effect from the next page the tab loads. */
+    private void refreshWebScript(Tab t) {
+        if (t.view == null || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+        try {
+            if (t.webScript != null) t.webScript.remove();
+        } catch (RuntimeException e) {
+            // already gone
+        }
+        List<String> langs = store.languages();
+        String script = WebScript.build(autofillJs, langJs, Languages.isDefault(langs) ? null : langs,
+                store.flag("spell_check"), store.flag("use_translate"));
+        t.webScript = WebViewCompat.addDocumentStartJavaScript(t.view, script, Collections.singleton("*"));
+    }
+
+    private void refreshWebScripts() {
+        for (Tab t : tabs) refreshWebScript(t);
+    }
+
+    /** A web page sent a message through the "rmweb" channel. */
+    private void onWebMessage(Tab t, String sourceOrigin, String body) {
+        if (body.startsWith(PasswordRules.WEB_PREFIX)) {
+            autofill.onWebMessage(t, sourceOrigin, true, body);
+        } else if (body.startsWith(Languages.WEB_PREFIX)) {
+            onPageLanguage(t, sourceOrigin, body.substring(Languages.WEB_PREFIX.length()));
+        }
+    }
+
+    /** The page script saw what language a page is in: offer to translate it, or translate it when the person said "always". */
+    private void onPageLanguage(Tab t, String sourceOrigin, String json) {
+        String shown = Languages.originOf(t.url);
+        if (shown == null || !shown.equals(Languages.originOf(sourceOrigin))) return;
+        if (t.tr != null && t.tr.isOn()) return;
+        String[] a = Languages.pageSeen(json, store.flag("use_translate"), t.priv, t == active && resumed, t.url,
+                store.languages(), store.translateTarget(), store.translateAlways(), store.translateNever());
+        if (a == null || pageTrScript.isEmpty()) return;
+        if ("auto".equals(a[0])) {
+            translator(t).start(a[2]);
+            toast("Translating this page to " + Languages.name(a[2]) + "\u2026");
+        } else {
+            showOffer(t, a);
+        }
+    }
+
+    private void showOffer(final Tab t, final String[] a) {
+        offerNow = a;
+        offerTab = t;
+        final String from = Languages.name(a[1]), to = Languages.name(a[2]);
+        bars.showOffer("This page is in " + from + ". Translate it to " + to + "?", "Translate", new Runnable() {
+            @Override
+            public void run() {
+                hideOffer();
+                if (t.view == null) return;
+                translator(t).start(a[2]);
+                toast("Translating this page\u2026");
+            }
+        }, new Runnable() {
+            @Override
+            public void run() {
+                offerMore(t, a);
+            }
+        }, new Runnable() {
+            @Override
+            public void run() {
+                hideOffer();
+            }
+        });
+    }
+
+    private void offerMore(final Tab t, final String[] a) {
+        final String from = Languages.name(a[1]);
+        String[] items = {"Translate to another language\u2026", "Always translate " + from, "Never translate " + from};
+        new AlertDialog.Builder(this)
+                .setTitle("Translate this page")
+                .setItems(items, (d, which) -> {
+                    hideOffer();
+                    if (which == 0) {
+                        showTranslateDialog(t);
+                        return;
+                    }
+                    store.languageCommand("trAdd", a[1], which == 1 ? "always" : "never", "");
+                    store.save();
+                    pushAll();
+                    if (which == 1 && t.view != null) {
+                        translator(t).start(a[2]);
+                        toast("Translating this page\u2026");
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void hideOffer() {
+        offerNow = null;
+        offerTab = null;
+        bars.hideOffer();
+    }
+
     // ---- Translate
 
     private void showTranslateDialog(final Tab t) {
@@ -1904,6 +2162,8 @@ public class MainActivity extends Activity {
                 if (t.tr != null) t.tr.stop();
                 if (listenTab == t) stopListening();
                 if (t == active) closeFind();
+                autofill.pageChanged(t);
+                if (offerTab == t) hideOffer();
                 injectAddons(view, url);
                 if (t.desktop && Pages.isWeb(url)) view.evaluateJavascript(PageTools.VIEWPORT_JS, null);
                 if (t == active) refreshBar();
@@ -1990,6 +2250,7 @@ public class MainActivity extends Activity {
         } else {
             toast("Please update Android System WebView in Google Play. The browser pages need it.");
         }
+        installWebChannel(t, w);
     }
 
     // ------------------------------------------------------------ add-ons
@@ -2222,6 +2483,11 @@ public class MainActivity extends Activity {
         Store.put(px, "fellBack", proxyFellBack && store.settings().optBoolean("proxy_on", false));
         Store.put(px, "restart", false); // a phone uses a new proxy at once
         Store.put(st, "proxy", px);
+        try {
+            Store.put(st, "pw", new JSONObject(autofill.stateJson()));
+        } catch (JSONException e) {
+            // the pages then show an empty list
+        }
         Store.put(msg, "state", st);
         Store.put(msg, "os", "android");
         Store.put(msg, "update", updateInfo());
@@ -2361,9 +2627,26 @@ public class MainActivity extends Activity {
                 pushAll();
                 if (v.optBoolean("value", true)) update.startup();
                 break;
-            default:
-                backup.handle(t, v); // sign-in, backup, restore and the backup settings; anything else is ignored
+            case "langAdd":
+            case "langRemove":
+            case "langMove":
+            case "trAdd":
+            case "trRemove":
+            case "trTarget":
+                if (store.languageCommand(v.optString("cmd", ""), v.optString("code", ""), v.optString("list", ""),
+                        v.optString("how", ""))) {
+                    store.save();
+                    refreshWebScripts();
+                    pushAll();
+                }
                 break;
+            default: {
+                // Passwords, addresses and the Autofill page first; then sign-in, backup and restore.
+                Object parsed = MiniJson.parse(data);
+                if (parsed instanceof java.util.Map && autofill.page(t, v.optString("cmd", ""), (java.util.Map<?, ?>) parsed)) break;
+                backup.handle(t, v); // anything else is ignored
+                break;
+            }
         }
     }
 
@@ -2395,6 +2678,11 @@ public class MainActivity extends Activity {
             case "vertical_tabs":
             case "ctrl_tab_recent":
             case "hover_cards":
+            case "offer_save_passwords":
+            case "autofill_passwords":
+            case "autofill_addresses":
+            case "spell_check":
+            case "use_translate":
                 Store.put(st, key, flag);
                 break;
             case "home_url":
@@ -2426,6 +2714,7 @@ public class MainActivity extends Activity {
         }
         applyTheme();
         refreshBar();
+        refreshWebScripts();
         pushAll();
     }
 

@@ -19,7 +19,7 @@ import java.util.Map;
  */
 final class Pages {
     static final String ORIGIN = "https://app.localhost";
-    private static final String[] ROUTES = {"newtab", "settings", "history", "bookmarks", "downloads", "help", "welcome", "private"};
+    private static final String[] ROUTES = {"newtab", "settings", "history", "bookmarks", "downloads", "help", "welcome", "private", "passwords", "addresses"};
 
     // What the internal pages are allowed to do: run their own inline script and show their own logo. Nothing
     // else, and no other site can put them in a frame.

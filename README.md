@@ -44,10 +44,10 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
   **Restart now** button and your tabs come back). On Android it is used at once. The menu says "Proxy on", or
   "Proxy down" when it fell back to direct.
 - Settings: also HTTPS-only for typed addresses
-- **Default browser, passwords and autofill** (computers): a Default browser section, a password manager that saves and fills
-  logins from an encrypted file, and saved addresses. See "Default browser, passwords and autofill" below.
-- **Languages** (computers): Settings, Languages has Preferred languages, Spell check and Google Translate, like Chrome's.
-  A "Translate page" item is in the main menu. See "Languages" below.
+- **Default browser, passwords and autofill**: a Default browser section (computers), a password manager that saves and fills
+  logins from an encrypted file, and saved addresses (computers and the phone). See "Default browser, passwords and autofill" below.
+- **Languages** (computers and the phone): Settings, Languages has Preferred languages, Spell check and Google Translate, like
+  Chrome's. A "Translate page" item is in the main menu. See "Languages" below.
 - **Backup to OneDrive** (Google Drive backup was removed)
   - Sign in with the account. No passphrase.
   - One backup file per device, kept in an app-only folder.
@@ -72,11 +72,12 @@ location permission.
 Install: open the `.apk` on the phone (from **Releases**) and allow installing from that source when Android asks.
 
 **Settings on the phone** look like Chrome for Android's: a "Search settings" bar, then rounded rows under **Basics**
-(Backup and Sync, Search engine, Privacy and security, Extensions) and **Advanced** (Appearance, Downloads, About RM Browser), each with one
+(Backup and Sync, Search engine, Autofill and passwords, Privacy and security, Extensions) and **Advanced** (Appearance, Languages,
+Downloads, About RM Browser), each with one
 line under the name (for example the search engine in use). Tapping a row opens that section under a back arrow; the phone's
 own Back key does the same. The search bar matches names and keywords ("dark" finds Appearance and Extensions). There is no
-"You and Google" account row, Address bar position, Safety check, Default browser or Autofill row because the phone app does
-not have those features. This is the shared `ui/pages.html`, so it needs no Java change; computers keep the sidebar layout.
+"You and Google" account row, Address bar position, Safety check or Default browser row because the phone app does not have
+those features (the menu has **Make RM Browser default** instead). This is the shared `ui/pages.html`; computers keep the sidebar layout.
 
 **The menu on the phone** (the three dots) looks like Chrome for Android's: a rounded card at the top right with a row of four
 round buttons (Back, Forward, Add or Remove bookmark, Reload, which turns into Stop while a page loads), then rows in
@@ -183,6 +184,9 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `.../MenuModel.java`, `MenuPopup.java` | the three-dot menu: which buttons and rows show for the page in front, and the card that draws them |
 | `.../PageTools.java` | the rules behind the page rows: desktop user agent, find count, shortcut name and colour, cutting text for the voice, language list |
 | `.../PageTranslator.java`, `PageTranslate.java`, `HttpFetcher.java`, `MiniJson.java` | translating a page in place: the per-tab engine, Google's requests and answers, the network call, and a small JSON reader |
+| `.../Autofill.java`, `Vault.java`, `VaultData.java`, `KeystoreAead.java`, `PasswordRules.java` | passwords and addresses on the phone: the commands of the pages, what a web page may ask, the encrypted file, its key in the Android Keystore, and the rules shared with the computer version |
+| `.../WebScript.java`, `BottomBars.java` | the script run at the start of every page (it lends `autofill.js` and `lang.js` the web view's `rmweb` channel), and the suggestion strip and translate offer drawn above the keyboard |
+| `.../Languages.java` | preferred languages, Google Translate lists and the "offer to translate" decision (the same rules as `src/translate.rs`) |
 | `.../TabGroups.java` | tab group rules: colours, name cleaning, and where a tab goes so a group stays in one piece |
 | `.../PrivateProfile.java` | the web view profile for private tabs: attach, cookies for downloads, end of session, clean-up at start |
 | `.../Updater.java`, `AppUpdate.java` | looks for a newer build on GitHub, downloads it and checks its SHA-256; the steps and the page's status |
@@ -300,7 +304,7 @@ the "Mobile and desktop applications" platform listed above. Nothing has to be t
 - **Restore** adds bookmarks and history by address, replaces the settings the phone has (search engine, theme, text size,
   home page, the add-on switches and the paused-site list; computer-only settings such as the download folder and the proxy
   are ignored), and opens up to 10 of the saved tabs. Only web addresses are accepted, never the app's own pages.
-- Passwords and addresses: the phone app does not save any, so there is nothing to back up.
+- Passwords and addresses stay on the phone, encrypted, and are never part of a backup.
 - Backup frequency and "Wi-Fi only" are saved, but nothing schedules backups yet, as on the computer.
 
 ### Where things are stored
@@ -365,8 +369,8 @@ menu to close, which can send exactly `{"cmd":"dismissMenu"}` and nothing else.
 
 ## Default browser, passwords and autofill
 
-Settings has two new sections (computers only; the Android app does not have them): **Default browser** and
-**Autofill and passwords**, laid out like Chrome's.
+Settings has two new sections, laid out like Chrome's: **Default browser** (computers only; on the phone the menu has "Make
+RM Browser default") and **Autofill and passwords** (computers and the phone; see "On the phone" at the end of this section).
 
 ### Default browser
 
@@ -431,9 +435,33 @@ Settings has two new sections (computers only; the Android app does not have the
 - On Linux the web view reports the address of the top page for messages from frames inside it, so a frame could send the
   same two harmless messages as if it were the page.
 
+### On the phone (Autofill and passwords)
+
+Settings, **Autofill and passwords** has the same pages as on the computer (`ui/pages.html`): Passwords (`about:passwords`),
+Addresses (`about:addresses`) and the three switches (Offer to save passwords, Suggest saved passwords, Suggest saved addresses).
+The Java side is `Autofill.java`; the rules are the same as in `src/passwords.rs` (`PasswordRules.java` was compared with it on
+553 inputs, 14,168 lines of output, and the two agree byte for byte).
+- **The file** is `vault.bin` in the app's private folder: `RMA1` + a 12-byte nonce + AES-256-GCM data. The key is made in the
+  **Android Keystore** (`KeystoreAead.java`, alias `rm-browser-vault`) and never leaves it. It is not in a backup (the app sets
+  `allowBackup="false"` and backups never include it). If the phone is restored or the key is lost, the file cannot be opened:
+  the page says so and offers **Reset** (which deletes the file only). A key that is there is never replaced while a file exists.
+- **The channel.** `WebScript.java` is registered with `addDocumentStartJavaScript` for every page and talks to the app through a
+  `rmweb` object made with `addWebMessageListener`. It runs in the top page only, never on the browser's own pages
+  (`app.localhost`) and gives `autofill.js` a borrowed `window.ipc` for the moment it starts, then takes it back, so the page never sees
+  one. The app uses a message only from the main frame **and** only when its origin is the address the tab shows. A page cannot
+  replace `__rmFillLogin` / `__rmFillAddr`, and a page that replaces `window.ipc` or `window.rmweb` after the start gets nothing.
+- **What you see.** Tapping a sign-in or address field shows the saved logins or addresses of that site in a strip above the
+  keyboard (never the passwords); tapping one fills the page. After a sign-in that leaves the page without a password field, a
+  "Save password?" box asks (Save or Update, Never, Not now). Nothing is asked in a private tab, for a site on the Never list or
+  when the switch is off. A login waits 40 seconds for the next page, and a tab in the background is never interrupted.
+- **Not included:** no screen-lock question before **Show** or **Copy** on the Passwords page, no import or export, no passkeys,
+  no payment cards. A failed sign-in followed within 40 seconds by a page of the same site that has no password field (the
+  same tab) is offered as a login to save; the computer version does the same.
+
 ## Languages
 
-Settings, Languages (computers only; Android has per-app languages in its own system settings).
+Settings, Languages (computers and the phone; the phone's own language settings still decide what Android sends with each
+request; see "On the phone" at the end of this section).
 
 **Preferred languages.** An ordered list (default `en-US`, `en`) with Add languages (a search box over 86 languages;
 typing "Bengali" finds Bangla), move up, move down and remove (the last one cannot be removed). The list is used for:
@@ -482,6 +510,18 @@ spell check, no list of spell-check languages and no custom dictionary here.
 - Not translated: addresses with a user name, local network names (`.local`, `.lan`, ...), IP addresses and the browser's own
   pages (the box then says why). A port is fine.
 - The target and the Always and Never lists are saved with the other settings (and so backed up and restored with them).
+
+### On the phone (Languages)
+
+Settings, **Languages** has the same three groups as on the computer: Preferred languages, Spell check and Google Translate.
+- *Preferred languages* are given to every page as `navigator.language` and `navigator.languages` (by `lang.js`, through
+  `WebScript.java`), once the list is not the default one. A web view cannot change the **Accept-Language** header per app, so
+  sites that read the header still get the phone's own languages, and the page says so. There is no restart.
+- *Spell check* is the keyboard's and the phone's: the switch only marks fields "do not spell check" in pages opened afterwards.
+- *Google Translate:* with the switch on, a page whose language is not in your list gets a **Translate this page?** bar above the
+  keyboard area (Translate, a three-dot menu with "Translate to another language…", "Always translate <language>" and "Never
+  translate <language>", and a close button). "Always" translates by itself, not in private tabs. The translating is the
+  menu's **Translate…** (`PageTranslator.java`). The lists are the ones on the Languages page.
 
 ## Downloads
 
@@ -726,9 +766,9 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 - Backup frequency and "Wi-Fi only" are saved but nothing schedules backups yet. Use **Back up now**
 - The add-ons are built in. Chrome Web Store extensions cannot be installed (see "Add-ons")
 - HTTPS-only upgrades only addresses typed in the address bar
-- Passwords and addresses stay on the computer (encrypted) and are never backed up. There is no import or export of passwords
+- Passwords and addresses stay on the device (encrypted) and are never backed up. There is no import or export of passwords
 - Languages: no display language for RM Browser's own menus, no Enhanced spell check, no spell-check language list and no
-  custom dictionary, and no Languages section on Android. Translation is Google's page proxy, with no "Show original" button
+  custom dictionary, and on Android no control over the Accept-Language header. Translation is Google's page proxy
 - There is no iPhone version, and the BSDs are not wired up
 - The Android app has no private tabs yet (see "Android"), and it can only update itself when builds are signed with your own key
 - Restoring merges bookmarks and history by address and replaces settings
@@ -901,6 +941,22 @@ shape depends on the `wry` / `tao` version:
   Accept-Language header does not change after a restart, that is the first thing to look at; `navigator.languages` is set by
   a script either way); whether its spell checker works at all in text fields and honours `spellcheck="false"` set on focus;
   the main menu's height (650, was 610) on a small window; and the page-language guess on real pages.
+- **Phone: Autofill and passwords and Languages** (new). **Never run on a phone and never built with the real Android
+  toolchain**; the first proof that it compiles is the Android job on GitHub. If it stops with "cannot find symbol", look first at
+  `WebViewCompat.addWebMessageListener`, `WebViewCompat.addDocumentStartJavaScript`, `ScriptHandler` and `WebViewFeature.DOCUMENT_START_SCRIPT`
+  (androidx.webkit 1.12.1; they were checked against the documentation, not compiled), then at `KeystoreAead.java` and the views
+  in `BottomBars.java`. What was tested on a computer: all the Java rules and classes against stand-ins for Android (242 checks
+  for the vault, the commands of the pages, the web messages, languages and settings; the whole file format with a software
+  key; wrong key, missing key, changed byte, foreign file, limits), 22 deliberate breakages of the security rules (all caught),
+  the Java rules against the Rust ones, the settings pages at 320 to 600 px wide in light and dark, and **the real
+  `autofill.js` and `lang.js` in Chromium driven by the real Java code** (47 checks: tapping a field fills the right login and
+  only that site's, a page that replaces `ipc`, `rmweb` or the fill function gets nothing, a frame is ignored, the save offer
+  after a sign-in, private tabs, the switches, addresses, `navigator.language`). **Never run:** that `window.rmweb` exists when the
+  document-start script runs (if not, the script leaves quietly and autofill and the preferred languages are simply off: look
+  for that first if a field shows no strip), the Android Keystore (key made on a phone with no screen lock, a phone restored
+  from a backup, an OEM keystore that refuses `AES/GCM` 256), the strip's place above the keyboard on Xiaomi and other
+  skins (it sits at the bottom of the page area, which the app keeps above the keyboard through the window's bottom inset with `adjustResize`; some skins report that inset late or not at all), the translate offer bar, and the answer of
+  `onPostMessage` for pages in the background. There is no screen-lock question before Show or Copy on the Passwords page.
 - **Translating in place** (new): never run against Google. The address and the answer format (`translate_a/single` with
   `client=gtx`; the answer is a list whose first element is a list of parts, each with the translated text first) come from
   other people's documentation and could not be tried here, because this computer cannot reach Google. Things to look at first:

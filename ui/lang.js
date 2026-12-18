@@ -15,6 +15,8 @@
     // The browser's own pages are http://app.localhost on Windows.
     if (host === 'app.localhost') return;
     var C = window.__RM_LANG || {};
+    // The way to the browser, taken now: the phone app lends it to this script only while the script starts.
+    var ipc0 = window.ipc;
 
     if (C.langs && C.langs.length) {
       try {
@@ -92,7 +94,7 @@
       } catch (e) {}
       var sc = '';
       try { sc = dominant(); } catch (e) {}
-      try { window.ipc.postMessage('rmtr:' + JSON.stringify({ tag: tag.slice(0, 20), script: sc })); } catch (e) {}
+      try { (ipc0 || window.ipc).postMessage('rmtr:' + JSON.stringify({ tag: tag.slice(0, 20), script: sc })); } catch (e) {}
     }
     function later() { setTimeout(report, 900); }
     if (document.readyState === 'complete') later(); else window.addEventListener('load', later, { once: true });

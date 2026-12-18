@@ -14,7 +14,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 
@@ -139,6 +141,18 @@ final class Store {
         ensure(s, "ctrl_tab_recent", false);
         ensure(s, "hover_cards", true);
         ensure(s, "page_zoom", 100);
+        // Passwords, addresses and languages (the same names and defaults as the computer versions).
+        ensure(s, "offer_save_passwords", true);
+        ensure(s, "autofill_passwords", true);
+        ensure(s, "autofill_addresses", true);
+        ensure(s, "spell_check", true);
+        ensure(s, "use_translate", true);
+        // These end up in a script, so only codes of the language list are kept.
+        put(s, "languages", toArray(Languages.cleanLanguages(strings(s, "languages"))));
+        String chosen = Languages.cleanCode(s.optString("translate_target", ""));
+        put(s, "translate_target", chosen == null ? "" : chosen);
+        put(s, "translate_always", toArray(Languages.cleanList(strings(s, "translate_always"))));
+        put(s, "translate_never", toArray(Languages.cleanList(strings(s, "translate_never"))));
         put(s, "version", SETTINGS_VERSION);
         int zoom = s.optInt("page_zoom", 100);
         put(s, "page_zoom", Math.max(25, Math.min(300, zoom)));
@@ -210,6 +224,82 @@ final class Store {
 
     int zoom() {
         return Math.max(25, Math.min(300, settings().optInt("page_zoom", 100)));
+    }
+
+    // ------------------------------------------------------------ languages
+
+    private static List<String> strings(JSONObject o, String key) {
+        List<String> out = new ArrayList<>();
+        JSONArray a = o.optJSONArray(key);
+        if (a != null) for (int i = 0; i < a.length(); i++) out.add(a.optString(i, ""));
+        return out;
+    }
+
+    private static JSONArray toArray(List<String> list) {
+        JSONArray a = new JSONArray();
+        for (String x : list) a.put(x);
+        return a;
+    }
+
+    /** The preferred languages, in order. */
+    List<String> languages() {
+        return strings(settings(), "languages");
+    }
+
+    List<String> translateAlways() {
+        return strings(settings(), "translate_always");
+    }
+
+    List<String> translateNever() {
+        return strings(settings(), "translate_never");
+    }
+
+    /** What pages are translated into when the person chose a language, else "". */
+    String translateTarget() {
+        return settings().optString("translate_target", "");
+    }
+
+    /**
+     * The commands of the Languages page: langAdd, langRemove, langMove, trAdd, trRemove and trTarget. `list` is "always"
+     * or "never", `how` is "up", "down" or "top". False for any other command.
+     */
+    boolean languageCommand(String cmd, String code, String list, String how) {
+        JSONObject s = settings();
+        List<String> langs = languages();
+        List<String> always = translateAlways();
+        List<String> never = translateNever();
+        switch (cmd) {
+            case "langAdd":
+                Languages.addLanguage(langs, code);
+                break;
+            case "langRemove":
+                Languages.removeLanguage(langs, code);
+                break;
+            case "langMove":
+                Languages.moveLanguage(langs, code, how);
+                break;
+            case "trAdd":
+                if ("never".equals(list)) Languages.putOnList(never, always, code);
+                else Languages.putOnList(always, never, code);
+                break;
+            case "trRemove": {
+                String b = Languages.base(code);
+                List<String> l = "never".equals(list) ? never : always;
+                for (int i = l.size() - 1; i >= 0; i--) if (Languages.base(l.get(i)).equals(b)) l.remove(i);
+                break;
+            }
+            case "trTarget": {
+                String c = Languages.cleanCode(code);
+                put(s, "translate_target", c == null ? "" : c);
+                break;
+            }
+            default:
+                return false;
+        }
+        put(s, "languages", toArray(langs));
+        put(s, "translate_always", toArray(always));
+        put(s, "translate_never", toArray(never));
+        return true;
     }
 
     // ------------------------------------------------------------ add-ons: sites where they are paused

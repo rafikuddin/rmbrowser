@@ -617,7 +617,7 @@ function aboutBlock() {
     `<div class="gl">How backup works</div><div class="grp">` +
     `<div class="row"><div class="tx">Where it goes<div class="sub">An app-only folder in your own OneDrive. It is not shared with anyone.</div></div></div>` +
     `<div class="row"><div class="tx">How you get it back<div class="sub">Sign in to the same account on a new install. No passphrase. If several devices saved a backup, you pick one.</div></div></div>` +
-    `<div class="row"><div class="tx">What is left out<div class="sub">Saved passwords and addresses. They stay on this computer, encrypted.</div></div></div></div>` +
+    `<div class="row"><div class="tx">What is left out<div class="sub">Saved passwords and addresses. They stay on this ${DEV()}, encrypted.</div></div></div></div>` +
     `<div class="gl">Where things are</div><div class="grp"><div class="row"><div class="tx">Bookmarks, history, downloads and settings are all in the ⋮ menu at the top right.</div></div></div>`;
 }
 
@@ -681,7 +681,7 @@ function secAutofill() {
     `<div class="gl">Contact info</div><div class="grp">` +
     `<button class="row b" data-a="about" data-p="addresses"><span class="badge sm">${PI.pin}</span><div class="tx"><div>Addresses</div><div class="sub">${count(pw.ready, na, 'No addresses saved', 'saved')}</div></div>${PI.chev}</button>` +
     toggle('tog', 'autofill_addresses', s.autofill_addresses, 'Suggest saved addresses', 'Shows your saved addresses under address fields that say what they are.') + `</div>` +
-    `<p class="note">Passwords and addresses are kept on this computer only, encrypted. The key is in your system's keychain. They are never part of a backup.</p>` +
+    `<p class="note">Passwords and addresses are kept on this ${DEV()} only, encrypted. The key is in ${isAndroid() ? 'the Android Keystore' : 'your system\'s keychain'}. They are never part of a backup.</p>` +
     `<p class="note">Payment methods, identity documents, travel info and passkeys are not part of RM Browser.</p>`;
 }
 
@@ -734,7 +734,7 @@ function pagePasswords() {
     (pw.err ? vaultProblem(pw) : '') + pwForm() +
     `<form class="sbox flt" onsubmit="return false" role="search">${I.search}<input id="pwq" data-keep="1" aria-label="Search passwords" placeholder="Search passwords" autocomplete="off" value="${esc(F.pwq || '')}"></form>` +
     `<div id="pwlist">${pw.ready ? pwRows() : empty('Loading…', '')}</div>` + pwNeverList() +
-    `<p class="note">Saved on this computer only, encrypted. Anyone who can use this signed-in computer can open this page, so lock it when you leave.</p></div>`;
+    `<p class="note">Saved on this ${DEV()} only, encrypted. Anyone who can use this ${isAndroid() ? 'unlocked phone' : 'signed-in computer'} can open this page, so lock it when you leave.</p></div>`;
 }
 
 // ---- Addresses page
@@ -768,7 +768,7 @@ function pageAddresses() {
     `<button class="btn pri" data-a="adrAddOpen">Add</button></div>` +
     (pw.err ? vaultProblem(pw) : '') + adrForm() +
     `<div id="adrlist">${pw.ready ? adrRows() : empty('Loading…', '')}</div>` +
-    `<p class="note">Saved on this computer only, encrypted. RM Browser suggests an address under a field only when the site says what the field is (name, street, email and so on), and fills it only after you click it.</p></div>`;
+    `<p class="note">Saved on this ${DEV()} only, encrypted. RM Browser suggests an address under a field only when the site says what the field is (name, street, email and so on), and fills it only after you click it.</p></div>`;
 }
 
 function showSecret(m) {
@@ -779,9 +779,10 @@ function showSecret(m) {
 
 // ---------------------------------------------------------------- settings
 const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
-// The phone app has no default-browser, password or language sections yet (Android has its own language settings).
 const isAndroid = () => OS === 'android';
-const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && ['default', 'autofill', 'languages'].includes(s[0])));
+// The phone's Settings has no Default browser section: the ⋮ menu has "Make RM Browser default".
+const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && s[0] === 'default'));
+const DEV = () => isAndroid() ? 'phone' : 'computer';
 const section = () => {
   const h = (location.hash || '').slice(1);
   if (sections().some(s => s[0] === h)) return h;
@@ -886,11 +887,12 @@ function secLanguages() {
     h += `<p class="note">Websites are told: <span class="lsent">${esc(L.sent || '')}</span>. A change is used after a restart.</p>`;
     if (L.restart) h += `<div class="pwacts"><button class="btn pri" data-a="pxrestart">Restart now</button></div>`;
   } else {
-    h += `<p class="note">On this system websites are sent the languages of the operating system. Pages that ask in JavaScript see this list.</p>`;
+    h += `<p class="note">${isAndroid() ? 'Websites that ask in JavaScript see this list. The phone’s own language settings still decide what Android sends with each request.' : 'On this system websites are sent the languages of the operating system. Pages that ask in JavaScript see this list.'}</p>`;
   }
   h += `<div class="gl">Spell check</div><div class="grp">` +
     toggle('tog', 'spell_check', s.spell_check, 'Check for spelling errors when you type text on web pages',
-      'RM Browser uses the spell checker built into your system’s web engine, and that engine decides which languages it checks. Nothing you type is sent anywhere by RM Browser.') + `</div>` +
+      isAndroid() ? 'Your phone’s keyboard and spell checker decide which languages are checked. Nothing you type is sent anywhere by RM Browser.'
+        : 'RM Browser uses the spell checker built into your system’s web engine, and that engine decides which languages it checks. Nothing you type is sent anywhere by RM Browser.') + `</div>` +
     `<p class="note">Switching it off applies to pages you open afterwards.</p>`;
   h += `<div class="gl">Google Translate</div><div class="grp">` +
     toggle('tog', 'use_translate', s.use_translate, 'Use Google Translate',
@@ -900,7 +902,7 @@ function secLanguages() {
         trList('always', 'Automatically translate these languages') +
         trList('never', 'Never offer to translate these languages')
       : '') + `</div>` +
-    (s.use_translate ? `<p class="note">Private tabs are never translated by themselves. The translate button in the address bar shows the original page again.</p>` : '');
+    (s.use_translate ? `<p class="note">Private tabs are never translated by themselves. ${isAndroid() ? 'Translate and Show original are in the ⋮ menu.' : 'The translate button in the address bar shows the original page again.'}</p>` : '');
   return h;
 }
 
@@ -1087,7 +1089,7 @@ function secBackup() {
     toggle('item', 'history', it.history, 'History') +
     toggle('item', 'tabs', it.tabs, 'Open tabs') +
     toggle('item', 'settings', it.settings, 'Settings') + `</div>` +
-    `<p class="note">${isAndroid() ? 'The phone app does not save passwords or addresses, so there are none to back up.' : 'Saved passwords and addresses are not included. They stay on this computer, encrypted.'}</p>`;
+    `<p class="note">Saved passwords and addresses are not included. They stay on this ${DEV()}, encrypted.</p>`;
   h += `<div class="gl">Schedule</div><div class="grp">` +
     select('freq', b.frequency, ['Off', 'Daily', 'Weekly', 'On every change'], 'Back up') +
     toggle('wifi', 'wifi', b.wifi_only, 'Wi-Fi only') + `</div>` +
@@ -1110,11 +1112,13 @@ function phoneRows() {
     ['Basics', [
       ['backup', 'Backup and Sync', connected() ? 'OneDrive · ' + (S.backup.account || 'connected') : 'Off', 'backup sync onedrive microsoft restore cloud account uninstall'],
       ['search', 'Search engine', s.engine || 'Google', 'google duckduckgo bing ecosia address bar default'],
+      ['autofill', 'Autofill and passwords', 'Passwords and addresses', 'password passwords address addresses autofill fill save sign in login manager key contact'],
       ['privacy', 'Privacy and security', 'HTTPS only, trackers, browsing history', 'https tracker trackers history clear browsing data security private'],
       ['extensions', 'Extensions', n + (n === 1 ? ' add-on is on' : ' add-ons are on'), 'add-on ad blocker tracker pop-up cookie dark pages unblock proxy cloudflare warp vpn'],
     ]],
     ['Advanced', [
       ['appearance', 'Appearance', 'Theme: ' + (s.theme || 'System') + ', text size ' + (s.page_zoom || 100) + '%', 'theme dark light mode text size zoom home button toolbar'],
+      ['languages', 'Languages', langName((s.languages || ['en-US'])[0]) + ' · Google Translate ' + (s.use_translate ? 'on' : 'off'), 'language languages translate translation google spell check spelling preferred'],
       ['downloads', 'Downloads', 'Saved to the Downloads folder on this phone', 'download downloads files folder'],
       ['about', 'About RM Browser', U && U.version ? 'Version ' + U.version : 'Version and page engine', 'version update about engine webview'],
     ]],
