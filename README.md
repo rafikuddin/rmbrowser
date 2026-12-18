@@ -163,8 +163,17 @@ session (`restore_groups` and `restore_tab_groups` in `state.json`; the computer
   a close **X**, and below that a rounded picture of the page. The tab in front has a tinted card (the accent colour mixed into
   the card colour). Touch a card to open it.
 - Top row: a round **+** (new tab, or new private tab while the Private pane shows), a pill with **Tabs** (the number of tabs in
-  a square, `99+` above 99) and **Private** (the Incognito icon), and a ⋮ menu with **New tab**, **New private tab**, **Close all
-  tabs** (or **Close all private tabs**, which says their sign-ins and history are forgotten) and **Settings**. Closing all asks first.
+  a square, `99+` above 99) and **Private** (the Incognito icon), and a ⋮ menu. The menu is a rounded card at the top right
+  with rows only, like Chrome's: **New tab**, **New Incognito tab**, **New tab group**, **Close all tabs**, **Select tabs**,
+  **Delete browsing data** (opens Settings at Privacy) and **Settings**. On the Private pane there is no New tab group (private
+  tabs are never grouped) and the close row says **Close all private tabs**; with no tabs there is no Close all or Select tabs.
+  Closing all asks first (and for private tabs says their sign-ins and history are forgotten).
+- **New tab group** opens a new tab and asks for the group's name and colour; the grid stays up so you see the new group.
+- **Select tabs** puts a tick box on every card in place of the close button and replaces the top row with a bar showing a back
+  arrow, **N selected** (or "Select tabs" when none) and a ⋮ menu. A tap on a card ticks or unticks it; the search bar and group
+  options are hidden meanwhile. The bar's menu has **Select all** (or **Clear selection** when all are ticked), **Close tabs**
+  and **Add to tab group** (normal tabs only; it asks for an existing group or makes a new one). Closing ticked tabs does not
+  ask first. Back leaves select mode, and a second Back closes the grid.
 - **Search your tabs** filters the cards: every word you type must be in the page title or the site address. While a search is on,
   the cards show as one flat list without group headings.
 - The Private pane is lavender and shows only private tabs; the Tabs pane shows the rest. When you close the last private tab
@@ -795,9 +804,10 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 
 ## Unverified
 
-**Android tab switcher (new):** the rules (91 checks: which tabs show for the Tabs and Private panes, the search, group headings and
-collapsing, the card size at different widths, the blank-picture test, the labels and the colour mixing) ran on a computer's Java.
-I changed the rules on purpose 17 ways and each change was caught. The whole app was compiled against stand-in Android classes,
+**Android tab switcher (new):** the rules (99 checks: which tabs show for the Tabs and Private panes, the search, group headings and
+collapsing, the card size at different widths, the blank-picture test, the labels and the colour mixing; and 25 more checks on
+which rows the two ⋮ menus have) ran on a computer's Java.
+I changed the rules on purpose 30 ways and each change was caught. The whole app was compiled against stand-in Android classes,
 which can hide a wrong name or a wrong behaviour, and the old tab-list dialog is gone, so the first real build is the first real
 test. **The grid was never drawn: nothing was run on a phone, and I have not seen it.** Things to look at first:
 - that the page pictures appear. They come from `View.draw` on the live web view; if Android's web view gives a blank picture
@@ -808,6 +818,9 @@ test. **The grid was never drawn: nothing was run on a phone, and I have not see
 - the grid above the keyboard when you tap **Search your tabs** (the window shrinks, `adjustResize`), and that the cards come back
   when you clear the text;
 - the status and gesture bar colour switching with the Private pane, and the grid's Back key;
+- the ⋮ card: its place at the top right over the ⋮ button, the row icons and spacing, and that tapping outside closes it;
+- **Select tabs**: the tick boxes and tinted cards, the "N selected" bar, and Close tabs / Add to tab group on several tabs
+  (including when the tab in front is one of them); **New tab group** and its name box above the grid;
 - that **Close all** and the **X** on a card behave when the tab in front is the one closed, and that the grid leaves the
   Private pane when its last tab goes;
 - on Android 13 and later, that the list of recent apps shows no picture while the Private pane is up.

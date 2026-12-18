@@ -22,7 +22,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * The tab switcher, drawn like Chrome's: a "+" button, a Tabs / Private switch, a menu, a "Search your tabs" bar and a grid of
@@ -95,6 +97,9 @@ final class TabGrid {
         /** The three-dot button. */
         void more(boolean priv);
 
+        /** The three-dot button of "Select tabs" mode: selected of total cards are ticked. */
+        void selectMore(boolean priv, int selected, int total);
+
         /** The grid came up (on this pane) or went away. */
         void mode(boolean showing, boolean priv);
 
@@ -113,12 +118,20 @@ final class TabGrid {
     private final FrameLayout privSeg;
     private final ImageView privIcon;
     private final ImageButton moreBtn;
+    private final LinearLayout selTop;
+    private final ImageButton selBack;
+    private final TextView selTitle;
+    private final ImageButton selMore;
     private final EditText search;
     private final ScrollView scroll;
     private final LinearLayout list;
     private final TextView empty;
 
     private boolean priv;
+    /** "Select tabs" mode: the cards have tick boxes and a tap ticks them. */
+    private boolean selecting;
+    private final Set<Integer> selected = new LinkedHashSet<>();
+    private int shownCards;
     private int builtWidth;
     private int insetL, insetT, insetR, insetB;
     private int bg, surface, ink, muted, accent;
@@ -179,6 +192,34 @@ final class TabGrid {
         moreBtn.setBackgroundColor(0);
         moreBtn.setOnClickListener(v -> host.more(priv));
         top.addView(moreBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        // The bar of "Select tabs" mode: back, how many are ticked, the menu. It takes the place of the top row.
+        selTop = new LinearLayout(act);
+        selTop.setOrientation(LinearLayout.HORIZONTAL);
+        selTop.setGravity(Gravity.CENTER_VERTICAL);
+        selTop.setVisibility(View.GONE);
+        selBack = new ImageButton(act);
+        selBack.setImageResource(R.drawable.ic_arrow_back);
+        selBack.setContentDescription("Leave select mode");
+        selBack.setBackgroundColor(0);
+        selBack.setOnClickListener(v -> exitSelect());
+        selTop.addView(selBack, new LinearLayout.LayoutParams(dp(48), dp(56)));
+        selTitle = new TextView(act);
+        selTitle.setTextSize(20);
+        selTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        selTitle.setSingleLine(true);
+        selTitle.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams stl = new LinearLayout.LayoutParams(0, dp(56), 1f);
+        stl.setMargins(dp(12), 0, 0, 0);
+        selTop.addView(selTitle, stl);
+        selMore = new ImageButton(act);
+        selMore.setImageResource(R.drawable.ic_more);
+        selMore.setContentDescription("More options");
+        selMore.setBackgroundColor(0);
+        selMore.setOnClickListener(v -> host.selectMore(priv, selected.size(), shownCards));
+        selTop.addView(selMore, new LinearLayout.LayoutParams(dp(48), dp(56)));
+        selTop.setPadding(dp(8), dp(8), dp(8), dp(8));
+        column.addView(selTop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         search = new EditText(act);
         search.setSingleLine(true);
@@ -242,6 +283,9 @@ final class TabGrid {
     }
 
     void show(boolean privatePane) {
+        selecting = false;
+        selected.clear();
+        applySelectMode();
         priv = privatePane && host.count(true) > 0;
         search.setText("");
         applyPalette();
@@ -253,9 +297,70 @@ final class TabGrid {
     void hide() {
         if (!isShowing()) return;
         root.setVisibility(View.GONE);
+        selecting = false;
+        selected.clear();
+        applySelectMode();
         search.clearFocus();
         host.hideKeyboard();
         host.mode(false, false);
+    }
+
+    /** The Back key: leaves "Select tabs" mode first, then closes the grid. */
+    void back() {
+        if (selecting) exitSelect();
+        else hide();
+    }
+
+    boolean isSelecting() {
+        return selecting;
+    }
+
+    void startSelect() {
+        if (!isShowing() || selecting) return;
+        selecting = true;
+        selected.clear();
+        search.setText("");
+        applySelectMode();
+        build(false);
+    }
+
+    void exitSelect() {
+        if (!selecting) return;
+        selecting = false;
+        selected.clear();
+        applySelectMode();
+        if (isShowing()) build(false);
+    }
+
+    /** Ticks every card the pane shows. */
+    void selectAll() {
+        if (!selecting) return;
+        for (Entry e : host.entries(priv, "")) if (e.kind == Entry.CARD) selected.add(e.id);
+        build(false);
+    }
+
+    void clearSelection() {
+        if (!selecting) return;
+        selected.clear();
+        build(false);
+    }
+
+    /** The tabs that are ticked, in the order they were ticked. */
+    List<Integer> selectedIds() {
+        return new ArrayList<>(selected);
+    }
+
+    private void toggle(int id) {
+        if (!selected.remove(id)) selected.add(id);
+        build(false);
+    }
+
+    /** Shows the select bar in place of the top row and hides the search bar, or the other way round. */
+    private void applySelectMode() {
+        top.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        selTop.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        search.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        selTitle.setText(TabSwitcher.selectedLabel(selected.size()));
     }
 
     /** Draws the cards again (a group changed, the search changed). */
@@ -280,6 +385,7 @@ final class TabGrid {
             host.mode(true, false);
         }
         build(false);
+        if (selecting && shownCards == 0) exitSelect(); // everything that could be ticked is gone
     }
 
     private void setPane(boolean p) {
@@ -335,6 +441,9 @@ final class TabGrid {
         privIcon.setColorFilter(priv ? accent : muted);
 
         moreBtn.setColorFilter(ink);
+        selBack.setColorFilter(ink);
+        selMore.setColorFilter(ink);
+        selTitle.setTextColor(ink);
 
         search.setBackground(round(surface, 26));
         search.setTextColor(ink);
@@ -349,8 +458,18 @@ final class TabGrid {
         tabsSeg.setContentDescription(TabSwitcher.tabsDescription(n));
         privSeg.setContentDescription(TabSwitcher.privateDescription(np));
 
-        String query = search.getText() == null ? "" : search.getText().toString();
+        String query = selecting || search.getText() == null ? "" : search.getText().toString();
         List<Entry> entries = host.entries(priv, query);
+        shownCards = 0;
+        Set<Integer> shown = new LinkedHashSet<>();
+        for (Entry e : entries) {
+            if (e.kind == Entry.CARD) {
+                shownCards++;
+                shown.add(e.id);
+            }
+        }
+        selected.retainAll(shown); // a tab that closed is no longer ticked
+        selTitle.setText(TabSwitcher.selectedLabel(selected.size()));
         list.removeAllViews();
         // Before the first layout the view has no width yet: use the screen's, so the first layout does not need a second drawing.
         int full = root.getWidth() > 0 ? root.getWidth() : act.getResources().getDisplayMetrics().widthPixels;
@@ -410,13 +529,18 @@ final class TabGrid {
 
     private View card(final Entry e, int w) {
         int pad = dp(8);
-        int cardColor = e.active ? TabSwitcher.mix(surface, accent, 0.40f) : surface;
+        final boolean ticked = selecting && selected.contains(e.id);
+        boolean lit = selecting ? ticked : e.active;
+        int cardColor = lit ? TabSwitcher.mix(surface, accent, 0.40f) : surface;
         LinearLayout c = new LinearLayout(act);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(pad, 0, pad, pad);
         c.setBackground(round(cardColor, 22));
-        c.setContentDescription("Tab: " + e.title);
-        c.setOnClickListener(v -> host.open(e.id));
+        c.setContentDescription(TabSwitcher.cardDescription(e.title, selecting, ticked));
+        c.setOnClickListener(v -> {
+            if (selecting) toggle(e.id);
+            else host.open(e.id);
+        });
 
         LinearLayout head = new LinearLayout(act);
         head.setOrientation(LinearLayout.HORIZONTAL);
@@ -456,21 +580,31 @@ final class TabGrid {
         title.setTextColor(ink);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        if (e.active) title.setTypeface(Typeface.DEFAULT_BOLD);
+        if (lit) title.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tlp.setMargins(dp(8), 0, 0, 0);
         head.addView(title, tlp);
 
-        ImageButton x = new ImageButton(act);
-        x.setImageResource(R.drawable.ic_close);
-        x.setColorFilter(ink);
-        x.setBackgroundColor(0);
-        x.setContentDescription("Close tab " + e.title);
-        x.setOnClickListener(v -> {
-            host.close(e.id);
-            closed();
-        });
-        head.addView(x, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        if (selecting) {
+            // A tick box in place of the close button. The whole card is the touch target.
+            ImageView box = new ImageView(act);
+            box.setImageResource(ticked ? R.drawable.ic_check_box : R.drawable.ic_check_box_blank);
+            box.setColorFilter(ticked ? accent : ink);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(24), dp(24));
+            blp.setMargins(dp(6), 0, dp(6), 0);
+            head.addView(box, blp);
+        } else {
+            ImageButton x = new ImageButton(act);
+            x.setImageResource(R.drawable.ic_close);
+            x.setColorFilter(ink);
+            x.setBackgroundColor(0);
+            x.setContentDescription("Close tab " + e.title);
+            x.setOnClickListener(v -> {
+                host.close(e.id);
+                closed();
+            });
+            head.addView(x, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        }
         c.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final int radius = dp(16);
@@ -534,13 +668,15 @@ final class TabGrid {
         label.setOnClickListener(v -> host.toggleGroup(e.id));
         r.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        ImageButton more = new ImageButton(act);
-        more.setImageResource(R.drawable.ic_more);
-        more.setColorFilter(ink);
-        more.setBackgroundColor(0);
-        more.setContentDescription("Group options");
-        more.setOnClickListener(v -> host.groupOptions(e.id));
-        r.addView(more, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        if (!selecting) {
+            ImageButton more = new ImageButton(act);
+            more.setImageResource(R.drawable.ic_more);
+            more.setColorFilter(ink);
+            more.setBackgroundColor(0);
+            more.setContentDescription("Group options");
+            more.setOnClickListener(v -> host.groupOptions(e.id));
+            r.addView(more, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        }
         return r;
     }
 }

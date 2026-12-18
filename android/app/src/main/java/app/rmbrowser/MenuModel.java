@@ -40,6 +40,15 @@ final class MenuModel {
     static final int R_SHORTCUT = 28;
     static final int R_DESKTOP = 29;
 
+    // the tab switcher's menu, and the menu of its "select tabs" mode
+    static final int R_NEWGROUP = 30;
+    static final int R_CLOSEALL = 31;
+    static final int R_SELECT = 32;
+    static final int R_SEL_ALL = 33;
+    static final int R_SEL_NONE = 34;
+    static final int R_SEL_CLOSE = 35;
+    static final int R_SEL_GROUP = 36;
+
     /** What the app knows about the page in front when the menu opens. */
     static final class State {
         boolean web;           // a real web page (not the new tab page, settings and so on)
@@ -173,5 +182,40 @@ final class MenuModel {
         List<List<Row>> shown = new ArrayList<>();
         for (List<Row> g : all) if (!g.isEmpty()) shown.add(g);
         return shown;
+    }
+
+    /**
+     * The three-dot menu of the tab switcher (it has no round buttons, only rows). priv is the Private pane; tabs is how many
+     * tabs that pane has, so "Close all" and "Select tabs" only show when there is something to close or select.
+     */
+    static List<List<Row>> gridSections(boolean priv, int tabs) {
+        List<Row> a = new ArrayList<>();
+        a.add(new Row(R_NEWTAB, R.drawable.ic_add_box, "New tab", false, true));
+        a.add(new Row(R_INCOGNITO, R.drawable.ic_incognito, "New Incognito tab", false, true));
+        // Private tabs are not grouped (see sections()).
+        if (!priv) a.add(new Row(R_NEWGROUP, R.drawable.ic_widgets, "New tab group", false, true));
+        if (tabs > 0) {
+            a.add(new Row(R_CLOSEALL, R.drawable.ic_close, priv ? "Close all private tabs" : "Close all tabs", false, true));
+            a.add(new Row(R_SELECT, R.drawable.ic_check_box, "Select tabs", false, true));
+        }
+        a.add(new Row(R_DELETE, R.drawable.ic_delete, "Delete browsing data", false, true));
+        a.add(new Row(R_SETTINGS, R.drawable.ic_settings, "Settings", false, true));
+        List<List<Row>> all = new ArrayList<>();
+        all.add(a);
+        return all;
+    }
+
+    /** The menu of "Select tabs" mode: selected of total cards are ticked. */
+    static List<List<Row>> selectionSections(boolean priv, int selected, int total) {
+        List<Row> a = new ArrayList<>();
+        if (selected < total) a.add(new Row(R_SEL_ALL, R.drawable.ic_check_box, "Select all", false, true));
+        else if (total > 0) a.add(new Row(R_SEL_NONE, R.drawable.ic_check_box_blank, "Clear selection", false, true));
+        if (selected > 0) {
+            a.add(new Row(R_SEL_CLOSE, R.drawable.ic_close, selected == 1 ? "Close tab" : "Close tabs", false, true));
+            if (!priv) a.add(new Row(R_SEL_GROUP, R.drawable.ic_widgets, "Add to tab group", false, true));
+        }
+        List<List<Row>> all = new ArrayList<>();
+        if (!a.isEmpty()) all.add(a);
+        return all;
     }
 }

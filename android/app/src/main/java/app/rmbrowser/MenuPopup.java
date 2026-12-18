@@ -128,9 +128,15 @@ final class MenuPopup {
         inner.setOrientation(LinearLayout.VERTICAL);
         inner.setPadding(0, dp(8), 0, dp(8));
 
-        inner.addView(topRow(buttons), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // The tab switcher's menu has rows only: no round buttons, and no line above the first group.
+        boolean first = true;
+        if (!buttons.isEmpty()) {
+            inner.addView(topRow(buttons), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            first = false;
+        }
         for (List<MenuModel.Row> group : sections) {
-            inner.addView(divider());
+            if (!first) inner.addView(divider());
+            first = false;
             for (MenuModel.Row r : group) inner.addView(row(r));
         }
 

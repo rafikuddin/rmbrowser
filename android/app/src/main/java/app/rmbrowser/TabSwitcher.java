@@ -170,4 +170,15 @@ final class TabSwitcher {
     static String privateDescription(int n) {
         return "Private tabs, " + n + " open";
     }
+
+    /** The title of "Select tabs" mode: how many cards are ticked. */
+    static String selectedLabel(int n) {
+        return n <= 0 ? "Select tabs" : n + " selected";
+    }
+
+    /** What a card says to a screen reader; in "Select tabs" mode it also says whether it is ticked. */
+    static String cardDescription(String title, boolean selecting, boolean selected) {
+        if (!selecting) return "Tab: " + title;
+        return (selected ? "Selected: " : "Not selected: ") + title;
+    }
 }

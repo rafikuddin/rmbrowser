@@ -521,7 +521,7 @@ public class MainActivity extends Activity {
         if (customView != null) {
             hideCustomView();
         } else if (grid != null && grid.isShowing()) {
-            grid.hide();
+            grid.back(); // leaves "Select tabs" mode first
         } else if (autofill.suggesting()) {
             autofill.dismissSuggestions();
         } else if (findBar.getVisibility() == View.VISIBLE) {
@@ -1148,6 +1148,11 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void selectMore(boolean priv, int selected, int total) {
+                showCard(priv, MenuModel.selectionSections(priv, selected, total));
+            }
+
+            @Override
             public void mode(boolean showing, boolean priv) {
                 applyBars();
                 updateRecents();
@@ -1160,23 +1165,99 @@ public class MainActivity extends Activity {
         };
     }
 
-    /** The three-dot menu of the tab switcher. */
+    /** The three-dot menu of the tab switcher: a card like Chrome's, with rows only. */
     private void showGridMenu(final boolean priv) {
-        CharSequence[] items = {"New tab", "New private tab", priv ? "Close all private tabs" : "Close all tabs", "Settings"};
-        new AlertDialog.Builder(this).setItems(items, (d, which) -> {
-            if (which == 0) {
+        showCard(priv, MenuModel.gridSections(priv, countTabs(priv)));
+    }
+
+    /** Draws rows as a card at the top right, in the colours of the pane the grid shows. */
+    private void showCard(final boolean priv, List<List<MenuModel.Row>> rows) {
+        if (rows.isEmpty()) return;
+        closeMenu();
+        int[] p = palette(isDark(), priv);
+        int card = TabSwitcher.mix(p[1], p[2], 0.08f); // a little different from the cards behind it
+        menu = new MenuPopup(this, root, new MenuPopup.Colors(card, p[0], p[2], p[3], p[4]), id -> onGridMenuPick(id, priv));
+        menu.show(new ArrayList<MenuModel.Btn>(), rows, insetTop, insetBottom);
+    }
+
+    private void onGridMenuPick(int id, boolean priv) {
+        switch (id) {
+            case MenuModel.R_NEWTAB:
                 grid.hide();
                 addTab(Pages.internal("newtab"), true);
-            } else if (which == 1) {
+                break;
+            case MenuModel.R_INCOGNITO:
                 if (PrivateProfile.supported()) grid.hide();
                 newPrivateTab();
-            } else if (which == 2) {
+                break;
+            case MenuModel.R_NEWGROUP:
+                newGroupFromGrid();
+                break;
+            case MenuModel.R_CLOSEALL:
                 confirmCloseAll(priv);
-            } else {
+                break;
+            case MenuModel.R_SELECT:
+                grid.startSelect();
+                break;
+            case MenuModel.R_DELETE:
+                grid.hide();
+                openPage("settings#privacy");
+                break;
+            case MenuModel.R_SETTINGS:
                 grid.hide();
                 openPage("settings");
-            }
-        }).show();
+                break;
+            case MenuModel.R_SEL_ALL:
+                grid.selectAll();
+                break;
+            case MenuModel.R_SEL_NONE:
+                grid.clearSelection();
+                break;
+            case MenuModel.R_SEL_CLOSE:
+                closeSelected(priv);
+                break;
+            case MenuModel.R_SEL_GROUP:
+                groupSelected();
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** "New tab group": a new tab that is put in a new group, and the grid stays up so the group can be seen. */
+    private void newGroupFromGrid() {
+        if (tabs.size() >= MAX_TABS) {
+            toast("Too many tabs open. Close one first.");
+            return;
+        }
+        Tab t = addTab(Pages.internal("newtab"), false);
+        grid.refresh();
+        showGroupEditor(null, t, () -> grid.refresh());
+    }
+
+    private List<Tab> selectedTabs() {
+        List<Tab> out = new ArrayList<>();
+        for (int id : grid.selectedIds()) {
+            Tab t = tabById(id);
+            if (t != null) out.add(t);
+        }
+        return out;
+    }
+
+    private void closeSelected(boolean priv) {
+        List<Tab> doomed = selectedTabs();
+        if (doomed.isEmpty()) return;
+        grid.exitSelect();
+        closeAll(doomed, priv);
+    }
+
+    private void groupSelected() {
+        final List<Tab> ts = new ArrayList<>();
+        for (Tab t : selectedTabs()) if (!t.priv) ts.add(t); // private tabs are not grouped
+        if (ts.isEmpty()) return;
+        Runnable done = () -> grid.exitSelect();
+        if (groups.isEmpty()) showGroupEditor(null, ts, done);
+        else showGroupPicker(ts, done);
     }
 
     private void confirmCloseAll(final boolean priv) {
@@ -1192,20 +1273,33 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Closes the tabs of one pane. The tab in front goes last, so the tabs in between are not made just to be shown for a moment;
-     * and when it is a normal tab a fresh one is opened first, so the page does not land on a private tab.
+     * Closes tabs of one pane (all of them, or the ticked ones). The tab in front goes last, so the tabs in between are not made
+     * just to be shown for a moment. When it goes and the pane still has tabs, one of them comes to the front; when it goes and
+     * the pane has none left, a normal pane gets a fresh tab first so the page does not land on a private tab.
      */
     private void closeAll(List<Tab> doomed, boolean priv) {
         Tab front = active;
         boolean frontGoes = front != null && doomed.contains(front);
         for (Tab t : doomed) if (t != front) closeTab(t);
-        if (frontGoes) {
-            if (!priv) addTab(Pages.internal("newtab"), true);
-            closeTab(front);
-            grid.hide();
-        } else {
+        if (!frontGoes) {
             grid.closed();
+            return;
         }
+        Tab keep = null;
+        for (Tab o : tabs) {
+            if (o != front && o.priv == priv) {
+                keep = o;
+                break;
+            }
+        }
+        if (keep != null) {
+            select(keep);
+        } else if (!priv) {
+            addTab(Pages.internal("newtab"), true);
+        }
+        closeTab(front);
+        if (keep != null) grid.closed();
+        else grid.hide();
     }
 
     // ------------------------------------------------------------ tab groups
@@ -1255,11 +1349,25 @@ public class MainActivity extends Activity {
         tabs.add(Math.min(to, tabs.size()), t);
     }
 
-    private void addToGroup(Tab t, Group g) {
+    private void putInGroup(Tab t, Group g) {
         moveNextToGroup(t, g.id);
         t.group = g.id;
         pruneGroups(); // the group it came from may be empty now
+    }
+
+    private void addToGroup(Tab t, Group g) {
+        putInGroup(t, g);
         toast("Tab added to " + groupTitle(g));
+        refreshBar();
+    }
+
+    private void addTabsToGroup(List<Tab> ts, Group g) {
+        if (ts.size() == 1) {
+            addToGroup(ts.get(0), g);
+            return;
+        }
+        for (Tab t : ts) putInGroup(t, g);
+        toast(ts.size() + " tabs added to " + groupTitle(g));
         refreshBar();
     }
 
@@ -1287,6 +1395,15 @@ public class MainActivity extends Activity {
      * done runs after a change, so the tab list can draw itself again.
      */
     private void showGroupEditor(final Group g, final Tab addTo, final Runnable done) {
+        List<Tab> one = null;
+        if (addTo != null) {
+            one = new ArrayList<>();
+            one.add(addTo);
+        }
+        showGroupEditor(g, one, done);
+    }
+
+    private void showGroupEditor(final Group g, final List<Tab> addTo, final Runnable done) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24), dp(8), dp(24), 0);
@@ -1341,7 +1458,7 @@ public class MainActivity extends Activity {
                     if (g == null) {
                         Group made = new Group(nextGroupId++, n, chosen[0]);
                         groups.add(made);
-                        if (addTo != null) addToGroup(addTo, made);
+                        if (addTo != null && !addTo.isEmpty()) addTabsToGroup(addTo, made);
                     } else {
                         g.name = n;
                         g.color = chosen[0];
@@ -1354,6 +1471,13 @@ public class MainActivity extends Activity {
 
     /** Choose a group for the tab, or make a new one. */
     private void showGroupPicker(final Tab t) {
+        List<Tab> one = new ArrayList<>();
+        one.add(t);
+        showGroupPicker(one, null);
+    }
+
+    /** Choose a group for the tabs, or make a new one. done runs after the tabs were moved. */
+    private void showGroupPicker(final List<Tab> ts, final Runnable done) {
         final ScrollView scroll = new ScrollView(this);
         final LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -1378,7 +1502,8 @@ public class MainActivity extends Activity {
             row.addView(label, new LinearLayout.LayoutParams(0, WRAP, 1f));
             row.setOnClickListener(v -> {
                 dialog[0].dismiss();
-                addToGroup(t, g);
+                addTabsToGroup(ts, g);
+                if (done != null) done.run();
             });
             list.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
         }
@@ -1391,12 +1516,12 @@ public class MainActivity extends Activity {
         fresh.setPadding(dp(24), 0, dp(24), 0);
         fresh.setOnClickListener(v -> {
             dialog[0].dismiss();
-            showGroupEditor(null, t, null);
+            showGroupEditor(null, ts, done);
         });
         list.addView(fresh, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         dialog[0] = new AlertDialog.Builder(this)
-                .setTitle("Add tab to group")
+                .setTitle(ts.size() == 1 ? "Add tab to group" : "Add tabs to group")
                 .setView(scroll)
                 .setNegativeButton("Cancel", null)
                 .create();
@@ -1408,7 +1533,7 @@ public class MainActivity extends Activity {
                 .setTitle(groupTitle(g))
                 .setItems(new CharSequence[]{"Rename or change colour", "Ungroup tabs", "Close group"}, (d, which) -> {
                     if (which == 0) {
-                        showGroupEditor(g, null, refresh);
+                        showGroupEditor(g, (List<Tab>) null, refresh);
                     } else if (which == 1) {
                         for (Tab t : tabs) if (t.group == g.id) t.group = 0;
                         pruneGroups();
