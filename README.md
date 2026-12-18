@@ -129,7 +129,7 @@ because RM Browser has none of those. A long menu scrolls on a small phone. The 
   Android ...` replaced and `Mobile` removed) and asks for a 1024-pixel-wide window, then reloads. It is kept per tab while the
   app runs and is not saved.
 
-**Private (Incognito) tabs on the phone.** **New Incognito tab** in the menu, or **Private tab** in the tab list, opens a tab
+**Private (Incognito) tabs on the phone.** **New Incognito tab** in the menu, or the **Private** button in the tab switcher, opens a tab
 that works like this:
 - It gets its own web view *profile* (`androidx.webkit` multi-profile: `WebViewCompat.setProfile`), so its cookies, site
   storage and cache are apart from every other tab's. All private tabs share one profile for the session, so a site you sign
@@ -150,13 +150,32 @@ that works like this:
 - Private tabs cannot be put in a group.
 
 **Tab groups on the phone.** **Add tab to new group** asks for a name and one of nine colours (Grey, Blue, Red, Yellow, Green,
-Pink, Purple, Cyan, Orange; the first colour no group uses is suggested). The tab list shows a group as a coloured heading
-with the group's name and number of tabs, and a coloured bar beside each of its tabs. Touch the heading to hide or show its
+Pink, Purple, Cyan, Orange; the first colour no group uses is suggested). The tab switcher shows a group as a coloured heading
+with the group's name and number of tabs, and a coloured dot on each of its cards. Touch the heading to hide or show its
 tabs (this is not saved); its ⋮ has **Rename or change colour**, **Ungroup tabs** and **Close group**. A tab can be added to
 an existing group from the menu (**Add tab to group**) and taken out again (**Remove tab from group**). The tabs of a group
 always sit next to each other, and a group with no tab left is dropped. Groups, their names and colours are saved with the
 session (`restore_groups` and `restore_tab_groups` in `state.json`; the computer versions ignore these keys).
 `TabGroups.java` holds the rules and is tested on a computer.
+
+**Tab switcher on the phone (Chrome style).** Touching the tab count opens a full-screen grid instead of a list:
+- Two columns of cards. Each card has the site's first letter in a circle (the Incognito icon for a private tab), the page title,
+  a close **X**, and below that a rounded picture of the page. The tab in front has a tinted card (the accent colour mixed into
+  the card colour). Touch a card to open it.
+- Top row: a round **+** (new tab, or new private tab while the Private pane shows), a pill with **Tabs** (the number of tabs in
+  a square, `99+` above 99) and **Private** (the Incognito icon), and a ⋮ menu with **New tab**, **New private tab**, **Close all
+  tabs** (or **Close all private tabs**, which says their sign-ins and history are forgotten) and **Settings**. Closing all asks first.
+- **Search your tabs** filters the cards: every word you type must be in the page title or the site address. While a search is on,
+  the cards show as one flat list without group headings.
+- The Private pane is lavender and shows only private tabs; the Tabs pane shows the rest. When you close the last private tab
+  from the Private pane the grid returns to the Tabs pane. While the grid shows the status and gesture bars take its colour, and
+  on Android 13 and later the list of recent apps shows no picture while the Private pane is up.
+- The pictures are taken from the live page when you leave a tab and when the grid opens (`View.draw` into a 360-pixel-wide
+  bitmap). They are kept **in memory only** (never written to the phone, never backed up), they are dropped when the tab is
+  closed, and a tab that has none (not opened yet since the app started, or the capture came out blank) shows its big letter.
+- Back closes the grid. Turning the phone redraws it with the new card width.
+`TabSwitcher.java` holds the rules (which tabs show for a pane and a search, headings, collapsing, the card size, the labels) and
+is tested on a computer. `TabGrid.java` draws the grid and `Thumbs.java` takes the picture.
 
 **Why the phone app is still Java, not Rust.** The computer versions use wry (the Rust web view library). On Android wry
 supports one web view only: its Android `build_as_child` is the same as a normal web view and `set_bounds` does nothing, so
@@ -188,6 +207,7 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `.../WebScript.java`, `BottomBars.java` | the script run at the start of every page (it lends `autofill.js` and `lang.js` the web view's `rmweb` channel), and the suggestion strip and translate offer drawn above the keyboard |
 | `.../Languages.java` | preferred languages, Google Translate lists and the "offer to translate" decision (the same rules as `src/translate.rs`) |
 | `.../TabGroups.java` | tab group rules: colours, name cleaning, and where a tab goes so a group stays in one piece |
+| `.../TabSwitcher.java`, `TabGrid.java`, `Thumbs.java` | the Chrome-style tab switcher: the rules (what shows for a pane and a search, headings, card size, labels), the grid that draws it, and the page pictures |
 | `.../PrivateProfile.java` | the web view profile for private tabs: attach, cookies for downloads, end of session, clean-up at start |
 | `.../Updater.java`, `AppUpdate.java` | looks for a newer build on GitHub, downloads it and checks its SHA-256; the steps and the page's status |
 | `.../Installer.java`, `UpdateResult.java` | the Android side of updating: the signing-key check, the install session and Android's answer |
@@ -770,10 +790,27 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 - Languages: no display language for RM Browser's own menus, no Enhanced spell check, no spell-check language list and no
   custom dictionary, and on Android no control over the Accept-Language header. Translation is Google's page proxy
 - There is no iPhone version, and the BSDs are not wired up
-- The Android app has no private tabs yet (see "Android"), and it can only update itself when builds are signed with your own key
+- The Android app can only update itself when builds are signed with your own key
 - Restoring merges bookmarks and history by address and replaces settings
 
 ## Unverified
+
+**Android tab switcher (new):** the rules (91 checks: which tabs show for the Tabs and Private panes, the search, group headings and
+collapsing, the card size at different widths, the blank-picture test, the labels and the colour mixing) ran on a computer's Java.
+I changed the rules on purpose 17 ways and each change was caught. The whole app was compiled against stand-in Android classes,
+which can hide a wrong name or a wrong behaviour, and the old tab-list dialog is gone, so the first real build is the first real
+test. **The grid was never drawn: nothing was run on a phone, and I have not seen it.** Things to look at first:
+- that the page pictures appear. They come from `View.draw` on the live web view; if Android's web view gives a blank picture
+  there, every card shows its big letter instead (the app does not crash, but it does not look like Chrome);
+- the cards' size and spacing (about 187 dp wide and 255 dp tall on a 411 dp wide phone), the rounded corners of the picture
+  (`setClipToOutline`) and the tinted card of the tab in front;
+- the **+** button's icon sitting in the middle of its square, and the Tabs / Private pill with the tab count;
+- the grid above the keyboard when you tap **Search your tabs** (the window shrinks, `adjustResize`), and that the cards come back
+  when you clear the text;
+- the status and gesture bar colour switching with the Private pane, and the grid's Back key;
+- that **Close all** and the **X** on a card behave when the tab in front is the one closed, and that the grid leaves the
+  Private pane when its last tab goes;
+- on Android 13 and later, that the list of recent apps shows no picture while the Private pane is up.
 
 **Android updating:** the check, download, checksum and the steps (automatic on Wi-Fi, waiting on mobile data, refusing a
 test-key build, failures, install hand-off) were run on a computer's Java against a pretend GitHub (124 checks), the
@@ -801,7 +838,7 @@ the first real build may show one. **Nothing was run on a phone.** Things to loo
 - the whole-app dark lavender palette switching on and off as you move between a private and a normal tab, and the status and
   gesture bars following it;
 - that a private tab's downloads work with the private cookies and do not appear on the Downloads page;
-- the tab list: the group headings, the coloured bars, hiding and showing a group, the ⋮ actions, the colour picker and the
+- the tab switcher's group headings and dots, hiding and showing a group, the ⋮ actions, the colour picker and the
   name box with the keyboard (these are plain Android dialogs and were never drawn);
 - that the picture in the list of recent apps is hidden for a private tab on Android 13 and later;
 - that Xiaomi's own recent-apps screen and "Close all" behave (a private session ends when the app is closed).

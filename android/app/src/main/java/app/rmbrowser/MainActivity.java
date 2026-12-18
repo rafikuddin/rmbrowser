@@ -73,8 +73,11 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -133,6 +136,8 @@ public class MainActivity extends Activity {
         PageTranslator tr;
         /** The script that runs at the start of every page of this tab (see WebScript). */
         ScriptHandler webScript;
+        /** A small picture of the page for its card in the tab switcher. In memory only, never saved. */
+        Bitmap thumb;
 
         Tab(int id, String url, boolean priv) {
             this.id = id;
@@ -195,6 +200,8 @@ public class MainActivity extends Activity {
     private int insetTop;
     private int insetBottom;
     private TextView tabsBtn;
+    /** The tab switcher: a grid of tab cards that covers the window. */
+    private TabGrid grid;
     private LinearLayout findBar;
     private EditText findBox;
     private TextView findCount;
@@ -513,6 +520,8 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (customView != null) {
             hideCustomView();
+        } else if (grid != null && grid.isShowing()) {
+            grid.hide();
         } else if (autofill.suggesting()) {
             autofill.dismissSuggestions();
         } else if (findBar.getVisibility() == View.VISIBLE) {
@@ -680,7 +689,10 @@ public class MainActivity extends Activity {
         fullscreen.setBackgroundColor(Color.BLACK);
         fullscreen.setVisibility(View.GONE);
 
+        grid = new TabGrid(this, makeGridHost());
+
         root.addView(column, new FrameLayout.LayoutParams(MATCH, MATCH));
+        root.addView(grid.view(), new FrameLayout.LayoutParams(MATCH, MATCH));
         root.addView(fullscreen, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         // Keep the bar clear of the status bar, the gesture bar and the keyboard.
@@ -688,6 +700,8 @@ public class MainActivity extends Activity {
             insetTop = ins.getSystemWindowInsetTop();
             insetBottom = ins.getSystemWindowInsetBottom();
             column.setPadding(ins.getSystemWindowInsetLeft(), ins.getSystemWindowInsetTop(),
+                    ins.getSystemWindowInsetRight(), ins.getSystemWindowInsetBottom());
+            grid.setInsets(ins.getSystemWindowInsetLeft(), ins.getSystemWindowInsetTop(),
                     ins.getSystemWindowInsetRight(), ins.getSystemWindowInsetBottom());
             return ins;
         });
@@ -707,21 +721,22 @@ public class MainActivity extends Activity {
         return mode == Configuration.UI_MODE_NIGHT_YES;
     }
 
+    /** {background, surface, ink, muted ink, accent}: the same colours as the pages, so the bar and the page look like one thing. */
+    private int[] palette(boolean dark, boolean priv) {
+        if (priv) return new int[] {0xFF16151B, 0xFF25242C, 0xFFEDEBF2, 0xFFA9A6B5, 0xFFB9A8FF};
+        if (dark) return new int[] {0xFF0F1514, 0xFF1B2221, 0xFFE6EBE9, 0xFF9AA6A2, 0xFF45C2AA};
+        return new int[] {0xFFEDF0EE, 0xFFFFFFFF, 0xFF1B1F23, 0xFF58616A, 0xFF0B6E5F};
+    }
+
     /** Same colours as the pages, so the bar and the page look like one thing. */
     private void applyTheme() {
-        boolean d = isDark();
-        cBg = d ? 0xFF0F1514 : 0xFFEDF0EE;
-        cSurface = d ? 0xFF1B2221 : 0xFFFFFFFF;
-        cFg = d ? 0xFFE6EBE9 : 0xFF1B1F23;
-        cMuted = d ? 0xFF9AA6A2 : 0xFF58616A;
-        cAccent = d ? 0xFF45C2AA : 0xFF0B6E5F;
-        if (privateUi()) { // a private tab in front: always dark, and a different tint so it is easy to tell
-            cBg = 0xFF16151B;
-            cSurface = 0xFF25242C;
-            cFg = 0xFFEDEBF2;
-            cMuted = 0xFFA9A6B5;
-            cAccent = 0xFFB9A8FF;
-        }
+        // A private tab in front: always dark, and a different tint so it is easy to tell.
+        int[] pal = palette(isDark(), privateUi());
+        cBg = pal[0];
+        cSurface = pal[1];
+        cFg = pal[2];
+        cMuted = pal[3];
+        cAccent = pal[4];
 
         root.setBackgroundColor(cSurface);
         bar.setBackgroundColor(cSurface);
@@ -763,15 +778,21 @@ public class MainActivity extends Activity {
             if (t.view != null) t.view.setBackgroundColor(cSurface);
         }
 
+        if (grid != null) grid.restyle();
         applyBars();
     }
 
-    /** Status bar and gesture bar: same colour as the toolbar, with icons that can be read on it. */
+    /** Status bar and gesture bar: same colour as the toolbar (or as the tab switcher), with icons that can be read on it. */
     private void applyBars() {
         boolean d = isDark() || privateUi();
+        int barColor = cSurface;
+        if (grid != null && grid.isShowing()) {
+            barColor = palette(isDark(), grid.showingPrivate())[0];
+            d = isDark() || grid.showingPrivate();
+        }
         if (bars != null) bars.theme(cSurface, cFg, cMuted, cAccent);
-        getWindow().setStatusBarColor(cSurface);
-        getWindow().setNavigationBarColor(cSurface);
+        getWindow().setStatusBarColor(barColor);
+        getWindow().setNavigationBarColor(barColor);
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController c = getWindow().getInsetsController();
             if (c != null) { // not there yet while the window is still being made: see onWindowFocusChanged
@@ -890,6 +911,7 @@ public class MainActivity extends Activity {
         closeFind();
         if (listenTab != null && listenTab != t) stopListening();
         Tab prev = active;
+        if (prev != null && prev != t) captureThumb(prev); // its card in the tab switcher
         if (prev != null && prev != t) {
             autofill.pageChanged(prev); // the list of saved logins was about the page that is leaving
             hideOffer();
@@ -913,7 +935,7 @@ public class MainActivity extends Activity {
         t.view.onResume();
         if (prev == null || prev.priv != t.priv) applyTheme();
         // A private tab does not show its page in the list of recent apps.
-        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!t.priv);
+        updateRecents();
         refreshBar();
         if (t.tr != null) t.tr.resume(); // a translation that was going on keeps going
     }
@@ -926,6 +948,7 @@ public class MainActivity extends Activity {
         autofill.tabClosed(t);
         if (offerTab == t) hideOffer();
         tabs.remove(i);
+        t.thumb = null;
         if (t.view != null) {
             content.removeView(t.view);
             t.view.stopLoading();
@@ -987,15 +1010,6 @@ public class MainActivity extends Activity {
         return t.priv ? "New private tab" : "New tab";
     }
 
-    /** The text colour of the system dialogs, so the small icons in them can be read in light and dark. */
-    private int dialogTextColor() {
-        TypedValue tv = new TypedValue();
-        if (getTheme().resolveAttribute(android.R.attr.textColorPrimary, tv, true)) {
-            return tv.resourceId != 0 ? getColor(tv.resourceId) : tv.data;
-        }
-        return cFg;
-    }
-
     private View dot(int color, int size) {
         View v = new View(this);
         GradientDrawable g = new GradientDrawable();
@@ -1006,111 +1020,192 @@ public class MainActivity extends Activity {
         return v;
     }
 
+    // ------------------------------------------------------------ tab switcher
+
     private void showTabs() {
-        final ScrollView scroll = new ScrollView(this);
-        final LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(list, new ViewGroup.LayoutParams(MATCH, WRAP));
-
-        final AlertDialog[] dialog = new AlertDialog[1];
-        final Runnable[] fill = new Runnable[1];
-        final int ink = dialogTextColor();
-        fill[0] = () -> {
-            list.removeAllViews();
-            int previous = 0;
-            for (final Tab t : new ArrayList<>(tabs)) {
-                final Group g = groupOf(t.group);
-                if (g != null && t.group != previous) list.addView(groupHeader(g, fill[0], ink));
-                previous = g != null ? t.group : 0;
-                if (g != null && g.collapsed) continue;
-
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(g != null ? 12 : 20), dp(2), dp(8), dp(2));
-                if (g != null) {
-                    View bar = new View(this);
-                    bar.setBackgroundColor(TabGroups.COLORS[g.color]);
-                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(4), dp(40));
-                    blp.setMargins(0, 0, dp(12), 0);
-                    row.addView(bar, blp);
-                }
-
-                TextView label = new TextView(this);
-                String host = Pages.isWeb(t.url) ? hostOf(t.url) : "";
-                String second = t.priv ? "\nPrivate tab" + (host.isEmpty() ? "" : " \u00b7 " + host) : host.isEmpty() ? "" : "\n" + host;
-                label.setText(labelOf(t) + second);
-                label.setMaxLines(2);
-                label.setEllipsize(TextUtils.TruncateAt.END);
-                label.setTextSize(15);
-                label.setMinHeight(dp(52));
-                label.setGravity(Gravity.CENTER_VERTICAL);
-                if (t.priv) {
-                    label.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_incognito, 0, 0, 0);
-                    label.setCompoundDrawablePadding(dp(10));
-                    label.setCompoundDrawableTintList(ColorStateList.valueOf(ink));
-                }
-                if (t == active) label.setTypeface(Typeface.DEFAULT_BOLD);
-                label.setOnClickListener(v -> {
-                    dialog[0].dismiss();
-                    select(t);
-                });
-                row.addView(label, new LinearLayout.LayoutParams(0, WRAP, 1f));
-
-                ImageButton x = iconButton(R.drawable.ic_close, "Close tab", v -> {
-                    closeTab(t);
-                    fill[0].run();
-                });
-                x.setColorFilter(ink);
-                row.addView(x);
-                list.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
-            }
-        };
-        fill[0].run();
-
-        dialog[0] = new AlertDialog.Builder(this)
-                .setTitle("Tabs")
-                .setView(scroll)
-                .setPositiveButton("New tab", (d, w) -> addTab(Pages.internal("newtab"), true))
-                .setNeutralButton("Private tab", (d, w) -> newPrivateTab())
-                .setNegativeButton("Close", null)
-                .create();
-        dialog[0].show();
+        captureThumb(active);
+        hideKeyboard();
+        grid.show(active != null && active.priv);
     }
 
-    /** The line above the tabs of a group: its colour, its name and how many tabs it has. Touch it to hide or show them. */
-    private View groupHeader(final Group g, final Runnable refresh, int ink) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(20), dp(2), dp(8), dp(2));
-        row.setMinimumHeight(dp(48));
+    /** A small picture of the page in front, for its card in the tab switcher. Kept in memory only. */
+    private void captureThumb(Tab t) {
+        if (t == null || t.view == null || t.view.getVisibility() != View.VISIBLE || t.view.getParent() == null) return;
+        try {
+            Bitmap b = Thumbs.capture(t.view);
+            if (b != null) t.thumb = b;
+        } catch (RuntimeException | OutOfMemoryError e) {
+            // no picture: the card shows a letter instead
+        }
+    }
 
-        View d = dot(TabGroups.COLORS[g.color], 14);
-        LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) d.getLayoutParams();
-        dlp.setMargins(0, 0, dp(12), 0);
-        row.addView(d);
+    private Tab tabById(int id) {
+        for (Tab t : tabs) if (t.id == id) return t;
+        return null;
+    }
 
-        int n = tabsIn(g);
-        TextView label = new TextView(this);
-        label.setText((g.collapsed ? "\u25B8 " : "\u25BE ") + groupTitle(g) + " \u00b7 " + n + (n == 1 ? " tab" : " tabs"));
-        label.setTextSize(14);
-        label.setTypeface(Typeface.DEFAULT_BOLD);
-        label.setMaxLines(1);
-        label.setEllipsize(TextUtils.TruncateAt.END);
-        label.setMinHeight(dp(48));
-        label.setGravity(Gravity.CENTER_VERTICAL);
-        label.setContentDescription((g.collapsed ? "Show " : "Hide ") + "tabs of " + groupTitle(g));
-        label.setOnClickListener(v -> {
-            g.collapsed = !g.collapsed;
-            refresh.run();
-        });
-        row.addView(label, new LinearLayout.LayoutParams(0, WRAP, 1f));
+    private int countTabs(boolean priv) {
+        int n = 0;
+        for (Tab t : tabs) if (t.priv == priv) n++;
+        return n;
+    }
 
-        ImageButton more = iconButton(R.drawable.ic_more, "Group options", v -> showGroupActions(g, refresh));
-        more.setColorFilter(ink);
-        row.addView(more);
-        return row;
+    /** A private tab never shows in the list of recent apps, and neither do the pictures of private tabs in the tab switcher. */
+    private void updateRecents() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        boolean hide = (active != null && active.priv) || (grid != null && grid.showingPrivate());
+        setRecentsScreenshotEnabled(!hide);
+    }
+
+    /** The cards of one pane (Tabs or Private) that match the search, with a heading line before each tab group. */
+    private List<TabGrid.Entry> gridEntries(boolean priv, String query) {
+        List<TabSwitcher.Tab> all = new ArrayList<>();
+        Map<Integer, Tab> byId = new HashMap<>();
+        for (Tab t : tabs) {
+            String host = Pages.isWeb(t.url) ? hostOf(t.url) : "";
+            all.add(new TabSwitcher.Tab(t.id, t.group, t.priv, labelOf(t), host));
+            byId.put(t.id, t);
+        }
+        Set<Integer> collapsed = new HashSet<>();
+        for (Group g : groups) if (g.collapsed) collapsed.add(g.id);
+        List<TabGrid.Entry> out = new ArrayList<>();
+        for (TabSwitcher.Step st : TabSwitcher.plan(all, priv, query, collapsed)) {
+            if (st.header) {
+                Group g = groupOf(st.id);
+                if (g != null) out.add(TabGrid.Entry.header(g.id, TabGroups.COLORS[g.color], groupTitle(g), tabsIn(g), g.collapsed));
+                continue;
+            }
+            Tab t = byId.get(st.id);
+            if (t == null) continue;
+            Group g = groupOf(t.group);
+            String host = Pages.isWeb(t.url) ? hostOf(t.url) : "";
+            String label = labelOf(t);
+            out.add(TabGrid.Entry.card(t.id, label, host, TabSwitcher.letter(label, host), t.priv, t == active, t.thumb,
+                    g != null ? TabGroups.COLORS[g.color] : 0));
+        }
+        return out;
+    }
+
+    private TabGrid.Host makeGridHost() {
+        return new TabGrid.Host() {
+            @Override
+            public List<TabGrid.Entry> entries(boolean priv, String query) {
+                return gridEntries(priv, query);
+            }
+
+            @Override
+            public int count(boolean priv) {
+                return countTabs(priv);
+            }
+
+            @Override
+            public int[] palette(boolean priv) {
+                return MainActivity.this.palette(isDark(), priv);
+            }
+
+            @Override
+            public void open(int tabId) {
+                Tab t = tabById(tabId);
+                if (t == null) return;
+                grid.hide();
+                select(t);
+            }
+
+            @Override
+            public void close(int tabId) {
+                Tab t = tabById(tabId);
+                if (t != null) closeTab(t);
+            }
+
+            @Override
+            public void newTab(boolean priv) {
+                if (priv) {
+                    if (PrivateProfile.supported()) grid.hide();
+                    newPrivateTab();
+                } else {
+                    grid.hide();
+                    addTab(Pages.internal("newtab"), true);
+                }
+            }
+
+            @Override
+            public void toggleGroup(int groupId) {
+                Group g = groupOf(groupId);
+                if (g == null) return;
+                g.collapsed = !g.collapsed;
+                grid.refresh();
+            }
+
+            @Override
+            public void groupOptions(int groupId) {
+                Group g = groupOf(groupId);
+                if (g != null) showGroupActions(g, () -> grid.refresh());
+            }
+
+            @Override
+            public void more(boolean priv) {
+                showGridMenu(priv);
+            }
+
+            @Override
+            public void mode(boolean showing, boolean priv) {
+                applyBars();
+                updateRecents();
+            }
+
+            @Override
+            public void hideKeyboard() {
+                MainActivity.this.hideKeyboard();
+            }
+        };
+    }
+
+    /** The three-dot menu of the tab switcher. */
+    private void showGridMenu(final boolean priv) {
+        CharSequence[] items = {"New tab", "New private tab", priv ? "Close all private tabs" : "Close all tabs", "Settings"};
+        new AlertDialog.Builder(this).setItems(items, (d, which) -> {
+            if (which == 0) {
+                grid.hide();
+                addTab(Pages.internal("newtab"), true);
+            } else if (which == 1) {
+                if (PrivateProfile.supported()) grid.hide();
+                newPrivateTab();
+            } else if (which == 2) {
+                confirmCloseAll(priv);
+            } else {
+                grid.hide();
+                openPage("settings");
+            }
+        }).show();
+    }
+
+    private void confirmCloseAll(final boolean priv) {
+        final List<Tab> doomed = new ArrayList<>();
+        for (Tab t : tabs) if (t.priv == priv) doomed.add(t);
+        if (doomed.isEmpty()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(TabSwitcher.closeAllTitle(priv))
+                .setMessage(TabSwitcher.closeAllDetail(priv, doomed.size()))
+                .setPositiveButton("Close all", (d, w) -> closeAll(doomed, priv))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /**
+     * Closes the tabs of one pane. The tab in front goes last, so the tabs in between are not made just to be shown for a moment;
+     * and when it is a normal tab a fresh one is opened first, so the page does not land on a private tab.
+     */
+    private void closeAll(List<Tab> doomed, boolean priv) {
+        Tab front = active;
+        boolean frontGoes = front != null && doomed.contains(front);
+        for (Tab t : doomed) if (t != front) closeTab(t);
+        if (frontGoes) {
+            if (!priv) addTab(Pages.internal("newtab"), true);
+            closeTab(front);
+            grid.hide();
+        } else {
+            grid.closed();
+        }
     }
 
     // ------------------------------------------------------------ tab groups
