@@ -109,6 +109,13 @@ final class Pages {
         }
         if (t.startsWith("https://")) return t;
         if (t.indexOf(' ') < 0 && t.indexOf('.') >= 0 && !t.endsWith(".")) return "https://" + t;
+        return searchUrl(t, store);
+    }
+
+    /** The address of a search for these words with the person's search engine, whatever the words look like (a suggestion such as "node.js" is a search, not a site). */
+    static String searchUrl(String text, Store store) {
+        String t = text == null ? "" : text.trim();
+        if (t.isEmpty()) return null;
         String q;
         try {
             q = URLEncoder.encode(t, "UTF-8");

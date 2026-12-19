@@ -215,6 +215,7 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `.../Autofill.java`, `Vault.java`, `VaultData.java`, `KeystoreAead.java`, `PasswordRules.java` | passwords and addresses on the phone: the commands of the pages, what a web page may ask, the encrypted file, its key in the Android Keystore, and the rules shared with the computer version |
 | `.../WebScript.java`, `BottomBars.java` | the script run at the start of every page (it lends `autofill.js` and `lang.js` the web view's `rmweb` channel), and the suggestion strip and translate offer drawn above the keyboard |
 | `.../Languages.java` | preferred languages, Google Translate lists and the "offer to translate" decision (the same rules as `src/translate.rs`) |
+| `.../Suggest.java`, `SuggestSource.java`, `SuggestFetcher.java`, `SuggestBar.java` | the list under the address bar: what matches and what is completed, the search engine's own suggestions, the real network call, and the view |
 | `.../Notifier.java` | the "Update ready" notification, its category, and the Notifications row's permission question (Android 13 and later) |
 | `.../SitePerms.java`, `SiteAccess.java` | Site settings: the rules (a site's own choice, the default, camera and microphone together, https only) and the question "Allow this site?" with Android's own permission step |
 | `.../TabGroups.java` | tab group rules: colours, name cleaning, and where a tab goes so a group stays in one piece |
@@ -553,6 +554,32 @@ Settings, **Languages** has the same three groups as on the computer: Preferred 
   keyboard area (Translate, a three-dot menu with "Translate to another language…", "Always translate <language>" and "Never
   translate <language>", and a close button). "Always" translates by itself, not in private tabs. The translating is the
   menu's **Translate…** (`PageTranslator.java`). The lists are the ones on the Languages page.
+
+### On the phone (address bar suggestions)
+
+Typing in the address bar now shows a list under it, like Chrome's (`SuggestBar.java`; the list covers the page while the box has the
+keyboard). Nothing is shown until you change the text, so tapping the bar to copy the address still works as before.
+
+- **Completion.** "jugan" becomes "jugantor.com" with "tor.com" selected, so the next key replaces it, Backspace removes it, and Go opens it.
+  The site is the one visited most (a bookmarked site first). Once a slash is typed, the addresses of that site's pages are used. Nothing is
+  completed after Backspace, in the middle of the text, or for words with a space (`Suggest.inline`).
+- **Rows, in this order:** the address you typed or the completed site (with its title), up to three matching pages from your bookmarks and history
+  (a match at the start of the address, then the start of the title, then a word in the title or address), **the line that searches for what you typed**,
+  and up to four suggestions from your search engine. A site row shows the page title and its address; the arrow at the end of a row copies
+  its text into the box. Tapping a suggested search always searches (so "node.js" is a search, not the site node.js).
+- **What is sent, and when.** The engine's suggestions need what you type to go to the engine: Google
+  (`suggestqueries.google.com`), DuckDuckGo (`ac.duckduckgo.com`), Bing (`api.bing.com`) or Ecosia (`ac.ecosia.org`), the engine chosen in
+  Settings, Search engine. It is asked 200 ms after the last key, over https only, without cookies and without following redirects, and a late answer is thrown away
+  (`SuggestSource.java`, `SuggestFetcher.java`). **Nothing is sent** from a private tab, for anything that looks like a web address (a dot and no space, a
+  `/`, a scheme), for `about:`, `javascript:`, `file:` and similar text, for text with `@`, for text over 100 characters, or for text with 12 or more digits.
+  Matches from your bookmarks and history are shown whatever the switch says and never leave the phone.
+- **Settings, Search engine, Address bar, Show search suggestions** (on by default, as in Chrome) turns the engine's part off. It is not
+  in the OneDrive backup and the switch is only on the phone.
+- Not done: favicons in the rows (a globe or a star is shown), a list when the box is empty, and suggestions on the computer versions.
+- Tested on a computer: the rules (`SuggestTest`, 98 checks), the engines' addresses and answers, including broken and hostile answers
+  (`SuggestSourceTest`, 59), the list and the waiting, late answers, private tabs and the switch against stand-ins for Android
+  (`SuggestBarTest`, 73), the Settings switch in Chromium at 320 to 600 px (`android-pw-test.js`), and 47 deliberate breakages of those
+  rules (`mutate7.py`, all caught).
 
 ### On the phone (Notifications and Site settings)
 
@@ -1072,6 +1099,13 @@ shape depends on the `wry` / `tao` version:
   nothing written as HTML, order and batch sizes, duplicates, very long text, text that appears later, show original,
   failing, skipping, shadow roots, odd text, a page of 9,000 pieces in 150 ms), the box (every state, the menu, the list, keyboard
   and focus, 300 pixels wide), the address-bar button and the settings page.
+- **Phone: address bar suggestions** (new). **Never run on a phone and never built with the real Android toolchain.** What was never tried:
+  that the completion works with Gboard (the app adds the rest of the name to the box and selects it from inside the text watcher; a
+  keyboard that is composing a word may place the cursor or the next letter differently), that the list sits correctly under the bar
+  and above the keyboard on this phone and in the dark and light themes, that Back and the tab button close it, that each of the four engines
+  answers in the shape the code reads (`["text",["suggestion", ...]]`; read from their documentation and from other browsers' settings, never
+  asked from here because the computer used for this work has no internet), and the look of the rows. If the build stops with
+  "cannot find symbol", look at `Editable.append`, `EditText.setSelection(int, int)` and `TextView.getSelectionStart`.
 - **Phone: Notifications and Site settings** (new). **Never run on a phone and never built with the real Android toolchain.**
   The rules and the question flow were tested against stand-ins for Android (see "On the phone (Notifications and Site settings)").
   If the Android build stops with "cannot find symbol", look at `GeolocationPermissions.Callback`, `PermissionRequest`

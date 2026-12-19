@@ -195,6 +195,14 @@ public class MainActivity extends Activity {
     private FrameLayout fullscreen;
     private ProgressBar progress;
     private EditText urlBox;
+    private SuggestBar suggest; // the list under the address bar
+    private boolean inlining; // true while the app itself edits the box, so the typing watcher stays out of it
+    private boolean deletedLast; // the last edit only removed text (no completion then, like Chrome)
+    private final ExecutorService suggestPool = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "suggest");
+        t.setDaemon(true);
+        return t;
+    });
     private ImageButton homeBtn;
     private ImageButton reloadBtn;
     private ImageButton menuBtn;
@@ -577,6 +585,61 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    /** What the list under the address bar needs from the window. */
+    private SuggestBar.Host makeSuggestHost() {
+        return new SuggestBar.Host() {
+            @Override
+            public Store store() {
+                return store;
+            }
+
+            @Override
+            public boolean privateTab() {
+                return privateUi();
+            }
+
+            @Override
+            public void go(Suggest.Row row) {
+                // a suggested search is a search even when it looks like an address (such as "node.js")
+                String url = row.kind == Suggest.SEARCH ? Pages.searchUrl(row.go, store) : Pages.resolve(row.go, store);
+                urlBox.clearFocus();
+                hideKeyboard();
+                if (active != null && url != null) load(active, url);
+            }
+
+            @Override
+            public void fill(String text) {
+                inlining = true;
+                try {
+                    urlBox.setText(text);
+                    urlBox.setSelection(urlBox.getText().length());
+                } finally {
+                    inlining = false;
+                }
+                suggest.edited(text, false);
+            }
+
+            @Override
+            public void later(Runnable r, long ms) {
+                urlBox.postDelayed(r, ms);
+            }
+
+            @Override
+            public void background(Runnable r) {
+                try {
+                    suggestPool.execute(r);
+                } catch (RuntimeException e) {
+                    // the window is closing
+                }
+            }
+
+            @Override
+            public void ui(Runnable r) {
+                runOnUiThread(r);
+            }
+        };
+    }
+
     private void buildUi() {
         root = new FrameLayout(this);
         column = new LinearLayout(this);
@@ -608,7 +671,38 @@ public class MainActivity extends Activity {
             return true;
         });
         urlBox.setOnFocusChangeListener((v, hasFocus) -> {
-            if (!hasFocus && active != null) urlBox.setText(Pages.display(active.url));
+            if (!hasFocus) {
+                suggest.hide();
+                if (active != null) urlBox.setText(Pages.display(active.url));
+            }
+        });
+        suggest = new SuggestBar(this, makeSuggestHost(), new SuggestFetcher());
+        urlBox.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence c, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence c, int start, int before, int count) {
+                deletedLast = SuggestBar.deleted(before, count);
+            }
+
+            @Override
+            public void afterTextChanged(Editable e) {
+                if (inlining || !urlBox.hasFocus()) return; // not typed by the person
+                String typed = e.toString();
+                boolean atEnd = urlBox.getSelectionStart() == typed.length() && urlBox.getSelectionEnd() == typed.length();
+                String add = SuggestBar.suffix(typed, suggest.edited(typed, SuggestBar.mayComplete(deletedLast, atEnd)));
+                if (add != null) {
+                    // Like Chrome: the rest of the site name is added and selected, so the next key replaces it
+                    inlining = true;
+                    try {
+                        e.append(add);
+                        urlBox.setSelection(typed.length(), typed.length() + add.length());
+                    } finally {
+                        inlining = false;
+                    }
+                }
+            }
         });
         LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(0, dp(42), 1f);
         ulp.setMargins(dp(4), 0, dp(4), 0);
@@ -696,6 +790,7 @@ public class MainActivity extends Activity {
         column.addView(findBar, new LinearLayout.LayoutParams(MATCH, WRAP));
         FrameLayout stage = new FrameLayout(this);
         stage.addView(content, new FrameLayout.LayoutParams(MATCH, MATCH));
+        stage.addView(suggest.view(), new FrameLayout.LayoutParams(MATCH, MATCH)); // over the page while typing in the address bar
         LinearLayout overlay = new LinearLayout(this);
         stage.addView(overlay, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM));
         bars = new BottomBars(this, overlay);
@@ -763,6 +858,7 @@ public class MainActivity extends Activity {
         urlBox.setBackground(field);
         urlBox.setTextColor(cFg);
         urlBox.setHintTextColor(cMuted);
+        suggest.theme(cSurface, cFg, cMuted, cAccent);
 
         homeBtn.setColorFilter(cFg);
         reloadBtn.setColorFilter(cFg);
@@ -828,7 +924,10 @@ public class MainActivity extends Activity {
     private void refreshBar() {
         if (active == null) return;
         tabsBtn.setText(String.valueOf(tabs.size()));
-        if (!urlBox.hasFocus()) urlBox.setText(Pages.display(active.url));
+        if (!urlBox.hasFocus()) {
+            urlBox.setText(Pages.display(active.url));
+            suggest.hide();
+        }
         urlBox.setHint("Search " + store.setting("engine") + " or type a URL");
         homeBtn.setVisibility(store.flag("show_home") ? View.VISIBLE : View.GONE);
         urlBox.setCompoundDrawablesRelativeWithIntrinsicBounds(active.priv ? R.drawable.ic_incognito : 0, 0, 0, 0);
@@ -3041,6 +3140,7 @@ public class MainActivity extends Activity {
                 if (oneOf(text, "allow", "incognito", "block")) Store.put(st, key, text);
                 break;
             case "desktop_default":
+            case "suggest_search":
                 Store.put(st, key, flag);
                 break;
             case "page_zoom": {

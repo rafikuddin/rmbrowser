@@ -109,6 +109,7 @@ final class Store {
         ensure(s, "engine", "Google");
         ensure(s, "bookmarks_bar", "always");
         ensure(s, "https_only", true);
+        ensure(s, "suggest_search", true); // Search engine: suggestions in the address bar (sent to the engine, never from private tabs)
         ensure(s, "block_trackers", true);
         ensure(s, "block_ads", true);
         ensure(s, "block_popups", true);

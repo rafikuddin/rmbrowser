@@ -908,7 +908,9 @@ function secLanguages() {
 }
 
 function secSearch() {
-  return `<div class="gl">Search engine</div><div class="grp">${select('engine', S.settings.engine, ['Google', 'DuckDuckGo', 'Bing', 'Ecosia'], 'Search engine', 'Used when you type words in the address bar or on the new tab page.')}</div>`;
+  const s = S.settings;
+  return `<div class="gl">Search engine</div><div class="grp">${select('engine', s.engine, ['Google', 'DuckDuckGo', 'Bing', 'Ecosia'], 'Search engine', 'Used when you type words in the address bar or on the new tab page.')}</div>` +
+    (isAndroid() ? `<div class="gl">Address bar</div><div class="grp">${toggle('tog', 'suggest_search', s.suggest_search, 'Show search suggestions', 'Sends what you type to your search engine so it can suggest searches. Nothing is sent from private tabs or for web addresses. Matching sites from your history and bookmarks are always shown, and they never leave your phone.')}</div>` : '');
 }
 
 function secPrivacy() {
