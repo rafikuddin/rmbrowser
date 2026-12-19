@@ -51,6 +51,9 @@ final class AppUpdate {
 
         /** Hands the file to Android's installer. */
         void install(File apk) throws Exception;
+
+        /** A new version has finished downloading (called on the window's thread, after the message). */
+        default void ready(String version) {}
     }
 
     static final long EVERY_MS = 6L * 60 * 60 * 1000;
@@ -198,7 +201,11 @@ final class AppUpdate {
                 }
                 ready = apk;
                 set("ready");
-                host.ui(() -> host.toast("Update ready. Open Settings, About RM Browser to install it."));
+                final String newVersion = version;
+                host.ui(() -> {
+                    host.toast("Update ready. Open Settings, About RM Browser to install it.");
+                    host.ready(newVersion);
+                });
             } catch (Exception e) {
                 message = Updater.friendly(e);
                 set("error");

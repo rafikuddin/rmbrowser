@@ -376,7 +376,13 @@ public class MainActivity extends Activity {
             public void install(File apk) throws Exception {
                 Installer.install(MainActivity.this, apk);
             }
+
+            @Override
+            public void ready(String version) {
+                if (!resumed) Notifier.updateReady(MainActivity.this, version); // on screen, the message is enough
+            }
         }, Updater.forRepo(Installer.repo(this)));
+        Notifier.ensureChannels(this);
         PrivateProfile.purgeOld(); // before any web view exists: what private tabs of earlier runs left behind
         blocker = Blocker.load(this);
         addonScript = Blocker.readAsset(this, "addons.js");
@@ -455,6 +461,7 @@ public class MainActivity extends Activity {
         super.onResume();
         if (active != null && active.view != null) active.view.onResume();
         resumed = true;
+        Notifier.clearUpdate(this); // "Update ready" has done its job once the app is open
         if (active != null && active.tr != null) active.tr.resume();
         if (update != null) update.startup(); // looks for a newer build when it is time (about every 6 hours)
         if (!deferred.isEmpty()) {
@@ -2655,6 +2662,12 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == Notifier.REQUEST_CODE) {
+            boolean yes = grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (!yes) toast("Notifications are off. Turn on Show notifications on the next page to get update alerts.");
+            openNotificationSettings(); // either way: the page shows the person where things stand
+            return;
+        }
         siteAccess().onResult(requestCode);
     }
 
@@ -2896,7 +2909,7 @@ public class MainActivity extends Activity {
                 saveSitePerms(new SitePerms());
                 break;
             case "notifSettings":
-                openNotificationSettings();
+                if (!Notifier.askPermission(this)) openNotificationSettings();
                 break;
             case "appSettings":
                 openAppSettings();

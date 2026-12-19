@@ -215,6 +215,7 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `.../Autofill.java`, `Vault.java`, `VaultData.java`, `KeystoreAead.java`, `PasswordRules.java` | passwords and addresses on the phone: the commands of the pages, what a web page may ask, the encrypted file, its key in the Android Keystore, and the rules shared with the computer version |
 | `.../WebScript.java`, `BottomBars.java` | the script run at the start of every page (it lends `autofill.js` and `lang.js` the web view's `rmweb` channel), and the suggestion strip and translate offer drawn above the keyboard |
 | `.../Languages.java` | preferred languages, Google Translate lists and the "offer to translate" decision (the same rules as `src/translate.rs`) |
+| `.../Notifier.java` | the "Update ready" notification, its category, and the Notifications row's permission question (Android 13 and later) |
 | `.../SitePerms.java`, `SiteAccess.java` | Site settings: the rules (a site's own choice, the default, camera and microphone together, https only) and the question "Allow this site?" with Android's own permission step |
 | `.../TabGroups.java` | tab group rules: colours, name cleaning, and where a tab goes so a group stays in one piece |
 | `.../TabSwitcher.java`, `TabGrid.java`, `Thumbs.java` | the Chrome-style tab switcher: the rules (what shows for a pane and a search, headings, card size, labels), the grid that draws it, and the page pictures |
@@ -312,7 +313,7 @@ with its own.
 - The file is given to Android's installer in a session, so Android never has to open a file of ours (this avoids the
   "problem parsing the package, EACCES" error that opening an APK from inside another app can cause).
 - Needs two permissions in the manifest: `REQUEST_INSTALL_PACKAGES` and `ACCESS_NETWORK_STATE` (to see whether the connection is
-  metered). The repository to ask is the one that built the app (`RM_UPDATE_REPO`, put in the manifest by Gradle); a build
+  metered); `POST_NOTIFICATIONS` lets it say "Update ready" when the app is not on screen (see "On the phone (Notifications and Site settings)"). The repository to ask is the one that built the app (`RM_UPDATE_REPO`, put in the manifest by Gradle); a build
   made by hand has none and says "Updates are off in this build." A private repository cannot be read by the app.
 
 ### Backup on the phone (Android)
@@ -559,9 +560,16 @@ Two new rows in Settings under **Advanced**, in the order Chrome for Android has
 **Site settings** (after Appearance). Only what the phone app can really do is there; the rest is left out on purpose, and the
 Site settings page says so at the bottom.
 
-- **Notifications** opens Android's own notification page for RM Browser (`ACTION_APP_NOTIFICATION_SETTINGS`; if a phone has no
-  such page it opens the app's details page). RM Browser does not post notifications of its own, and the web view has no web
-  Notification API, so there is no "Notifications" permission for websites and no list of sites.
+- **Notifications**: since Android 13 the switch "may this app show notifications" is a permission the app must ask for. The first
+  version of this row only opened Android's page, and because the app had never asked, the page showed everything off and greyed
+  out. Now the app declares `POST_NOTIFICATIONS`, makes a notification category ("App updates") and the row **asks Android's
+  question first** (Android 13 and later, when not yet allowed) and then opens Android's own notification page
+  (`ACTION_APP_NOTIFICATION_SETTINGS`; if a phone has no such page, the app's details page). If the answer is no, a message says
+  so and the page opens anyway, where **Show notifications** can be switched on by hand. The one notification the app posts is
+  **Update ready** (`Notifier.java`): when a new version has finished downloading while the app is not on screen. It takes you to the app, is
+  taken away when the app is open, and is only shown when notifications are on. File downloads have their own notification,
+  made by Android's download manager. The web view has no web Notification API, so there is no "Notifications" permission for
+  websites and no list of sites.
 - **Site settings** has these pages (they open under the same back arrow; the Back key goes up one level):
   - **Location**, **Camera**, **Microphone**: the default for all sites, **Ask first** or **Blocked** (a default never allows
     anything by itself), then the sites you have allowed and the sites you have blocked. Tapping a site opens its page.
@@ -1075,6 +1083,13 @@ shape depends on the `wry` / `tao` version:
   the camera or location before the app can ask; whether `getUserMedia` really goes through after Allow; that the third-party
   cookie switch changes what a site can do (some sign-in pages are the first to show it); that the notification page opens
   on HyperOS; and the look of the new pages on a real screen.
+  **Notifications row, second version** (after the first showed Android's page with everything off): never run. Whether Android's
+  question appears on HyperOS when the row is tapped, whether **Show notifications** and the **App updates** category then
+  appear and can be switched, whether Xiaomi's own "Notifications" permission screen overrides the answer, and whether "Update
+  ready" shows (the app has to be off screen when a download finishes) and opens the app when tapped. The rules and the calls
+  were tested against stand-ins for Android (`NotifierTest`, 42 checks, and 13 deliberate breakages in `mutate6.py`, all caught).
+  If a build stops with "cannot find symbol", look at `NotificationChannel`, `Notification.Builder(Context, String)`,
+  `NotificationManager.areNotificationsEnabled` and `Manifest.permission.POST_NOTIFICATIONS`.
 - Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
   bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)
 - Ctrl+Tab: pages tell the browser about the key through a small script. A web view may keep Ctrl+Tab for itself on
