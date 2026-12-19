@@ -66,14 +66,14 @@ HTTPS-only for typed addresses, text size, the same Extensions add-ons (ad and t
 **OneDrive backup and restore** (see "Backup on the phone" below), **self-updating** (see "Updating the phone app" below),
 and opening web links from other apps (you can pick it as the default browser).
 
-What it does not have yet: vertical tabs, tab search, finding text in a page, and picking a page's camera or
-location permission.
+What it does not have yet: vertical tabs, tab search, finding text in a page, notifications from websites, and switches for
+pop-ups and JavaScript (see "On the phone (Notifications and Site settings)" for why).
 
 Install: open the `.apk` on the phone (from **Releases**) and allow installing from that source when Android asks.
 
 **Settings on the phone** look like Chrome for Android's: a "Search settings" bar, then rounded rows under **Basics**
-(Backup and Sync, Search engine, Autofill and passwords, Privacy and security, Extensions) and **Advanced** (Appearance, Languages,
-Downloads, About RM Browser), each with one
+(Backup and Sync, Search engine, Autofill and passwords, Privacy and security, Extensions) and **Advanced** (Notifications, Appearance,
+Site settings, Languages, Downloads, About RM Browser), each with one
 line under the name (for example the search engine in use). Tapping a row opens that section under a back arrow; the phone's
 own Back key does the same. The search bar matches names and keywords ("dark" finds Appearance and Extensions). There is no
 "You and Google" account row, Address bar position, Safety check or Default browser row because the phone app does not have
@@ -215,6 +215,7 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 | `.../Autofill.java`, `Vault.java`, `VaultData.java`, `KeystoreAead.java`, `PasswordRules.java` | passwords and addresses on the phone: the commands of the pages, what a web page may ask, the encrypted file, its key in the Android Keystore, and the rules shared with the computer version |
 | `.../WebScript.java`, `BottomBars.java` | the script run at the start of every page (it lends `autofill.js` and `lang.js` the web view's `rmweb` channel), and the suggestion strip and translate offer drawn above the keyboard |
 | `.../Languages.java` | preferred languages, Google Translate lists and the "offer to translate" decision (the same rules as `src/translate.rs`) |
+| `.../SitePerms.java`, `SiteAccess.java` | Site settings: the rules (a site's own choice, the default, camera and microphone together, https only) and the question "Allow this site?" with Android's own permission step |
 | `.../TabGroups.java` | tab group rules: colours, name cleaning, and where a tab goes so a group stays in one piece |
 | `.../TabSwitcher.java`, `TabGrid.java`, `Thumbs.java` | the Chrome-style tab switcher: the rules (what shows for a pane and a search, headings, card size, labels), the grid that draws it, and the page pictures |
 | `.../PrivateProfile.java` | the web view profile for private tabs: attach, cookies for downloads, end of session, clean-up at start |
@@ -552,6 +553,43 @@ Settings, **Languages** has the same three groups as on the computer: Preferred 
   translate <language>", and a close button). "Always" translates by itself, not in private tabs. The translating is the
   menu's **Translate…** (`PageTranslator.java`). The lists are the ones on the Languages page.
 
+### On the phone (Notifications and Site settings)
+
+Two new rows in Settings under **Advanced**, in the order Chrome for Android has them: **Notifications** (before Appearance) and
+**Site settings** (after Appearance). Only what the phone app can really do is there; the rest is left out on purpose, and the
+Site settings page says so at the bottom.
+
+- **Notifications** opens Android's own notification page for RM Browser (`ACTION_APP_NOTIFICATION_SETTINGS`; if a phone has no
+  such page it opens the app's details page). RM Browser does not post notifications of its own, and the web view has no web
+  Notification API, so there is no "Notifications" permission for websites and no list of sites.
+- **Site settings** has these pages (they open under the same back arrow; the Back key goes up one level):
+  - **Location**, **Camera**, **Microphone**: the default for all sites, **Ask first** or **Blocked** (a default never allows
+    anything by itself), then the sites you have allowed and the sites you have blocked. Tapping a site opens its page.
+  - **All sites**: every site with a saved choice (up to 500), **Add site** by address, and **Reset all sites**. A site's page shows its
+    three choices (**Ask first**, **Allowed**, **Blocked**) and **Reset permissions** for that site.
+  - **Third-party cookies**: **Allow third-party cookies**, **Block third-party cookies in Incognito** or **Block third-party
+    cookies**. The default is **Block**, which is what the web view
+    did before, so nothing changes until it is switched (`CookieManager.setAcceptThirdPartyCookies`, set for each web view and again when the
+    choice changes).
+  - **Desktop site**: new tabs, and tabs restored at start, begin in desktop mode. The menu's own Desktop site checkbox still works per tab.
+  - **Phone permissions** opens Android's page for the app, where location, camera and microphone are switched for the whole app.
+- **How a request from a page is answered** (`SiteAccess.java`, rules in `SitePerms.java`): it is refused at once when the tab is
+  not the one in front, another question is already open, the page is not `https`, or the address has no usable host. Otherwise the
+  site's own choice decides; with none, the default (**Blocked** refuses; **Ask first** shows **Allow this site?** with Allow, Block and
+  **Remember my choice for this site**, ticked at first). Dismissing the question means no and keeps nothing. A private tab remembers
+  nothing and shows no box. A request for camera and microphone together is refused if either is blocked. After a yes, Android's own
+  permission is asked if the app lacks it (location: either fine or approximate is enough). Only camera and microphone are ever given to a page
+  (protected media and MIDI are refused). A choice belongs to the page's address with `www.` removed (`shop.example.com`).
+- Saved site choices are in `state.json` (`site_perms`) and are **not** in the OneDrive backup, like passwords. The manifest asks for
+  location, camera, microphone and audio settings, all marked not required, so the app still installs on a phone without them.
+- **Not offered, because the web view gives the app no way to do it:** notifications from websites, pop-ups and redirects, JavaScript,
+  sound, ads, protected content, sensors, USB and the other device rows in Chrome's list. (A JavaScript switch would also lock the
+  person out of RM Browser's own pages. Pop-up blocking is the Extensions add-on.)
+- Tested on a computer: the rules (`SitePermsTest`, 96 checks) and the whole question flow against stand-ins for Android
+  (`SiteAccessTest`, 110 checks: every refusal, remembered and not remembered answers, private tabs, dismissing, cancel by the
+  page, camera and microphone together, Android's permission step and its refusal, the wording), 21 deliberate breakages of
+  those rules (`mutate5.py`, all caught), and the pages in Chromium at 320 to 600 px in light and dark (`android-sites-test.js`, 115 checks).
+
 ## Downloads
 
 Settings, Downloads looks like Chrome's:
@@ -796,6 +834,8 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 - The add-ons are built in. Chrome Web Store extensions cannot be installed (see "Add-ons")
 - HTTPS-only upgrades only addresses typed in the address bar
 - Passwords and addresses stay on the device (encrypted) and are never backed up. There is no import or export of passwords
+- Phone Site settings: location, camera, microphone, third-party cookies and the desktop-site default only; no website
+  notifications, pop-up, JavaScript or sound switches. Saved site choices are not backed up to OneDrive
 - Languages: no display language for RM Browser's own menus, no Enhanced spell check, no spell-check language list and no
   custom dictionary, and on Android no control over the Accept-Language header. Translation is Google's page proxy
 - There is no iPhone version, and the BSDs are not wired up
@@ -1024,6 +1064,17 @@ shape depends on the `wry` / `tao` version:
   nothing written as HTML, order and batch sizes, duplicates, very long text, text that appears later, show original,
   failing, skipping, shadow roots, odd text, a page of 9,000 pieces in 150 ms), the box (every state, the menu, the list, keyboard
   and focus, 300 pixels wide), the address-bar button and the settings page.
+- **Phone: Notifications and Site settings** (new). **Never run on a phone and never built with the real Android toolchain.**
+  The rules and the question flow were tested against stand-ins for Android (see "On the phone (Notifications and Site settings)").
+  If the Android build stops with "cannot find symbol", look at `GeolocationPermissions.Callback`, `PermissionRequest`
+  (`RESOURCE_VIDEO_CAPTURE`, `RESOURCE_AUDIO_CAPTURE`), `Settings.ACTION_APP_NOTIFICATION_SETTINGS` and `EXTRA_APP_PACKAGE`,
+  `CookieManager.setAcceptThirdPartyCookies` and `Uri.fromParts`; the stand-ins had these added by hand from the documentation.
+  **Never run:** that the web view calls `onGeolocationPermissionsShowPrompt` and `onPermissionRequest` for pages loaded from
+  `https` addresses and that the question appears above the page; that Android's permission box then appears and its answer
+  arrives in `onRequestPermissionsResult` (request code 72); that a phone with Xiaomi's own permission manager does not block
+  the camera or location before the app can ask; whether `getUserMedia` really goes through after Allow; that the third-party
+  cookie switch changes what a site can do (some sign-in pages are the first to show it); that the notification page opens
+  on HyperOS; and the look of the new pages on a real screen.
 - Layout with tabs on the side (the toolbar view covers the whole window and the page views sit on top of it) and the
   bookmarks bar that appears only on the new tab page (the page area is resized when the address changes)
 - Ctrl+Tab: pages tell the browser about the key through a small script. A web view may keep Ctrl+Tab for itself on

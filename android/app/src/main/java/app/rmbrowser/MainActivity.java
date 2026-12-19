@@ -41,6 +41,8 @@ import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -197,6 +199,8 @@ public class MainActivity extends Activity {
     private ImageButton reloadBtn;
     private ImageButton menuBtn;
     private MenuPopup menu;
+    /** Answers a page that asks for the location, camera or microphone. */
+    private SiteAccess siteAccess;
     private int insetTop;
     private int insetBottom;
     private TextView tabsBtn;
@@ -393,12 +397,17 @@ public class MainActivity extends Activity {
             String u = urls.optString(i, "");
             if (u.isEmpty()) continue;
             Tab t = new Tab(nextId++, u);
+            t.desktop = store.flag("desktop_default");
             int gid = gids.optInt(i, 0);
             if (groupOf(gid) != null) t.group = gid;
             tabs.add(t);
         }
         pruneGroups();
-        if (tabs.isEmpty()) tabs.add(new Tab(nextId++, Pages.internal("newtab")));
+        if (tabs.isEmpty()) {
+            Tab first = new Tab(nextId++, Pages.internal("newtab"));
+            first.desktop = store.flag("desktop_default");
+            tabs.add(first);
+        }
         int idx = Math.max(0, Math.min(store.savedActive(), tabs.size() - 1));
         select(tabs.get(idx));
 
@@ -892,6 +901,7 @@ public class MainActivity extends Activity {
             return active;
         }
         Tab t = new Tab(nextId++, url, priv);
+        t.desktop = store.flag("desktop_default"); // Settings, Site settings, Desktop site
         tabs.add(t);
         if (show) select(t);
         else refreshBar();
@@ -2334,6 +2344,7 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setTextZoom(store.zoom());
+        applyCookies(w, t);
         if (mobileAgent == null) mobileAgent = cleanAgent(s.getUserAgentString());
         applyAgent(w, t);
         w.setFindListener((ordinal, count, done) -> {
@@ -2438,6 +2449,27 @@ public class MainActivity extends Activity {
                     return false;
                 }
                 return true;
+            }
+
+            // A page asks for the location, the camera or the microphone: see SiteAccess and SitePerms.
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                siteAccess().location(inFront(t), t.priv, t.url, origin, callback);
+            }
+
+            @Override
+            public void onGeolocationPermissionsHidePrompt() {
+                siteAccess().geoHidden();
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                siteAccess().web(inFront(t), t.priv, t.url, request);
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                siteAccess().canceled(request);
             }
 
             @Override
@@ -2608,6 +2640,29 @@ public class MainActivity extends Activity {
             toast("No app can open this link.");
         }
         return true;
+    }
+
+    private SiteAccess siteAccess() {
+        if (siteAccess == null) siteAccess = new SiteAccess(this, store);
+        return siteAccess;
+    }
+
+    /** The tab is the one the person is looking at: in front, and not hidden behind the tab switcher. */
+    private boolean inFront(Tab t) {
+        return t == active && !(grid != null && grid.isShowing());
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        siteAccess().onResult(requestCode);
+    }
+
+    /** Third-party cookies for one web view: Settings, Site settings, Third-party cookies. */
+    private void applyCookies(WebView w, Tab t) {
+        String mode = store.setting("cookies_3p");
+        boolean accept = "allow".equals(mode) || ("incognito".equals(mode) && !t.priv);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, accept);
     }
 
     @Override
@@ -2818,6 +2873,34 @@ public class MainActivity extends Activity {
                 pushAll();
                 break;
             }
+            // Site settings: a site's own choice, taking one back, taking them all back.
+            case "sitePerm": {
+                int perm = SitePerms.permOf(v.optString("perm", ""));
+                int value = SitePerms.valueOf(v.optString("value", ""));
+                String site = SitePerms.cleanSite(v.optString("site", ""));
+                if (perm < 0 || value < 0 || site == null) break;
+                SitePerms sp = SitePerms.fromJson(store.settings().optJSONObject("site_perms"));
+                if (!sp.set(site, perm, value)) toastPage(t, "Too many sites have a saved choice. Reset some first.");
+                saveSitePerms(sp);
+                break;
+            }
+            case "siteReset": {
+                String site = SitePerms.cleanSite(v.optString("site", ""));
+                if (site == null) break;
+                SitePerms sp = SitePerms.fromJson(store.settings().optJSONObject("site_perms"));
+                sp.remove(site);
+                saveSitePerms(sp);
+                break;
+            }
+            case "siteResetAll":
+                saveSitePerms(new SitePerms());
+                break;
+            case "notifSettings":
+                openNotificationSettings();
+                break;
+            case "appSettings":
+                openAppSettings();
+                break;
             case "clearHistory":
                 store.clearHistory();
                 store.save();
@@ -2870,6 +2953,33 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void saveSitePerms(SitePerms sp) {
+        Store.put(store.settings(), "site_perms", sp.toJson());
+        store.save();
+        pushAll();
+    }
+
+    /** Android's own page for this app's notifications (the same page Chrome's Notifications row opens). */
+    private void openNotificationSettings() {
+        Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+        try {
+            startActivity(i);
+        } catch (RuntimeException e) {
+            openAppSettings();
+        }
+    }
+
+    /** Android's page for this app: where its permissions (location, camera, microphone) can be changed. */
+    private void openAppSettings() {
+        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null));
+        try {
+            startActivity(i);
+        } catch (RuntimeException e) {
+            toast("Open your phone's Settings, then Apps, then RM Browser.");
+        }
+    }
+
     private void setSetting(JSONObject v) {
         String key = v.optString("key", "");
         Object raw = v.opt("value");
@@ -2908,6 +3018,18 @@ public class MainActivity extends Activity {
             case "home_url":
                 Store.put(st, key, text);
                 break;
+            // Site settings: what sites may do by default, and for new tabs.
+            case "perm_location":
+            case "perm_camera":
+            case "perm_microphone":
+                if (oneOf(text, "ask", "block")) Store.put(st, key, text);
+                break;
+            case "cookies_3p":
+                if (oneOf(text, "allow", "incognito", "block")) Store.put(st, key, text);
+                break;
+            case "desktop_default":
+                Store.put(st, key, flag);
+                break;
             case "page_zoom": {
                 int z = 100;
                 try {
@@ -2930,7 +3052,9 @@ public class MainActivity extends Activity {
         refreshAddons();
         if (addons) markAddonsStale();
         for (Tab t : tabs) {
-            if (t.view != null) t.view.getSettings().setTextZoom(store.zoom());
+            if (t.view == null) continue;
+            t.view.getSettings().setTextZoom(store.zoom());
+            applyCookies(t.view, t);
         }
         applyTheme();
         refreshBar();

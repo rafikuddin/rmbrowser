@@ -778,13 +778,14 @@ function showSecret(m) {
 }
 
 // ---------------------------------------------------------------- settings
-const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
+const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
 const isAndroid = () => OS === 'android';
 // The phone's Settings has no Default browser section: the ⋮ menu has "Make RM Browser default".
-const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && s[0] === 'default'));
+// Site settings is the phone's: it covers what the phone's web view can really do (see secSites).
+const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && s[0] === 'default') && !(!isAndroid() && s[0] === 'sites'));
 const DEV = () => isAndroid() ? 'phone' : 'computer';
 const section = () => {
-  const h = (location.hash || '').slice(1);
+  const h = (location.hash || '').slice(1).split('/')[0]; // "sites/location" is the Location page inside Site settings
   if (sections().some(s => s[0] === h)) return h;
   return isAndroid() ? 'home' : 'appearance';
 };
@@ -1101,7 +1102,112 @@ function secBackup() {
   return h;
 }
 
-const sectionBody = sec => ({ appearance: secAppearance, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
+// ---------------------------------------------------------------- site settings (phone)
+// Only what the phone's web view can really do: a site's Location, Camera and Microphone, third-party cookies, and the
+// Desktop site default. Chrome's other rows (notifications, pop-ups, JavaScript, sound ...) would do nothing here, so they are
+// not listed.
+const PERMS = [['location', 'Location'], ['camera', 'Camera'], ['microphone', 'Microphone']];
+const PERM_HELP = {
+  location: 'Sites ask before they can see where this phone is. A site you allow here does not ask again.',
+  camera: 'Sites ask before they can use the camera. A site you allow here does not ask again.',
+  microphone: 'Sites ask before they can use the microphone. A site you allow here does not ask again.',
+};
+const CHOICES = ['Ask first', 'Allowed', 'Blocked']; // by the number the browser keeps: 0, 1, 2
+const COOKIES3 = [
+  ['allow', 'Allow third-party cookies', 'Sites can use cookies from other sites in the pages you open, for example to keep you signed in to an embedded service.'],
+  ['incognito', 'Block third-party cookies in Incognito', 'Normal tabs allow them. Private tabs block them.'],
+  ['block', 'Block third-party cookies', 'Sites cannot use cookies from other sites. Some pages with an embedded sign-in may not work.'],
+];
+const sitePerms = () => (S.settings && S.settings.site_perms) || {};
+const siteHosts = () => Object.keys(sitePerms()).sort();
+const permDefault = k => S.settings['perm_' + k] === 'block' ? 'block' : 'ask';
+const siteChoice = (host, i) => { const a = sitePerms()[host]; return a && a[i] >= 1 && a[i] <= 2 ? a[i] : 0; };
+const subPath = () => {
+  const h = (location.hash || '').slice(1).split('/');
+  return h[0] === 'sites' ? h.slice(1).map(x => { try { return decodeURIComponent(x); } catch (e) { return ''; } }) : [];
+};
+const subTitle = () => {
+  const [a, b] = subPath();
+  if (a === 'all') return 'All sites';
+  if (a === 'cookies') return 'Third-party cookies';
+  if (a === 'desktop') return 'Desktop site';
+  if (a === 'site') return b || 'Site';
+  const p = PERMS.find(x => x[0] === a);
+  return p ? p[1] : 'Site settings';
+};
+const goSub = v => { history.pushState({ rmsub: 1 }, '', '#sites' + (v ? '/' + v : '')); render(); window.scrollTo(0, 0); };
+function siteFromInput(raw) {
+  let v = (raw || '').trim().toLowerCase();
+  if (!v) return '';
+  try { v = new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(v) ? v : 'https://' + v).hostname; } catch (e) { return ''; }
+  v = v.replace(/\.$/, '').replace(/^www\./, '');
+  return v.length <= 253 && /^[a-z0-9][a-z0-9.-]*$/.test(v) ? v : '';
+}
+const permSummary = k => {
+  const i = PERMS.findIndex(p => p[0] === k);
+  const hosts = siteHosts();
+  const a = hosts.filter(h => siteChoice(h, i) === 1).length, b = hosts.filter(h => siteChoice(h, i) === 2).length;
+  const more = [a ? a + ' allowed' : '', b ? b + ' blocked' : ''].filter(Boolean).join(', ');
+  return (permDefault(k) === 'block' ? 'Blocked' : 'Ask first') + (more ? ' · ' + more : '');
+};
+const subRow = (v, title, sub) => `<button class="srow" data-a="sv" data-v="${esc(v)}"><b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
+const siteRow = (h, sub) => subRow('site/' + encodeURIComponent(h), h, sub);
+const siteSummary = h => PERMS.map((p, i) => siteChoice(h, i) ? p[1] + ': ' + CHOICES[siteChoice(h, i)].toLowerCase() : '').filter(Boolean).join(' · ');
+
+function secSites() {
+  const [a, b] = subPath();
+  const s = S.settings;
+  const known = PERMS.some(p => p[0] === a);
+  if (known) {
+    const i = PERMS.findIndex(p => p[0] === a), hosts = siteHosts();
+    const list = (title, want) => {
+      const hs = hosts.filter(h => siteChoice(h, i) === want);
+      return `<div class="gl">${title}</div>` + (hs.length
+        ? `<div class="srows">${hs.map(h => siteRow(h, CHOICES[want])).join('')}</div>`
+        : `<p class="note">No sites.</p>`);
+    };
+    return `<div class="grp">${selectKV('perm_' + a, permDefault(a), [['ask', 'Ask first'], ['block', 'Blocked']], PERMS[i][1], PERM_HELP[a])}</div>` +
+      list('Allowed', 1) + list('Blocked', 2) +
+      `<p class="note">Camera and microphone also need Android's own permission, which Android asks for the first time a site is allowed. Sites that are not https are never given any of these.</p>`;
+  }
+  if (a === 'all') {
+    const hosts = siteHosts();
+    return `<form class="row" id="siteform"><input id="siteadd" class="inp" data-keep="1" placeholder="example.com" aria-label="Site to set permissions for" autocomplete="off" spellcheck="false" style="flex:1;width:auto" value="${esc(F.siteadd || '')}">` +
+      `<button class="btn" type="submit">Add site</button></form>` +
+      (F.siteErr ? `<p class="note">That is not a site address. Try something like example.com</p>` : '') +
+      (hosts.length
+        ? `<div class="gl">Sites with a saved choice</div><div class="srows">${hosts.map(h => siteRow(h, siteSummary(h))).join('')}</div>` +
+          `<div class="acts"><button class="btn dng" data-a="siteResetAll">Reset all sites</button></div>`
+        : `<p class="note" style="margin-top:14px">No site has a saved choice yet. When a site asks for your location, camera or microphone and you tick “Remember my choice”, it is listed here.</p>`);
+  }
+  if (a === 'site' && b) {
+    const h = esc(b);
+    return `<div class="grp">` + PERMS.map((p, i) =>
+      `<div class="row"><div class="tx"><div>${p[1]}</div><div class="sub">Without a choice: ${permDefault(p[0]) === 'block' ? 'blocked' : 'ask first'}</div></div>` +
+      `<select class="sel" data-ch="siteperm:${p[0]}" data-site="${h}" aria-label="${p[1]} for ${h}">` +
+      ['ask', 'allow', 'block'].map((w, n) => `<option value="${w}"${siteChoice(b, i) === n ? ' selected' : ''}>${CHOICES[n]}</option>`).join('') + `</select></div>`).join('') + `</div>` +
+      `<div class="acts"><button class="btn dng" data-a="siteReset" data-h="${h}"${siteHosts().includes(b) ? '' : ' disabled'}>Reset permissions</button></div>`;
+  }
+  if (a === 'cookies') {
+    const cur = s.cookies_3p || 'block';
+    return `<div class="grp">` + COOKIES3.map(c =>
+      `<div class="row ind"><button class="rd" role="radio" aria-checked="${cur === c[0]}" aria-label="${esc(c[1])}" data-a="c3p" data-v="${c[0]}"><span class="dot"></span></button>` +
+      `<div class="tx"><div>${c[1]}</div><div class="sub">${c[2]}</div></div></div>`).join('') + `</div>` +
+      `<p class="note">The choice applies to the tabs that are open and to new ones.</p>`;
+  }
+  if (a === 'desktop') {
+    return `<div class="grp">` + toggle('tog', 'desktop_default', s.desktop_default, 'Desktop site', 'Ask sites for their desktop version in every new tab. The ⋮ menu can still switch one tab.') + `</div>`;
+  }
+  const n = siteHosts().length;
+  const c3 = { allow: 'Third-party cookies are allowed', incognito: 'Third-party cookies are blocked in Incognito' }[s.cookies_3p] || 'Third-party cookies are blocked';
+  return `<div class="srows">${subRow('all', 'All sites', n ? n + (n === 1 ? ' site has a saved choice' : ' sites have a saved choice') : 'No site has a saved choice')}</div>` +
+    `<div class="gl">Permissions</div><div class="srows">${PERMS.map(p => subRow(p[0], p[1], permSummary(p[0]))).join('')}</div>` +
+    `<div class="gl">Content</div><div class="srows">${subRow('cookies', 'Third-party cookies', c3)}${subRow('desktop', 'Desktop site', s.desktop_default ? 'On' : 'Off')}</div>` +
+    `<div class="gl">Phone</div><div class="srows"><button class="srow" data-a="appSettings"><b>Phone permissions</b><span>In your phone’s settings</span></button></div>` +
+    `<p class="note">Not listed: notifications, pop-ups, JavaScript, sound and the other Chrome rows. Android’s web view has no way to change them, so they would do nothing here.</p>`;
+}
+
+const sectionBody = sec => ({ appearance: secAppearance, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, sites: secSites, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
 
 // Chrome for Android's Settings: a "Search settings" bar and rounded rows (title and one line under it). Tapping a row
 // opens that section under a header with a back arrow. Only sections the phone app really has are listed.
@@ -1117,7 +1223,9 @@ function phoneRows() {
       ['extensions', 'Extensions', n + (n === 1 ? ' add-on is on' : ' add-ons are on'), 'add-on ad blocker tracker pop-up cookie dark pages unblock proxy cloudflare warp vpn'],
     ]],
     ['Advanced', [
+      ['notif', 'Notifications', 'In your phone’s settings', 'notification notifications alerts sound badge'],
       ['appearance', 'Appearance', 'Theme: ' + (s.theme || 'System') + ', text size ' + (s.page_zoom || 100) + '%', 'theme dark light mode text size zoom home button toolbar'],
+      ['sites', 'Site settings', 'Location, camera, microphone, cookies', 'site sites permission permissions location camera microphone cookies third-party desktop'],
       ['languages', 'Languages', langName((s.languages || ['en-US'])[0]) + ' · Google Translate ' + (s.use_translate ? 'on' : 'off'), 'language languages translate translation google spell check spelling preferred'],
       ['downloads', 'Downloads', 'Saved to the Downloads folder on this phone', 'download downloads files folder'],
       ['about', 'About RM Browser', U && U.version ? 'Version ' + U.version : 'Version and page engine', 'version update about engine webview'],
@@ -1128,8 +1236,9 @@ function phoneRows() {
 function pageSettingsPhone() {
   const sec = section();
   if (sec !== 'home') {
-    return `<div class="sp"><header class="sh"><button class="bk" data-a="shome" aria-label="Back to Settings">${PI.back}</button>` +
-      `<h1>${esc(sections().find(x => x[0] === sec)[1])}</h1></header><div class="sbody">${sectionBody(sec)}</div></div>`;
+    const inner = sec === 'sites' && subPath().length > 0;
+    return `<div class="sp"><header class="sh"><button class="bk" data-a="${inner ? 'sback' : 'shome'}" aria-label="${inner ? 'Back to Site settings' : 'Back to Settings'}">${PI.back}</button>` +
+      `<h1>${esc(inner ? subTitle() : sections().find(x => x[0] === sec)[1])}</h1></header><div class="sbody">${sectionBody(sec)}</div></div>`;
   }
   const words = (F.sq || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
   const groups = phoneRows()
@@ -1139,7 +1248,7 @@ function pageSettingsPhone() {
     `<form class="sbox flt" onsubmit="return false" role="search">${I.search}<input id="sq" data-keep="1" aria-label="Search settings" placeholder="Search settings" autocomplete="off" value="${esc(F.sq || '')}"></form>` +
     (groups.length
       ? groups.map(([g, rows]) => `<div class="gl">${g}</div><div class="srows">` +
-          rows.map(r => `<button class="srow" data-a="sec" data-s="${r[0]}"><b>${r[1]}</b><span>${esc(r[2])}</span></button>`).join('') + `</div>`).join('')
+          rows.map(r => `<button class="srow" data-a="${r[0] === 'notif' ? 'notif' : 'sec'}" data-s="${r[0]}"><b>${r[1]}</b><span>${esc(r[2])}</span></button>`).join('') + `</div>`).join('')
       : `<p class="note" style="margin:18px 16px">No settings match “${esc((F.sq || '').trim())}”.</p>`) +
     `</div>`;
 }
@@ -1240,6 +1349,13 @@ function act(a, d) {
     case 'about': post({ cmd: 'openUrl', text: 'about:' + d.p }); break;
     case 'fresh': post({ cmd: 'startFresh' }); break;
     case 'sec': F.pushed = true; location.hash = d.s; break;
+    case 'sv': goSub(d.v); break;
+    case 'sback': if (history.state && history.state.rmsub) history.back(); else location.replace('#sites'); break;
+    case 'notif': post({ cmd: 'notifSettings' }); break;
+    case 'appSettings': post({ cmd: 'appSettings' }); break;
+    case 'c3p': post({ cmd: 'setSetting', key: 'cookies_3p', value: d.v }); break;
+    case 'siteReset': post({ cmd: 'siteReset', site: d.h }); break;
+    case 'siteResetAll': post({ cmd: 'siteResetAll' }); break;
     case 'shome': if (F.pushed) { F.pushed = false; history.back(); } else location.replace('#home'); break;
     case 'tog': post({ cmd: 'setSetting', key: d.k, value: !S.settings[d.k] }); break;
     case 'lgOpen': F.lgPick = F.lgPick === d.w ? '' : d.w; F.lgq = ''; render(); { const el = $('#lgq'); if (el) el.focus(); } break;
@@ -1363,6 +1479,7 @@ document.addEventListener('change', e => {
   if (k === 'freq') post({ cmd: 'setFrequency', value: s.value });
   else if (k === 'tab_position') post({ cmd: 'setSetting', key: 'vertical_tabs', value: s.value === 'vertical' });
   else if (k === 'trTarget') post({ cmd: 'trTarget', code: s.value });
+  else if (k.startsWith('siteperm:')) post({ cmd: 'sitePerm', site: s.dataset.site, perm: k.slice(9), value: s.value });
   else post({ cmd: 'setSetting', key: k, value: s.value });
 });
 
@@ -1382,6 +1499,14 @@ document.addEventListener('submit', e => {
     const a = {};
     e.target.querySelectorAll('[data-adr]').forEach(i => { a[i.dataset.adr] = i.value; });
     post({ cmd: 'addrSave', id: F.adr ? F.adr.id || 0 : 0, a });
+    return;
+  }
+  if (e.target.id === 'siteform') {
+    e.preventDefault();
+    const h = siteFromInput($('#siteadd').value);
+    if (!h) { F.siteErr = true; render(); return; }
+    F.siteErr = false; F.siteadd = '';
+    goSub('site/' + encodeURIComponent(h));
     return;
   }
   if (e.target.id === 'xform') {

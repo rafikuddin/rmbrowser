@@ -114,6 +114,14 @@ final class Store {
         ensure(s, "block_popups", true);
         ensure(s, "hide_cookie_popups", false);
         ensure(s, "dark_pages", false);
+        // Site settings. Sites ask before they may use the location, camera or microphone. Third-party cookies are blocked,
+        // which is what Android's web view does when an app says nothing.
+        ensure(s, "perm_location", "ask");
+        ensure(s, "perm_camera", "ask");
+        ensure(s, "perm_microphone", "ask");
+        ensure(s, "cookies_3p", "block");
+        ensure(s, "desktop_default", false);
+        obj(s, "site_perms");
         // Sites where the add-ons are paused. The list ends up inside a script, so only plain host names are kept.
         JSONArray off = arr(s, "addon_off_sites");
         JSONArray cleaned = new JSONArray();
