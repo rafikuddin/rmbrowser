@@ -109,6 +109,11 @@ final class SuggestBar {
         list.removeAllViews();
     }
 
+    /** The box was tapped or focused: the recent searches are listed under it until something is typed. Private tabs list nothing. */
+    void showRecent() {
+        edited("", false);
+    }
+
     /**
      * The person changed the text. Shows the matches from the phone at once and asks the search engine for more when that is allowed.
      * Returns the whole text to put in the box when it can be completed ("jugantor.com" for "jugan"), else null.
@@ -120,7 +125,9 @@ final class SuggestBar {
         inlineOk = allowInline;
         final String q = typed.trim();
         if (q.isEmpty()) {
-            hide();
+            // an empty box lists the searches from before (nothing is asked from the engine)
+            net = new ArrayList<>();
+            render();
             return null;
         }
         // keep the engine's earlier answers that still fit, so the list does not flicker while typing
@@ -138,6 +145,10 @@ final class SuggestBar {
 
     private Suggest.Result build() {
         Store st = host.store();
+        if (typed.trim().isEmpty()) {
+            // a private tab neither lists nor keeps searches
+            return host.privateTab() ? new Suggest.Result(new ArrayList<Suggest.Row>(), null) : Suggest.recent(st.historyCopy());
+        }
         List<Suggest.Page> pages = Suggest.pages(st.bookmarksCopy(), st.historyCopy());
         return Suggest.build(typed, pages, net, inlineOk);
     }
@@ -184,11 +195,12 @@ final class SuggestBar {
         boolean site = row.kind == Suggest.SITE;
         line.setContentDescription(site
                 ? (row.title.isEmpty() ? row.text : row.title + ", " + row.text)
-                : "Search for " + row.text);
+                : (row.kind == Suggest.RECENT ? "Recent search " : "Search for ") + row.text);
         line.setOnClickListener(v -> host.go(row));
 
         ImageView icon = new ImageView(ctx);
-        icon.setImageResource(!site ? R.drawable.ic_search : row.bookmark ? R.drawable.ic_star : R.drawable.ic_public);
+        icon.setImageResource(row.kind == Suggest.RECENT ? R.drawable.ic_history
+                : !site ? R.drawable.ic_search : row.bookmark ? R.drawable.ic_star : R.drawable.ic_public);
         icon.setColorFilter(muted);
         line.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
 

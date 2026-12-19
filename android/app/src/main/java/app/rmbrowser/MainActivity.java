@@ -601,7 +601,7 @@ public class MainActivity extends Activity {
             @Override
             public void go(Suggest.Row row) {
                 // a suggested search is a search even when it looks like an address (such as "node.js")
-                String url = row.kind == Suggest.SEARCH ? Pages.searchUrl(row.go, store) : Pages.resolve(row.go, store);
+                String url = row.searches() ? Pages.searchUrl(row.go, store) : Pages.resolve(row.go, store);
                 urlBox.clearFocus();
                 hideKeyboard();
                 if (active != null && url != null) load(active, url);
@@ -674,6 +674,10 @@ public class MainActivity extends Activity {
             if (!hasFocus) {
                 suggest.hide();
                 if (active != null) urlBox.setText(Pages.display(active.url));
+            } else if (urlBox.hasWindowFocus() && urlBox.isInTouchMode()) {
+                // Like Chrome: the box lists the recent searches as soon as it is tapped. (Android may give the box focus by itself when
+                // the window opens or after focus is cleared, with nobody touching the screen; nothing is listed then.)
+                suggest.showRecent();
             }
         });
         suggest = new SuggestBar(this, makeSuggestHost(), new SuggestFetcher());
@@ -942,6 +946,21 @@ public class MainActivity extends Activity {
         boolean show = active != null && active.loading && active.progress < 100;
         progress.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
         if (show) progress.setProgress(active.progress);
+    }
+
+    /** Puts the cursor in the address bar, opens the keyboard and lists the recent searches. */
+    private void focusAddressBar() {
+        if (urlBox == null) return;
+        urlBox.requestFocus();
+        if (!urlBox.hasFocus()) return;
+        suggest.showRecent();
+        Runnable keyboard = () -> {
+            if (!urlBox.hasFocus()) return;
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(urlBox, 0);
+        };
+        urlBox.post(keyboard);
+        urlBox.postDelayed(keyboard, 150); // the page's own touch handling may still be finishing
     }
 
     private void hideKeyboard() {
@@ -2919,6 +2938,10 @@ public class MainActivity extends Activity {
                 if (url != null) load(t, url);
                 break;
             }
+            case "focusBar":
+                // the search box on the start page was tapped: typing goes in the address bar, like Chrome
+                if (t == active) focusAddressBar();
+                break;
             case "startFresh":
                 load(t, Pages.internal("newtab"));
                 break;

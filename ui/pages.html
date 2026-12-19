@@ -405,7 +405,7 @@ function pageNewtab() {
   const ph = 'Search ' + eng + ' or type a URL';
   return `<div class="pg"><div class="ntp">` +
     `<img class="logo big" src="/logo.png" alt="" width="96" height="96"><div class="brand-t">RM Browser</div>` +
-    `<form class="sbox pill" id="sf" role="search">${I.search}<input id="q" aria-label="${esc(ph)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false" value="${esc(F.q)}"></form>` +
+    `<form class="sbox pill" id="sf" role="search">${I.search}<input id="q" aria-label="${esc(ph)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false" value="${esc(F.q)}"${isAndroid() ? ' readonly inputmode="none"' : ''}></form>` +
     (tiles.length ? `<div class="tiles">${tiles.map(t =>
       `<button class="tile" data-a="go" data-u="${esc(t.url)}"><span class="fav" style="background:hsl(${hue(hostOf(t.url))} 42% 38%)">${esc(initial(t.title))}</span><span class="sub">${esc(t.title)}</span></button>`).join('')}</div>` : '') +
     `</div></div>`;
@@ -417,7 +417,7 @@ function pagePrivate() {
   const hat = '<svg class="privico" viewBox="0 0 24 24" aria-hidden="true" fill-rule="evenodd"><path d="M8,3h8l2,6h4v2H2V9h4z M3.9,17a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z M5.7,17a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z M12.9,17a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z M14.7,17a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z M11.1,16h1.8v1.6h-1.8z"/></svg>';
   return `<div class="pg"><div class="ntp priv">${hat}<h1 class="brand-t">You\u2019ve gone Incognito</h1>` +
     `<p class="lead">Pages you open in a private tab are not saved in your history, and their cookies and site data are cleared when you close the last private tab.</p>` +
-    `<form class="sbox pill" id="sf" role="search">${I.search}<input id="q" aria-label="${esc(ph)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false" value="${esc(F.q)}"></form>` +
+    `<form class="sbox pill" id="sf" role="search">${I.search}<input id="q" aria-label="${esc(ph)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false" value="${esc(F.q)}"${isAndroid() ? ' readonly inputmode="none"' : ''}></form>` +
     `<div class="privcols">` +
     `<div class="privcard"><b>RM Browser won\u2019t save</b><ul><li>Your browsing history</li><li>Cookies and site data, once you close all private tabs</li><li>A saved copy of these tabs for next time</li></ul></div>` +
     `<div class="privcard"><b>Still visible to</b><ul><li>The websites you visit</li><li>Your school, employer or internet provider</li><li>Anyone who can see your screen</li></ul></div>` +
@@ -1469,6 +1469,12 @@ function act(a, d) {
 }
 
 document.addEventListener('click', e => {
+  // On the phone the search box of the start page is only a door: typing happens in the address bar at the top, like Chrome.
+  if (isAndroid() && e.target.closest && e.target.closest('#sf')) {
+    const q = $('#q'); if (q) q.blur();
+    post({ cmd: 'focusBar' });
+    return;
+  }
   const b = e.target.closest('[data-a]');
   if (b && !b.disabled) act(b.dataset.a, b.dataset);
 });

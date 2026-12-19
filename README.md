@@ -557,8 +557,18 @@ Settings, **Languages** has the same three groups as on the computer: Preferred 
 
 ### On the phone (address bar suggestions)
 
-Typing in the address bar now shows a list under it, like Chrome's (`SuggestBar.java`; the list covers the page while the box has the
-keyboard). Nothing is shown until you change the text, so tapping the bar to copy the address still works as before.
+Typing in the address bar shows a list under it, like Chrome's (`SuggestBar.java`; the list covers the page while the box has the
+keyboard). Tapping the bar lists your recent searches (see below); the address stays selected, so copying it works as before.
+
+- **New tab page: the search box is a door.** On the phone the big search box on the new tab page (and the Incognito page) is read-only. Tapping it
+  (the box, its magnifier or its rounded ends) tells the app `focusBar`; the app puts the cursor in the address bar at the top, opens the keyboard and lists
+  your **recent searches** under it, as in Chrome (`MainActivity.focusAddressBar`, `pages.html`). On the computer versions the box stays a normal
+  box.
+- **Recent searches** (`Suggest.recentSearches`) are read from your history: the result pages of Google (any country, such as `google.com.bd`),
+  Bing, DuckDuckGo and Ecosia, newest first, the same words only once (capitals ignored), at most eight, a clock icon and an arrow at the end
+  of each row. Tapping a row searches for it with the engine chosen in Settings; the arrow puts the words in the box. The list is shown when the box
+  is tapped or emptied, and is replaced by the matches as soon as you type. **Private tabs list nothing** (they keep no history, so they have no
+  searches to list). Nothing is stored for this and nothing is sent anywhere. If you clear your history, the list is empty.
 
 - **Completion.** "jugan" becomes "jugantor.com" with "tor.com" selected, so the next key replaces it, Backspace removes it, and Go opens it.
   The site is the one visited most (a bookmarked site first). Once a slash is typed, the addresses of that site's pages are used. Nothing is
@@ -575,11 +585,12 @@ keyboard). Nothing is shown until you change the text, so tapping the bar to cop
   Matches from your bookmarks and history are shown whatever the switch says and never leave the phone.
 - **Settings, Search engine, Address bar, Show search suggestions** (on by default, as in Chrome) turns the engine's part off. It is not
   in the OneDrive backup and the switch is only on the phone.
-- Not done: favicons in the rows (a globe or a star is shown), a list when the box is empty, and suggestions on the computer versions.
-- Tested on a computer: the rules (`SuggestTest`, 98 checks), the engines' addresses and answers, including broken and hostile answers
-  (`SuggestSourceTest`, 59), the list and the waiting, late answers, private tabs and the switch against stand-ins for Android
-  (`SuggestBarTest`, 73), the Settings switch in Chromium at 320 to 600 px (`android-pw-test.js`), and 47 deliberate breakages of those
-  rules (`mutate7.py`, all caught).
+- Not done: favicons in the rows (a globe or a star is shown), Chrome's trending searches, hiding the home, reload and tab buttons while the box is open, and suggestions on the computer versions.
+- Tested on a computer: the rules, including which addresses count as searches (`SuggestTest`, 148 checks), the engines' addresses and answers, including broken and hostile answers
+  (`SuggestSourceTest`, 59), the list and the waiting, late answers, the recent searches, private tabs and the switch against stand-ins for Android
+  (`SuggestBarTest`, 97), the Settings switch in Chromium at 320 to 600 px (`android-pw-test.js`), the new tab page's door in Chromium on the phone and the
+  computer layouts (`pages-test.js`), and deliberate breakages of those rules (`mutate7.py` 47 and `mutate8.py` 22 for the code, `mutate-newtab.py` 6 for the page; all
+  caught except one that changes nothing: the `return` after the hand-over).
 
 ### On the phone (Notifications and Site settings)
 
@@ -1106,6 +1117,13 @@ shape depends on the `wry` / `tao` version:
   answers in the shape the code reads (`["text",["suggestion", ...]]`; read from their documentation and from other browsers' settings, never
   asked from here because the computer used for this work has no internet), and the look of the rows. If the build stops with
   "cannot find symbol", look at `Editable.append`, `EditText.setSelection(int, int)` and `TextView.getSelectionStart`.
+- **Phone: the new tab search box and recent searches** (new). **Never run on a phone.** What was never tried: that a tap on the read-only box reaches the
+  app and moves the cursor out of the web view (the web view may keep the focus, or take it back after the page's own touch handling; the app asks for
+  the keyboard twice, at once and 150 ms later, for that reason), that the keyboard really opens on this phone (HyperOS) and the list is not covered by it,
+  that the list is shown when the address bar is tapped directly (it needs the window to have focus and the phone to be in touch mode, so Android's own
+  focus at start-up lists nothing), that Back closes the list, and that the history of a real Google search holds the address with `q=` in it (Google
+  may rewrite its result address on this phone, then that search is not listed). If the build stops with "cannot find symbol", look at
+  `View.hasWindowFocus` and `View.isInTouchMode`.
 - **Phone: Notifications and Site settings** (new). **Never run on a phone and never built with the real Android toolchain.**
   The rules and the question flow were tested against stand-ins for Android (see "On the phone (Notifications and Site settings)").
   If the Android build stops with "cannot find symbol", look at `GeolocationPermissions.Callback`, `PermissionRequest`

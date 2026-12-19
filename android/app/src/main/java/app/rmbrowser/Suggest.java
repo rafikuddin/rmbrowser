@@ -21,10 +21,14 @@ import org.json.JSONObject;
 final class Suggest {
     private Suggest() {}
 
-    static final int SITE = 0, SEARCH = 1;
+    static final int SITE = 0, SEARCH = 1, RECENT = 2;
     /** How many rows of each kind are shown (a site that is typed or completed comes first and is extra). */
     static final int MAX_NAV = 3, MAX_NET = 4;
+    /** How many recent searches the empty address bar lists. */
+    static final int MAX_RECENT = 8;
     static final int MAX_TYPED = 100;
+    /** A search longer than this is not listed again (it was probably a pasted text). */
+    static final int MAX_RECENT_CHARS = 120;
 
     /** A page the person has been to or saved. */
     static final class Page {
@@ -58,6 +62,11 @@ final class Suggest {
             this.title = title == null ? "" : title;
             this.go = go;
             this.bookmark = bookmark;
+        }
+
+        /** True for a line that searches for words (typed, suggested by the engine or searched before), false for a site. */
+        boolean searches() {
+            return kind != SITE;
         }
     }
 
@@ -338,6 +347,78 @@ final class Suggest {
             }
         }
         return new Result(rows, inline);
+    }
+
+    // ------------------------------------------------------------ recent searches (the empty address bar)
+
+    /**
+     * What the person searched for before, newest first and without repeats, read from the addresses of the search result pages in the
+     * history (Google, Bing, DuckDuckGo and Ecosia). Nothing is stored for this: private tabs leave no history, so they leave no searches.
+     */
+    static List<String> recentSearches(JSONArray history, int max) {
+        List<String> out = new ArrayList<>();
+        if (history == null || max <= 0) return out;
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < history.length() && out.size() < max; i++) {
+            JSONObject h = history.optJSONObject(i);
+            if (h == null) continue;
+            String q = searchOf(h.optString("url", ""));
+            if (q != null && seen.add(q.toLowerCase(Locale.ROOT))) out.add(q);
+        }
+        return out;
+    }
+
+    /** The recent searches as the rows of the empty address bar (at most {@link #MAX_RECENT}). */
+    static Result recent(JSONArray history) {
+        List<Row> rows = new ArrayList<>();
+        for (String q : recentSearches(history, MAX_RECENT)) rows.add(new Row(RECENT, q, "", q, false));
+        return new Result(rows, null);
+    }
+
+    private static boolean googleHost(String h) {
+        if (!h.startsWith("google.")) return false;
+        String tld = h.substring(7);
+        // google.com, google.de, google.co.uk, google.com.bd
+        return tld.equals("com") || tld.matches("[a-z]{2}") || tld.matches("com?\\.[a-z]{2}");
+    }
+
+    /** The words searched for when this address is a search result page of one of the four engines, else null. */
+    static String searchOf(String url) {
+        String u = url == null ? "" : url.trim();
+        String l = u.toLowerCase(Locale.ROOT);
+        if (!(l.startsWith("https://") || l.startsWith("http://"))) return null;
+        String s = strip(u);
+        String host = hostOf(s).toLowerCase(Locale.ROOT);
+        int colon = host.indexOf(':');
+        if (colon >= 0) host = host.substring(0, colon);
+        String rest = s.substring(hostOf(s).length());
+        int qm = rest.indexOf('?');
+        if (qm < 0) return null;
+        String path = rest.substring(0, qm);
+        String query = rest.substring(qm + 1);
+        boolean ok;
+        if (googleHost(host)) ok = path.equals("/search");
+        else if (host.equals("bing.com") || host.equals("ecosia.org")) ok = path.equals("/search");
+        else if (host.equals("duckduckgo.com")) ok = path.isEmpty() || path.equals("/");
+        else ok = false;
+        if (!ok) return null;
+        for (String part : query.split("&")) {
+            if (!part.startsWith("q=")) continue;
+            String v;
+            try {
+                v = java.net.URLDecoder.decode(part.substring(2), "UTF-8");
+            } catch (Exception e) {
+                return null; // a broken %-escape
+            }
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < v.length(); i++) {
+                char c = v.charAt(i);
+                b.append(Character.isWhitespace(c) || Character.isISOControl(c) ? ' ' : c);
+            }
+            String q = b.toString().replaceAll(" +", " ").trim();
+            return q.isEmpty() || q.length() > MAX_RECENT_CHARS ? null : q;
+        }
+        return null;
     }
 
     // ------------------------------------------------------------ what may leave the phone
