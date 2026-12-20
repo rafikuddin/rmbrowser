@@ -976,7 +976,10 @@ libraries and nothing was run on a phone or an emulator.** The first GitHub buil
 to fail once or twice: open the red step of **Android (Rust)** and send the error text. What I am least sure of:
 - the `android_binding!` lines in `app.rs` (arguments and the `Rust` object name), taken from how Dioxus uses wry 0.55+ and tao
   0.35+: a wrong one shows as a build error or as "UnsatisfiedLinkError" in the emulator log;
-- the Kotlin files wry writes: the Gradle libraries I listed (`appcompat`, `core-ktx`, `webkit`, `material`) may be too few;
+- the Kotlin files wry writes: the Gradle libraries I listed were too few. The first GitHub build (21 December) built the Rust
+  library (Gradle packed `librm_phone.so`), so the `android_binding!` and wry/tao calls compiled, and then the Kotlin step
+  stopped on two things that were missing: the `BuildConfig` class (`buildFeatures { buildConfig true }` now) and
+  `ProcessLifecycleOwner` (`androidx.lifecycle:lifecycle-process` is now a dependency). Nothing after that step has run yet;
 - whether wry reports page-load and title events and the address of the sender on Android, and whether `evaluate_script` and
   `load_url` work from the event loop thread (the log of the emulator job shows "page finished ..." lines if they do);
 - `ndk_context` is not set up (tao 0.35 stopped doing it); nothing here uses a crate that needs it, but if the app stops at

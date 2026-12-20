@@ -64,6 +64,11 @@ android {
         jvmTarget = '17'
     }
 
+    // wry's Logger.kt reads BuildConfig.DEBUG. Android Gradle Plugin 8 no longer makes the BuildConfig class unless asked.
+    buildFeatures {
+        buildConfig true
+    }
+
     lint {
         checkReleaseBuilds false
         abortOnError false
@@ -76,4 +81,6 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'com.google.android.material:material:1.12.0'
+    // WryActivity watches the whole app going to the background through ProcessLifecycleOwner, which lives here
+    implementation 'androidx.lifecycle:lifecycle-process:2.8.7'
 }
