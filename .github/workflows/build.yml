@@ -4,6 +4,9 @@
 #
 # Windows, macOS and Linux build the Rust program in this repo.
 # Android builds the phone app in the android/ folder (Java, Gradle). It shows the same pages as the desktop program.
+# Android (Rust) builds the same phone app written in Rust (android-rust/): a program in Rust that fills one web view,
+# with the address bar, tabs and menu drawn into the pages. It is a first version with fewer features, so the Java app
+# stays until it can do everything; the two install side by side. A failure of this job does not stop the others.
 # iOS is not built: an iPhone app needs its own Swift project, and an iPhone only installs apps that are signed
 # with an Apple developer account.
 # None of these steps has been run on GitHub yet, so the first run may need a fix.
@@ -269,10 +272,149 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # ------------------------------------------------------------------ Android (Rust)
+  android-rust:
+    name: Android (Rust)
+    runs-on: ubuntu-latest
+    # a first version that has never run on GitHub: if a step needs a fix, the other builds still publish
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Rust and cargo-ndk
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          rustup target add --toolchain stable aarch64-linux-android x86_64-linux-android
+          cargo +stable install cargo-ndk --locked
+
+      # Only the downloaded crates are kept, not the build folder: wry writes its Kotlin files while it is built, and a
+      # build that is taken from the cache would not write them again.
+      - name: Cache crates
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: android-rust-${{ hashFiles('android-rust/rust/Cargo.toml') }}
+          restore-keys: android-rust-
+
+      - name: Cache Gradle
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-rust-gradle-${{ hashFiles('android-rust/**/*.gradle', 'android-rust/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: android-rust-gradle-
+
+      # What the app does with the messages of its pages, run here on the build computer (no phone needed).
+      - name: Test the app logic
+        continue-on-error: true
+        run: cargo +stable test --manifest-path android-rust/rust/Cargo.toml --lib
+
+      # The program (a library, librm_phone.so) for the phone, and the Kotlin files wry writes for it.
+      - name: Build the library
+        env:
+          WRY_ANDROID_PACKAGE: app.rmbrowser.phone
+          WRY_ANDROID_LIBRARY: rm_phone
+          WRY_ANDROID_KOTLIN_FILES_OUT_DIR: ${{ github.workspace }}/android-rust/app/src/main/kotlin/generated
+        run: |
+          set -euo pipefail
+          mkdir -p "$WRY_ANDROID_KOTLIN_FILES_OUT_DIR"
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          echo "NDK: $ANDROID_NDK_HOME"
+          cd android-rust/rust
+          # arm64-v8a is what phones have; x86_64 is for the test on an emulator below
+          cargo +stable ndk -t arm64-v8a -t x86_64 -o ../app/src/main/jniLibs build --release
+          cd ..
+          find app/src/main/jniLibs app/src/main/kotlin/generated -type f | sort
+
+      - name: Build the APK
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKM" ]; then
+            yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+            "$SDKM" "platforms;android-35" "build-tools;34.0.0" >/dev/null 2>&1 || true
+          fi
+          mkdir -p dist
+          NAME=RM-Browser-android-rust-test.apk
+          if [ -n "${KS_B64:-}" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export RM_KEYSTORE="$RUNNER_TEMP/release.jks" RM_KEYSTORE_PASSWORD="$KS_PASS" RM_KEY_ALIAS="$KS_ALIAS" RM_KEY_PASSWORD="$KS_KEY_PASS"
+            NAME=RM-Browser-android-rust.apk
+          fi
+          cd android-rust
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleRelease
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          test -n "$APK"
+          cp "$APK" "$GITHUB_WORKSPACE/dist/$NAME"
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dist-android-rust
+          path: dist/*
+          if-no-files-found: error
+
+  # Starts the Rust phone app on an emulator and looks at its log. This is the only place the app is run before a person
+  # opens it, so read the log (artifact "android-rust-smoke") when something does not work.
+  android-rust-smoke:
+    name: Android (Rust), start on an emulator
+    needs: [android-rust]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: dist-android-rust
+          path: dist
+
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: sh android-rust/smoke.sh dist
+
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() }}
+        with:
+          name: android-rust-smoke
+          path: |
+            smoke-log.txt
+            smoke.png
+          if-no-files-found: ignore
+
   # ------------------------------------------------------------------ Releases
   release:
     name: Publish
-    needs: [windows, linux, macos, android]
+    needs: [windows, linux, macos, android, android-rust]
     if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.publish) && (needs.windows.result == 'success' || needs.linux.result == 'success' || needs.macos.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
@@ -340,7 +482,7 @@ jobs:
           gh release create latest "${files[@]}" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease \
             --title "RM Browser, latest build" \
-            --notes "Automatic build ${RM_BUILD} of commit ${GITHUB_SHA::7}. Installed copies of RM Browser update themselves from this release. Windows, macOS and Linux files update themselves. The Android file (.apk) updates itself too if it was built with your own signing key (the first install is by hand: open it on the phone and allow installing from this source); the -test file uses a throw-away key and cannot update an installed copy. There is no iPhone version."
+            --notes "Automatic build ${RM_BUILD} of commit ${GITHUB_SHA::7}. Installed copies of RM Browser update themselves from this release. Windows, macOS and Linux files update themselves. The Android file (.apk) updates itself too if it was built with your own signing key (the first install is by hand: open it on the phone and allow installing from this source); the -test file uses a throw-away key and cannot update an installed copy. RM-Browser-android-rust.apk is the first version of the phone app written in Rust (it installs next to the other one and has fewer features). There is no iPhone version."
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="$GITHUB_REF_NAME"
             gh release delete "$TAG" --yes --repo "$GITHUB_REPOSITORY" || true
