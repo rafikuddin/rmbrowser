@@ -56,7 +56,8 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
 
 ## Android
 
-The phone app lives in `android/` (Java, Gradle, no Rust; see "Why the phone app is still Java" below). It is a separate program from the computer ones, but it shows
+The phone app lives in `android/` (Java, Gradle, no Rust; see "Why the phone app is still Java" below). A first version written
+in Rust is in `android-rust/` (see "Android in Rust" below); both are built, and they install side by side. It is a separate program from the computer ones, but it shows
 the same pages: `ui/pages.html` is built into the app, so the new tab page, settings, history, bookmarks and downloads look and
 work the same. The GitHub build makes `RM-Browser-android-test.apk` (or `RM-Browser-android.apk` if you set the signing key).
 
@@ -190,8 +191,9 @@ is tested on a computer. `TabGrid.java` draws the grid and `Thumbs.java` takes t
 supports one web view only: its Android `build_as_child` is the same as a normal web view and `set_bounds` does nothing, so
 the layout the computer versions use (a toolbar web view plus one web view per tab) cannot be built there. wry also always
 needs a small generated Kotlin layer (`WryActivity` and a `WebViewClient`) and `cargo-ndk` in the build. A Rust phone app would
-therefore be a different program: one web view, tabs kept as a list of addresses, the toolbar drawn on top of pages. That has
-not been built, and the Java app stays until you decide on it.
+therefore be a different program: one web view, tabs kept as a list of addresses, the toolbar drawn on top of pages. A first
+version of that is now in `android-rust/` (see "Android in Rust" below). It has far fewer features, so the Java app stays
+until the Rust one does everything it does.
 **Updating:** the app can update itself (see "Updating the phone app" below), but only when builds are signed with your own key.
 A build made without your own key is signed with a throw-away key, so a newer build cannot be installed over it.
 Remove the old app first. That deletes its bookmarks and history, so press **Back up now** in Settings, Backup and Sync
@@ -231,6 +233,72 @@ and run **Build, Build APK(s)**, or `./gradlew assembleRelease` inside `android/
 
 The pages talk to the app through `window.ipc.postMessage`, which exists only on `https://app.localhost` (Android
 `WebMessageListener`), so no website can send the app commands. The built-in pages are sent with a strict content security policy.
+
+## Android in Rust
+
+`android-rust/` is the phone app written in Rust, as asked ("make the Android version in Rust"). You chose **one web view** and
+to **replace the Java app**. It does not replace it yet: the first version cannot do much of what the Java app does, so the
+Java app is still built, and this one installs next to it (`app.rmbrowser.rust`, called "RM Browser (Rust)"). Once the Rust
+version has what you need, say so and the Java job and the `android/` folder can be removed.
+
+**How it is built**
+
+```
+android-rust/rust/src/rules.rs   addresses, search, and the list of tabs (standard library only, tested on its own)
+android-rust/rust/src/logic.rs   what happens for each message of a page or of the bar (no Android in it; tested)
+android-rust/rust/src/app.rs     the window, the web view, the event loop and the connection to wry (Android only)
+android-rust/ui/phone-bar.js     the address bar, tab list and menu, drawn into every page
+android-rust/app/                the Gradle project: manifest, theme, MainActivity.kt, icons
+android-rust/smoke.sh            starts the app on an emulator in the GitHub build and reads its log
+src/state.rs, proxy.rs, translate.rs   the desktop files, used as they are (saved data, languages)
+ui/pages.html                    the same new tab, settings, history and bookmarks pages as the other versions
+```
+
+wry shows **one** web view on Android. So there are no separate views for the toolbar and the tabs. Instead the bar is a small
+script (`phone-bar.js`) that wry puts into every page; it draws the bar at the top in a shadow tree and moves the page down
+52 px. A tab is an entry in a list in Rust (address, title); changing tab loads that address in the one web view. The Rust
+program is a library (`librm_phone.so`) built by `cargo-ndk`; wry writes a few Kotlin files while it is built
+(`WryActivity` and others, into `android-rust/app/src/main/kotlin/generated`, not kept in the repo) and `MainActivity.kt`
+only sets the folder where Rust saves its files.
+
+**What it has:** the address bar (typed address or search with your engine, HTTPS-only for typed addresses), the list of recent
+searches and site matches under the box, the tab list (new tab, switch, close, close all), bookmarks (add, remove, the
+Bookmarks page), history (written when a page has loaded, the History page, clear), the new tab page, the Settings page with
+Search engine, Appearance and Languages, and a menu (new tab, bookmark, share, bookmarks, history, downloads, settings, help).
+The same saved-data file shape as the computer version.
+
+**What it does not have yet** (the pages say "That is not in the Rust version of RM Browser yet." when you press such a button,
+and the switches for these show as off):
+- private tabs and tab groups; each tab loses its scroll position and form text when you switch to it (the web view loads the
+  address again); tab pictures in the tab list;
+- ad, tracker and pop-up blocking (the Extensions page), Unblock sites, page zoom, third-party cookie switch;
+- saved passwords, autofill, translating pages; downloads; website permissions and notifications; opening web links from other
+  apps (default browser); OneDrive backup and restore; self-updating; address suggestions from the search engine (it has recent
+  searches and your own history and bookmarks only); links that open a new window; text size and find in page.
+
+**Security.** `window.ipc` exists in every page, so a web page can send messages to the app. The app accepts commands from the
+browser's own pages only (the exact address `http://app.localhost` and what is below it), and from the bar's script only when
+the message carries a secret that is made new on each start and put into that script only. A web page cannot read it: the script
+holds it in a closure and answers through a function named from the first 16 of its 32 letters. A page could still find
+that function and call it (it can then only make the bar show a message), and a page can cover the bar with its own drawing,
+as with any in-page bar. The logic is tested for this: web pages and look-alike addresses such as
+`http://app.localhost.example.com/` get nothing (`web_pages_cannot_talk_to_the_browser`).
+
+**The build** (`Android (Rust)` in `build.yml`): it installs the Rust Android targets and `cargo-ndk`, runs the logic tests on the
+build computer, builds `librm_phone.so` for arm64 (phones) and x86_64 (the emulator), then builds the APK with Gradle and names it
+`RM-Browser-android-rust.apk` (your key) or `RM-Browser-android-rust-test.apk`. A second job starts the app on an emulator
+(Android 14) for 30 seconds and publishes its log and a screenshot as the artifact `android-rust-smoke`. Both jobs are allowed
+to fail without stopping the other builds from publishing.
+
+To build it yourself you need Rust with the two Android targets, `cargo install cargo-ndk`, and the Android NDK; then, from
+`android-rust/rust`, run with `WRY_ANDROID_PACKAGE=app.rmbrowser.phone WRY_ANDROID_LIBRARY=rm_phone` and
+`WRY_ANDROID_KOTLIN_FILES_OUT_DIR=<repo>/android-rust/app/src/main/kotlin/generated` set:
+`cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release`, then `./gradlew assembleRelease` in `android-rust/`.
+The package names must agree in four places: `WRY_ANDROID_PACKAGE`, `namespace` in `app/build.gradle`, the folder of
+`MainActivity.kt`, and the names in `android_binding!` in `app.rs` (`app_rmbrowser`, `phone`).
+
+**Why the app's target is Android 14 (`targetSdk 34`):** from 35 on, Android draws apps under the status bar, and this bar
+would be hidden there. Moving to 35 means leaving room for the system bars (`WindowInsets`) in the page.
 
 ## Build
 
@@ -363,6 +431,7 @@ ui/tabsearch.html  the "search tabs" list
 ui/menu.html     the menu popup
 ui/pages.html    new tab, settings (including Extensions), history, bookmarks, downloads, help, welcome
 ui/addons.js     the add-ons: runs at the start of every web page
+android-rust/    the phone app in Rust (see "Android in Rust")
 src/proxy.rs     Unblock sites: address checks, the Check button, restarting (standard library only)
 src/dialogs.rs   Downloads: the folder window (Change) and the Save As window, file name clean-up (standard library only)
 src/passwords.rs password manager rules: which sites hold logins, matching, cleaning, the vault file layout (standard library only)
@@ -466,6 +535,12 @@ RM Browser default") and **Autofill and passwords** (computers and the phone; se
   list. After you click, the filled value is in the page, as with any password manager.
 - On Linux the web view reports the address of the top page for messages from frames inside it, so a frame could send the
   same two harmless messages as if it were the page.
+
+- **A fix:** the check "is this one of the browser's own pages" used to test only that the address *begins with* the origin, so on
+  Windows a web page at `http://app.localhost.example.com/` (an address an attacker can own) was taken for one, and could
+  send commands such as revealing a saved password. It now requires the exact origin or a path, query or hash below it
+  (`is_on_origin` in `src/textutil.rs`, 16 checks), and the same helper is used by every place that decides it. On macOS
+  and Linux the origin is `app://localhost`, which a web page cannot open. The Android Java app already checked this exactly.
 
 ### On the phone (Autofill and passwords)
 
@@ -871,6 +946,7 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 ## Known limits
 
 - Not compiled or run yet (see below)
+- The Rust phone app (`android-rust/`) is a first version: see "Android in Rust" for what it lacks
 - Chrome options that are not here: font size and custom fonts, side panels, split view, tab groups, tab preview
   pictures and memory use on the hover card, and choosing a colour theme from a store
 - Updates are one channel (the newest build), with no "stable" and "beta" choice and no way to go back to an older build
@@ -889,6 +965,28 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 - Restoring merges bookmarks and history by address and replaces settings
 
 ## Unverified
+
+**Android in Rust (new):** this is the least tested part of the project. `rules.rs` (about 290 checks) and the page-side bar
+(`phone-bar.js`, 101 checks in a desktop browser at phone width, including the secret and look-alike-page cases) ran here.
+`logic.rs` (18 tests: who may send which message, tabs, history, bookmarks, settings, restart) ran here against stand-in
+versions of serde_json, chrono, dirs and rand, and I broke its rules on purpose and the tests caught it. `app.rs` was only
+type-checked against **stand-ins I wrote for tao and wry**, so it shows moves and borrows that do not work but **not**
+whether the real wry 0.56 and tao 0.37 have the calls I used. **The Rust of this app was never compiled with the real
+libraries and nothing was run on a phone or an emulator.** The first GitHub build is the first real compile, so expect it
+to fail once or twice: open the red step of **Android (Rust)** and send the error text. What I am least sure of:
+- the `android_binding!` lines in `app.rs` (arguments and the `Rust` object name), taken from how Dioxus uses wry 0.55+ and tao
+  0.35+: a wrong one shows as a build error or as "UnsatisfiedLinkError" in the emulator log;
+- the Kotlin files wry writes: the Gradle libraries I listed (`appcompat`, `core-ktx`, `webkit`, `material`) may be too few;
+- whether wry reports page-load and title events and the address of the sender on Android, and whether `evaluate_script` and
+  `load_url` work from the event loop thread (the log of the emulator job shows "page finished ..." lines if they do);
+- `ndk_context` is not set up (tao 0.35 stopped doing it); nothing here uses a crate that needs it, but if the app stops at
+  start with a message about it, that is the cause;
+- whether an initialization script runs at the start of every page on Android (the bar waits for the page, so a late start
+  only means it appears a moment later), whether the keyboard opens when you tap the new tab page's search box (the page asks
+  the bar to open its box by message, not directly from your tap), and the look of the bar on a real screen;
+- that the saved data goes to the app's folder (`XDG_DATA_HOME`, set in `MainActivity.kt` before the library starts).
+The emulator job answers some of these without a phone: it fails if the app does not start, crashes, or does not load the
+new tab page. It cannot see the bar or try a tap.
 
 **Android tab switcher (new):** the rules (99 checks: which tabs show for the Tabs and Private panes, the search, group headings and
 collapsing, the card size at different widths, the blank-picture test, the labels and the colour mixing; and 25 more checks on

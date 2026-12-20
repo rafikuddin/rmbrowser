@@ -42,3 +42,13 @@ pub fn sign_in_problem(error: Option<&str>, description: Option<&str>) -> Option
         }
     }
 }
+
+/// True when `url` is the address `origin` itself or a page on it (`origin`, `origin/...`, `origin?...`, `origin#...`).
+/// An address that only begins with the same letters is another site: `http://app.localhost.example.com/` and
+/// `http://app.localhost@example.com/` are not on `http://app.localhost`.
+pub fn is_on_origin(url: &str, origin: &str) -> bool {
+    match url.strip_prefix(origin) {
+        Some(rest) => rest.is_empty() || rest.starts_with(['/', '?', '#']),
+        None => false,
+    }
+}

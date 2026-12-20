@@ -5,3 +5,13 @@ android/local.properties
 android/**/build/
 android/**/*.jks
 android/**/*.keystore
+android-rust/.gradle/
+android-rust/local.properties
+android-rust/**/build/
+android-rust/**/*.jks
+android-rust/**/*.keystore
+android-rust/rust/target/
+android-rust/rust/Cargo.lock
+# made by the build (cargo-ndk and wry)
+android-rust/app/src/main/jniLibs/
+android-rust/app/src/main/kotlin/generated/

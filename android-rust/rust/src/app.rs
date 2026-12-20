@@ -1,0 +1,160 @@
+//! The Android side: the window, the web view and the event loop. What the pages and the bar mean is in `logic`.
+
+use crate::logic::{App, Host};
+use crate::rules;
+use crate::state::State;
+use std::{borrow::Cow, cell::RefCell, ffi::CString, os::raw::c_char, rc::Rc};
+use tao::{
+    event::Event,
+    event_loop::{ControlFlow, EventLoopBuilder},
+    window::WindowBuilder,
+};
+use wry::{
+    android_setup,
+    http::{Request, Response},
+    PageLoadEvent, WebView, WebViewBuilder,
+};
+
+/// The pages of the browser (new tab, settings, history, ...): the same file the other versions use.
+const PAGES_HTML: &str = include_str!("../../../ui/pages.html");
+const LOGO_PNG: &[u8] = include_bytes!("../../../assets/mark-256.png");
+/// The address bar, tab list and menu, drawn into every page. `__RM_TOKEN__` is replaced by the secret of this run.
+const BAR_JS: &str = include_str!("../../ui/phone-bar.js");
+
+/// What the web view tells the main thread.
+enum Ev {
+    /// A message from a page: the address of the page and the text.
+    Ipc(String, String),
+    /// A page started (true) or finished (false) loading: its address.
+    Page(bool, String),
+    /// The title of the page.
+    Title(String),
+}
+
+#[link(name = "log")]
+extern "C" {
+    fn __android_log_write(prio: i32, tag: *const c_char, text: *const c_char) -> i32;
+}
+
+/// A line in the phone's log (adb logcat -s RMBrowser). 4 is info, 6 is error.
+fn log(prio: i32, msg: &str) {
+    let tag = CString::new("RMBrowser").unwrap_or_default();
+    let text = CString::new(msg.replace('\0', " ")).unwrap_or_default();
+    unsafe {
+        __android_log_write(prio, tag.as_ptr(), text.as_ptr());
+    }
+}
+
+fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let (kind, body): (&str, &'static [u8]) = match req.uri().path() {
+        "/logo.png" => ("image/png", LOGO_PNG),
+        // newtab, settings, history, bookmarks, ...
+        _ => ("text/html; charset=utf-8", PAGES_HTML.as_bytes()),
+    };
+    Response::builder().header("Content-Type", kind).body(Cow::Borrowed(body)).unwrap()
+}
+
+/// The web view, as the logic reaches it. It is put in the cell once it exists.
+struct WebHost {
+    view: Rc<RefCell<Option<WebView>>>,
+}
+
+impl Host for WebHost {
+    fn eval(&self, js: &str) {
+        if let Some(v) = self.view.borrow().as_ref() {
+            if let Err(e) = v.evaluate_script(js) {
+                log(6, &format!("evaluate_script failed: {e}"));
+            }
+        }
+    }
+
+    fn load(&self, url: &str) {
+        if let Some(v) = self.view.borrow().as_ref() {
+            if let Err(e) = v.load_url(url) {
+                log(6, &format!("load_url failed: {e}"));
+            }
+        }
+    }
+}
+
+fn run() {
+    std::panic::set_hook(Box::new(|info| log(6, &format!("panic: {info}"))));
+    log(4, "starting");
+
+    let state = State::load().0;
+    // The secret of this run: the bar's script has it, web pages do not (see logic::App::on_ipc).
+    let token = format!("{:032x}", rand::random::<u128>());
+
+    let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let window = WindowBuilder::new().with_title("RM Browser").build(&event_loop).expect("could not create the window");
+
+    let cell: Rc<RefCell<Option<WebView>>> = Rc::new(RefCell::new(None));
+    let mut app = App::new(WebHost { view: cell.clone() }, state, &token);
+    let start = app.start_url();
+
+    let bar_js = BAR_JS.replace("__RM_TOKEN__", &token);
+    let (p_ipc, p_page, p_title) = (proxy.clone(), proxy.clone(), proxy.clone());
+    let webview = WebViewBuilder::new()
+        .with_url(start)
+        .with_custom_protocol("app".into(), |_, req| serve(&req))
+        .with_initialization_script(bar_js.as_str())
+        .with_ipc_handler(move |req: Request<String>| {
+            let from = req.uri().to_string();
+            let _ = p_ipc.send_event(Ev::Ipc(from, req.into_body()));
+        })
+        .with_document_title_changed_handler(move |t| {
+            let _ = p_title.send_event(Ev::Title(t));
+        })
+        .with_on_page_load_handler(move |event: PageLoadEvent, url: String| {
+            let _ = p_page.send_event(Ev::Page(matches!(event, PageLoadEvent::Started), url));
+        })
+        .build(&window)
+        .expect("could not create the web view");
+    *cell.borrow_mut() = Some(webview);
+    log(4, "web view created");
+
+    let keep = window;
+    event_loop.run(move |event, _, control_flow| {
+        let _ = &keep;
+        *control_flow = ControlFlow::Wait;
+        if let Event::UserEvent(ev) = event {
+            match ev {
+                Ev::Ipc(from, body) => app.on_ipc(&from, &body),
+                Ev::Page(started, url) => {
+                    // only the browser's own pages are written to the log, never the addresses of web pages
+                    if rules::is_internal(&url) {
+                        log(4, &format!("page {} {url}", if started { "started" } else { "finished" }));
+                    }
+                    app.on_page_load(started, &url)
+                }
+                Ev::Title(t) => app.on_title(&t),
+            }
+        }
+    });
+}
+
+/// Runs `f`; a panic ends the program (it cannot go on through the Java code that called it).
+fn stop_unwind<F: FnOnce() -> T, T>(f: F) -> T {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(t) => t,
+        Err(_) => {
+            log(6, "the program stopped after a panic");
+            std::process::abort()
+        }
+    }
+}
+
+fn root() {
+    stop_unwind(run);
+}
+
+/// Never called: the lines inside make the functions that the Kotlin code of wry calls (Java_app_rmbrowser_phone_Rust_...).
+/// The names must match the package of the Kotlin files (WRY_ANDROID_PACKAGE) and the library name (WRY_ANDROID_LIBRARY).
+#[no_mangle]
+#[inline(never)]
+pub extern "C" fn start_app() {
+    // The third name is the Kotlin object that wry 0.55 and later generate ("Rust"), not the activity.
+    tao::android_binding!(app_rmbrowser, phone, Rust, android_setup, root, tao);
+    wry::android_binding!(app_rmbrowser, phone, wry);
+}

@@ -310,15 +310,17 @@ fn internal(page: &str) -> String {
     format!("{}/{}", origin(), page)
 }
 
+/// True for the browser's own pages. The address must be exactly the origin or below it: a web address that only
+/// begins like it (http://app.localhost.example.com/ on Windows) is a web page, and web pages may not give commands.
 fn is_internal(url: &str) -> bool {
-    url.starts_with(origin())
+    crate::textutil::is_on_origin(url, origin())
 }
 
 /// What the address bar shows: about:settings instead of the real app:// address.
 fn display(url: &str) -> String {
     match url.strip_prefix(origin()) {
-        Some(p) => format!("about:{}", p.trim_start_matches('/')),
-        None => url.to_string(),
+        Some(p) if is_internal(url) => format!("about:{}", p.trim_start_matches('/')),
+        _ => url.to_string(),
     }
 }
 
@@ -458,7 +460,7 @@ impl Browser {
                 .with_custom_protocol("app".into(), |_, req| serve(&req))
                 .with_initialization_script(KEY_JS)
                 .with_ipc_handler(move |req: Request<String>| {
-                    if req.uri().to_string().starts_with(origin()) {
+                    if is_internal(&req.uri().to_string()) {
                         let _ = p.send_event(UserEvent::Ipc { from: Source::Chrome, msg: req.into_body() });
                     }
                 }),
@@ -706,7 +708,7 @@ impl Browser {
             .with_url(url)
             .with_custom_protocol("app".into(), |_, req| serve(&req))
             .with_ipc_handler(move |req: Request<String>| {
-                if req.uri().to_string().starts_with(origin()) {
+                if is_internal(&req.uri().to_string()) {
                     let _ = p.send_event(UserEvent::Ipc { from: Source::Menu, msg: req.into_body() });
                 }
             });
@@ -846,7 +848,7 @@ impl Browser {
             .with_custom_protocol("app".into(), |_, req| serve(&req))
             // Only the browser's own pages may send commands.
             .with_ipc_handler(move |req: Request<String>| {
-                if req.uri().to_string().starts_with(origin()) {
+                if is_internal(&req.uri().to_string()) {
                     let _ = p_ipc.send_event(UserEvent::Ipc { from: Source::Page(id), msg: req.into_body() });
                 } else {
                     match req.body().as_str() {
@@ -2300,7 +2302,7 @@ impl Browser {
             .with_url(url)
             .with_custom_protocol("app".into(), |_, req| serve(&req))
             .with_ipc_handler(move |req: Request<String>| {
-                if req.uri().to_string().starts_with(origin()) {
+                if is_internal(&req.uri().to_string()) {
                     let _ = p.send_event(UserEvent::Ipc { from: Source::Menu, msg: req.into_body() });
                 }
             })
