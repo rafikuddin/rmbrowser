@@ -16,6 +16,9 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
 ## What is in it
 
 - Tabs, private tabs, address bar (URL, domain or search), back, forward, reload
+- **Address bar suggestions** (computers) like Chrome's: type and a list opens under the bar with the sites you have been to, the line that searches
+  for what you typed and your search engine's own suggestions; the rest of a site's name is filled in and selected; arrow keys, Enter and Esc work as
+  in Chrome. See "On the computer (address bar suggestions)".
 - Star to bookmark, bookmarks bar, history, downloads list
 - Menu with zoom and print
 - **Updates itself** like Edge: checks GitHub in the background, downloads the new build, then shows
@@ -453,11 +456,13 @@ src/dialogs.rs   Downloads: the folder window (Change) and the Save As window, f
 src/passwords.rs password manager rules: which sites hold logins, matching, cleaning, the vault file layout (standard library only)
 src/vault.rs     the encrypted file of passwords and addresses, and its key in the system keychain
 src/defaultbrowser.rs  Default browser: ask the system, take you to where it is set (standard library only)
+src/suggest.rs   address bar suggestions: what matches, the completion, recent searches, what may be sent, the engines' addresses and answers (standard library only)
 src/translate.rs languages: the list, preferred-language rules, when to offer, the Google Translate requests and answers, the
                  state of a tab (standard library only, so it is tested on its own)
 ui/lang.js       runs in every tab: navigator.language(s), spell check off, looks at the page language for the translate offer
 ui/pagetr.js     runs in every tab: translates the text of the page in place when the browser asks (and puts it back)
 ui/autofill.js   runs in every tab: finds login and address fields, reports a sent login, fills when the browser asks
+ui/omnibox.html  the list under the address bar (suggestions while typing)
 ui/pwpopup.html  the browser's own list of suggestions, its "Save password?" box and its translate box (like Chrome's)
 ui/blocklist.txt the list of ad and tracker hosts (shared with the Android app)
 assets/          logo files (see below)
@@ -646,6 +651,33 @@ Settings, **Languages** has the same three groups as on the computer: Preferred 
   translate <language>", and a close button). "Always" translates by itself, not in private tabs. The translating is the
   menu's **Translate…** (`PageTranslator.java`). The lists are the ones on the Languages page.
 
+### On the computer (address bar suggestions)
+
+Windows, macOS and Linux have the same list as the phone app, with the same rules (`src/suggest.rs` is a port of `Suggest.java` and
+`SuggestSource.java`; the tests were ported too). The list is not part of the toolbar, which is only a bar high: it is a small web view of its own
+(`ui/omnibox.html`) that opens right under the address field and sits on top of the page, like the list of saved logins. It does not take the keyboard, so you
+keep typing in the bar. The toolbar (`ui/chrome.html`) only reports what is typed and which key was pressed; `src/browser.rs` makes the lines, keeps which one is
+picked and puts text in the box (`on_omni`, `omni_move`, `omni_escape`, `on_suggest`).
+
+- **Typing.** "you" becomes "youtube.com" with "tube.com" selected; the next key replaces it, Backspace removes it, Enter opens it. Nothing is completed after
+  Backspace or Delete, when the caret is not at the end, while an input method is composing, or for text with a space.
+- **Lines, in this order:** the site you typed or the completed one (with its title), up to three matching pages from your bookmarks and history, the line that searches for what you
+  typed ("you – Google Search": the engine of Settings is named), then up to four suggestions from the engine, the part you did not type in bold. A site line shows the title and the address in
+  the accent colour; a bookmark has a star, a search a magnifier. **Chrome's extra "entity" lines** (such as "YouTube – Video sharing company") and pictures of sites are not there.
+- **Keys.** Down and Up go through the lines (and round: Down on the last line goes back to what you typed) and put each line's text in the box. Enter opens the
+  line that is picked: a search line always searches (so "node.js" is a search, not the site), a site line opens that page. Esc closes the list and puts back what you
+  typed; a second Esc puts back the page's address. Tab, a press anywhere else in the window, or the window losing focus closes it. A click on a line opens it.
+- **Empty box.** Clicking the address bar on the new tab page (or emptying the box) lists your recent searches, read from the history like on the phone.
+- **What is sent, and when.** Same as the phone: only to the engine chosen in Settings, Search engine (Google `suggestqueries.google.com`, DuckDuckGo `ac.duckduckgo.com`,
+  Bing `api.bing.com`, Ecosia `ac.ecosia.org`), 150 ms after the last key, over https only, no cookies, no redirects, 3 seconds at most, at most 64 KB, and an answer for older text
+  is thrown away. **Nothing is sent** from a private tab, for anything that looks like a web address, for `about:`, `javascript:`, `file:` and similar text, for text
+  with `@`, for text over 100 characters or with 12 or more digits. The sites from your bookmarks and history are listed whatever the switch says and never leave the computer.
+  **Settings, Search engine, Address bar, Show search suggestions** (on by default, as in Chrome) turns the engine's part off. The request does not go through the
+  Unblock sites proxy: if your network blocks the engine, there are simply no engine suggestions.
+- Tested here: the rules (`suggest-test.rs`, 205 checks: all of the phone's `SuggestTest` and `SuggestSourceTest` cases plus the JSON reader), the list code of
+  `browser.rs` compiled and run against stand-ins for wry, tao and serde_json (`omni-harness/run.sh`, 80 checks: typing, completion, arrows, Enter, Esc, clicks, other boxes open, late answers,
+  private tabs, switch off, nothing sent for addresses), the toolbar's address field and the list page in Chromium (`omnibox-test.js`), and the Settings page (`pages-test.js`).
+
 ### On the phone (address bar suggestions)
 
 Typing in the address bar shows a list under it, like Chrome's (`SuggestBar.java`; the list covers the page while the box has the
@@ -675,8 +707,8 @@ keyboard). Tapping the bar lists your recent searches (see below); the address s
   `/`, a scheme), for `about:`, `javascript:`, `file:` and similar text, for text with `@`, for text over 100 characters, or for text with 12 or more digits.
   Matches from your bookmarks and history are shown whatever the switch says and never leave the phone.
 - **Settings, Search engine, Address bar, Show search suggestions** (on by default, as in Chrome) turns the engine's part off. It is not
-  in the OneDrive backup and the switch is only on the phone.
-- Not done: favicons in the rows (a globe or a star is shown), Chrome's trending searches, hiding the home, reload and tab buttons while the box is open, and suggestions on the computer versions.
+  in the OneDrive backup of the phone app (on the computer the same switch is part of the settings that are backed up).
+- Not done: favicons in the rows (a globe or a star is shown), Chrome's trending searches, and hiding the home, reload and tab buttons while the box is open.
 - Tested on a computer: the rules, including which addresses count as searches (`SuggestTest`, 148 checks), the engines' addresses and answers, including broken and hostile answers
   (`SuggestSourceTest`, 59), the list and the waiting, late answers, the recent searches, private tabs and the switch against stand-ins for Android
   (`SuggestBarTest`, 97), the Settings switch in Chromium at 320 to 600 px (`android-pw-test.js`), the new tab page's door in Chromium on the phone and the
@@ -1230,6 +1262,13 @@ shape depends on the `wry` / `tao` version:
   nothing written as HTML, order and batch sizes, duplicates, very long text, text that appears later, show original,
   failing, skipping, shadow roots, odd text, a page of 9,000 pieces in 150 ms), the box (every state, the menu, the list, keyboard
   and focus, 300 pixels wide), the address-bar button and the settings page.
+- **Computers: address bar suggestions** (new). **Never run on Windows, macOS or Linux, and `browser.rs` was never built with the real `wry`, `tao` and `ureq`
+  crates in this work** (the GitHub build does that). The rules and the list code were tested against stand-ins (see "On the computer (address bar suggestions)"). What was never tried:
+  that the list's web view really leaves the keyboard in the address bar on each system (it is made with `with_focused(false)` like the list of saved logins; if a system gives it the focus
+  anyway, typing stops after the first letter; the one place to look is `omni_show`), that it opens under the field in the right place with the system's display scaling, with tabs on the side and without a title bar,
+  that it appears fast enough on Windows (a web view is made when the first letter is typed), that clicking a line works while the toolbar holds the keyboard, that each of the four engines answers in the shape
+  the code reads (never asked from here: the computer used for this work has no internet), and the look in the dark theme and with Windows high contrast. If the build stops with a message about
+  `ureq`, look at `suggest_get` in `src/browser.rs` (`AgentBuilder::redirects`, `Response::into_reader`).
 - **Phone: address bar suggestions** (new). **Never run on a phone and never built with the real Android toolchain.** What was never tried:
   that the completion works with Gboard (the app adds the rest of the name to the box and selects it from inside the text watcher; a
   keyboard that is composing a word may place the cursor or the next letter differently), that the list sits correctly under the bar

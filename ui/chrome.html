@@ -195,15 +195,70 @@ document.addEventListener('mouseover', e => {
 document.addEventListener('mouseout', e => { if (!e.relatedTarget || !e.relatedTarget.closest || !e.relatedTarget.closest('.tab')) hideCard(); });
 
 // Any press in the toolbar closes an open menu (the menu is a separate view, so it cannot tell by itself).
-document.addEventListener('pointerdown', () => { hideCard(); post({ cmd: 'dismiss' }); }, true);
+// A press in the address field keeps the list of suggestions open (it is its own view, see omnibox.html).
+document.addEventListener('pointerdown', e => {
+  hideCard();
+  const inField = e.target && e.target.closest && e.target.closest('#addr');
+  post(inField ? { cmd: 'dismiss', keep: 'omni' } : { cmd: 'dismiss' });
+}, true);
 document.addEventListener('click', e => {
   const c = e.target.closest('[data-c]'); if (c) return post({ cmd: c.dataset.c });
   const x = e.target.closest('[data-close]'); if (x) return post({ cmd: 'close', id: +x.dataset.close });
   const t = e.target.closest('[data-sel]'); if (t) return post({ cmd: 'select', id: +t.dataset.sel });
   const g = e.target.closest('[data-go]'); if (g) post({ cmd: 'go', text: g.dataset.go });
 });
-$('#form').addEventListener('submit', e => { e.preventDefault(); post({ cmd: 'go', text: $('#addr').value }); $('#addr').blur(); });
-$('#addr').addEventListener('focus', e => e.target.select());
+$('#form').addEventListener('submit', e => { e.preventDefault(); post({ cmd: 'go', text: $('#addr').value, pick: moved }); moved = false; $('#addr').blur(); });
+$('#addr').addEventListener('focus', e => { e.target.select(); if (!e.target.value) ask(true); });
+
+// ---- the list of suggestions under the address field
+// Rust makes the list (history, bookmarks, the search engine) and keeps which line is picked; this page only reports what
+// is typed and which key was pressed, and puts text in the box when Rust says so.
+let moved = false;   // an arrow key put a line of the list in the box
+const addr = $('#addr');
+const pageUrl = () => { const a = (window.__tabs || []).find(t => t.active); return !a || a.url === 'about:newtab' ? '' : a.url; };
+function where() { const r = $('#form').getBoundingClientRect(); return { x: r.left, y: r.bottom, w: r.width }; }
+// del: no completion is added (the text was deleted, or is being composed); end: the caret is at the end of the text
+function ask(del) {
+  const end = addr.selectionStart === addr.value.length && addr.selectionEnd === addr.value.length;
+  post({ cmd: 'omni', text: addr.value, del: !!del, end, ...where() });
+}
+addr.addEventListener('input', e => {
+  moved = false;
+  ask((e.inputType || '').startsWith('delete') || e.isComposing);
+});
+addr.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    post({ cmd: 'omniMove', dir: e.key === 'ArrowDown' ? 1 : -1, text: addr.value, ...where() });
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    post({ cmd: 'omniEsc' });
+  } else if (e.key === 'Tab') {
+    post({ cmd: 'dismiss' });
+  }
+});
+// The completion: what is in the box is still what was typed, so the rest of the address is added and selected.
+window.__inline = (typed, full) => {
+  if (document.activeElement !== addr || addr.value !== typed || !full.startsWith(typed)) return;
+  addr.value = full;
+  addr.setSelectionRange(typed.length, full.length);
+};
+// An arrow key picked a line: its text goes in the box (from is where the selected, completed part starts).
+window.__omniText = (text, from) => {
+  moved = true;
+  addr.value = text;
+  if (typeof from === 'number' && from < text.length) addr.setSelectionRange(from, text.length);
+  else addr.setSelectionRange(text.length, text.length);
+};
+// A line was clicked: the page opens, so the box lets go.
+window.__omniDone = () => { moved = false; addr.blur(); };
+// Esc: the list is closed. typed is what was typed, or null when there was no list (then the page's address comes back).
+window.__omniClosed = typed => {
+  moved = false;
+  if (typed === null) { addr.value = pageUrl(); addr.blur(); }
+  else { addr.value = typed; addr.setSelectionRange(typed.length, typed.length); }
+};
 // No title bar: drag the empty part of the strip or bar to move the window (a double press maximizes or restores it),
 // and the thin frame round the window to resize it.
 document.addEventListener('mousedown', e => {

@@ -30,7 +30,7 @@ const AUTH_HOSTS: [&str; 4] =
     ["login.microsoftonline.com", "login.live.com", "account.live.com", "login.microsoft.com"];
 
 /// Settings that this version does not do anything with yet. They are not saved, and the pages show them switched off.
-const NOT_YET: [&str; 7] = [
+const NOT_YET: [&str; 8] = [
     "use_translate",
     "offer_save_passwords",
     "autofill_passwords",
@@ -38,6 +38,7 @@ const NOT_YET: [&str; 7] = [
     "ask_download_location",
     "show_downloads_done",
     "cookies_3p",
+    "suggest_search",
 ];
 
 const NOT_YET_MSG: &str = "That is not in the Rust version of RM Browser yet.";
@@ -436,6 +437,7 @@ impl<H: Host> App<H> {
         {
             let s = &mut st.settings;
             s.use_translate = false;
+            s.suggest_search = false;
             s.offer_save_passwords = false;
             s.autofill_passwords = false;
             s.autofill_addresses = false;
@@ -852,6 +854,10 @@ mod tests {
         let shown = app.state_json();
         assert!(shown.ends_with("}}"));
         assert!(shown.contains("use_translate\":false") || shown.contains("use_translate: false"));
+        // the list of search suggestions is not in this app yet either, whatever the saved setting says
+        app.state.settings.suggest_search = true;
+        let shown = app.state_json();
+        assert!(shown.contains("suggest_search\":false") || shown.contains("suggest_search: false"));
         // what is done is shown as it is
         app.state.settings.block_ads = false;
         let shown = app.state_json();
@@ -878,12 +884,21 @@ mod tests {
         app.on_ipc(WEB, &bar("go", ",\"text\":\"cats\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "https://www.bing.com/search?q=cats");
         // not done yet: not saved, and the person is told
-        for key in ["use_translate", "offer_save_passwords", "autofill_passwords", "cookies_3p", "show_downloads_done"]
-        {
+        for key in [
+            "use_translate",
+            "offer_save_passwords",
+            "autofill_passwords",
+            "cookies_3p",
+            "show_downloads_done",
+            "suggest_search",
+        ] {
             let before = app.state.settings.use_translate;
             app.on_ipc(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{key}\",\"value\":false}}"));
             assert_eq!(app.state.settings.use_translate, before, "{key}");
         }
+        app.state.settings.suggest_search = true;
+        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"suggest_search\",\"value\":false}");
+        assert!(app.state.settings.suggest_search, "the suggestions switch is not saved by the Rust phone app yet");
         app.state.settings.use_translate = true;
         app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"use_translate\",\"value\":false}");
         assert!(app.state.settings.use_translate);

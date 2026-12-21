@@ -6,7 +6,7 @@ use crate::{
     oauth::{self, Provider},
     passwords, proxy,
     state::{now_human, now_iso, DownloadItem, Settings, State},
-    translate,
+    suggest, translate,
     update::{self, Status},
     vault, UserEvent,
 };
@@ -14,7 +14,10 @@ use serde_json::{json, Value};
 use std::{
     borrow::Cow,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use tao::{
@@ -40,6 +43,8 @@ const LANG_JS: &str = include_str!("../ui/lang.js");
 const PAGETR_JS: &str = include_str!("../ui/pagetr.js");
 /// The browser's own list of suggestions and its "save this password?" box (drawn outside the page).
 const PWPOPUP_HTML: &str = include_str!("../ui/pwpopup.html");
+/// The list of suggestions under the address bar (drawn outside the toolbar, which is only a bar high).
+const OMNIBOX_HTML: &str = include_str!("../ui/omnibox.html");
 
 /// The sign-in pages of Microsoft. The add-ons never run on them: an ad, tracker or pop-up blocker, a cookie-banner
 /// hider or dark colours must not be able to break a sign-in or hide its consent screen.
@@ -80,6 +85,8 @@ enum MenuKind {
     SavePw,
     /// "Translate this page?" at the top right.
     Translate,
+    /// The list of suggestions under the address bar while something is typed in it.
+    Omni,
 }
 
 /// A login the person typed on a page, waiting for the answer to "save this password?".
@@ -213,6 +220,32 @@ fn google_get(url: &str) -> Result<String, String> {
     }
 }
 
+/// Asks a search engine for suggestions. Only the addresses suggest::allowed lets through, no redirects, no cookies, a few
+/// seconds at most and at most 64 KB of answer. Any failure is an error, which the list shows as "no suggestions".
+fn suggest_get(url: &str) -> Result<String, String> {
+    use std::io::Read;
+    const MAX_BYTES: u64 = 64 * 1024;
+    if !suggest::allowed(url) {
+        return Err("not a suggestion address".to_string());
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(3))
+        .timeout(Duration::from_secs(3))
+        .redirects(0)
+        .user_agent("Mozilla/5.0 (compatible; RMBrowser)")
+        .build();
+    let r = agent.get(url).set("Accept", "application/json,*/*").call().map_err(|_| "no answer".to_string())?;
+    if r.status() != 200 {
+        return Err("no suggestions".to_string());
+    }
+    let mut body = Vec::new();
+    r.into_reader().take(MAX_BYTES + 1).read_to_end(&mut body).map_err(|_| "unreadable answer".to_string())?;
+    if body.len() as u64 > MAX_BYTES {
+        return Err("too much".to_string());
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
 /// The folder downloads go to: the chosen one if it can be used, otherwise the system Downloads folder.
 fn download_folder(custom: &str) -> PathBuf {
     if !custom.is_empty() {
@@ -330,6 +363,7 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/menu" => ("text/html; charset=utf-8", MENU_HTML.as_bytes()),
         "/tabsearch" => ("text/html; charset=utf-8", TABSEARCH_HTML.as_bytes()),
         "/pwpopup" => ("text/html; charset=utf-8", PWPOPUP_HTML.as_bytes()),
+        "/omnibox" => ("text/html; charset=utf-8", OMNIBOX_HTML.as_bytes()),
         "/logo.png" => ("image/png", LOGO_PNG),
         // newtab, settings, history, bookmarks, downloads, help, welcome
         _ => ("text/html; charset=utf-8", PAGES_HTML.as_bytes()),
@@ -339,6 +373,32 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect { position: LogicalPosition::new(x, y).into(), size: LogicalSize::new(w.max(1.0), h.max(1.0)).into() }
+}
+
+/// How tall one line of the list under the address bar is, and what is added for its border and padding.
+/// Must match ui/omnibox.html.
+const OMNI_ROW: f64 = 36.0;
+const OMNI_PAD: f64 = 10.0;
+
+/// The list under the address bar: what was typed, the lines for it, and which one is picked with the arrow keys.
+#[derive(Default)]
+struct Omni {
+    /// What the person typed (not what an arrow key put in the box).
+    typed: String,
+    /// The typed text with the completion added, when there is one.
+    inline: Option<String>,
+    /// Whether the last change was typing at the end of the text, which is when a completion is added.
+    inline_ok: bool,
+    rows: Vec<suggest::Row>,
+    /// The picked line, if any. A typed text starts on its first line (the one Enter opens); an empty box on none.
+    sel: Option<usize>,
+    /// What the search engine suggested (kept while newer suggestions are on the way).
+    net: Vec<String>,
+    /// Left side, bottom and width of the address field in the toolbar view, which starts at the corner of the window.
+    at: (f64, f64, f64),
+    /// Goes up with every change of the text and when the list closes: an answer of the engine is used only when it
+    /// carries the latest number.
+    seq: Arc<AtomicU64>,
 }
 
 struct Tab {
@@ -363,6 +423,7 @@ pub struct Browser {
     /// Only exists while the menu (or the tab search list) is open (see open_popup).
     menu: Option<WebView>,
     menu_kind: MenuKind,
+    omni: Omni,
     /// Tabs, most recently used first.
     recent: Vec<u32>,
     window: Window,
@@ -482,6 +543,7 @@ impl Browser {
             chrome,
             menu: None,
             menu_kind: MenuKind::Main,
+            omni: Omni::default(),
             recent: vec![],
             window,
             surface,
@@ -637,6 +699,11 @@ impl Browser {
                 let mw = 360.0_f64.min(w - 16.0);
                 rect(w - mw - 8.0, top, mw, 276.0_f64.min(h - top - 8.0))
             }
+            MenuKind::Omni => {
+                let (x, y, ow) = self.omni.at;
+                let want = self.omni.rows.len() as f64 * OMNI_ROW + OMNI_PAD;
+                rect(x, y, ow.min(w - x - 4.0), want.min((h - y - 8.0).max(OMNI_ROW + OMNI_PAD)))
+            }
         }
     }
 
@@ -700,7 +767,7 @@ impl Browser {
                 (format!("{}#theme={}", internal("tabsearch"), theme), format!("window.__TABS={};", self.tabs_json()))
             }
             // These are opened by open_pw_popup.
-            MenuKind::Fill | MenuKind::SavePw | MenuKind::Translate => return,
+            MenuKind::Fill | MenuKind::SavePw | MenuKind::Translate | MenuKind::Omni => return,
         };
         let p = self.proxy.clone();
         let mut builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
@@ -1107,14 +1174,19 @@ impl Browser {
         if !t.contains(' ') && t.contains('.') && !t.ends_with('.') {
             return Some(format!("https://{t}"));
         }
-        let q: String = url::form_urlencoded::byte_serialize(t.as_bytes()).collect();
+        Some(self.search_url(t))
+    }
+
+    /// The page of the search engine (Settings, Search) for these words.
+    fn search_url(&self, words: &str) -> String {
+        let q: String = url::form_urlencoded::byte_serialize(words.trim().as_bytes()).collect();
         let base = match self.state.settings.engine.as_str() {
             "Bing" => "https://www.bing.com/search?q=",
             "Ecosia" => "https://www.ecosia.org/search?q=",
             "DuckDuckGo" => "https://duckduckgo.com/?q=",
             _ => "https://www.google.com/search?q=",
         };
-        Some(format!("{base}{q}"))
+        format!("{base}{q}")
     }
 
     fn navigate(&mut self, text: &str) {
@@ -1340,6 +1412,7 @@ impl Browser {
                 self.push_all_pages();
             }
             UserEvent::CloseMenu => self.dismiss_menu(),
+            UserEvent::Suggest(seq, typed, list) => self.on_suggest(seq, &typed, list),
             UserEvent::TabKey(id, back) => {
                 if id == self.active {
                     self.cycle_tab(back);
@@ -1359,6 +1432,233 @@ impl Browser {
     fn run_js(&self, js: &str) {
         if let Some(t) = self.active_tab() {
             let _ = t.view.evaluate_script(js);
+        }
+    }
+
+    // ------------------------------------------------------------ the list under the address bar
+
+    fn run_chrome(&self, js: &str) {
+        let _ = self.chrome.evaluate_script(js);
+    }
+
+    fn omni_open(&self) -> bool {
+        self.menu.is_some() && self.menu_kind == MenuKind::Omni
+    }
+
+    /// Closes the list and drops engine answers that are still on the way.
+    fn omni_close(&mut self) {
+        self.omni.seq.fetch_add(1, Ordering::SeqCst);
+        if self.omni_open() {
+            self.menu = None;
+        }
+    }
+
+    fn omni_json(&self) -> Value {
+        let rows: Vec<Value> = self
+            .omni
+            .rows
+            .iter()
+            .map(|r| json!({ "kind": r.kind, "text": r.text, "title": r.title, "bookmark": r.bookmark }))
+            .collect();
+        json!({ "rows": rows, "sel": self.omni.sel, "typed": self.omni.typed, "engine": self.state.settings.engine })
+    }
+
+    /// Sends what the list shows to its view (it asks for this itself once it has loaded).
+    fn omni_push(&self) {
+        if let (true, Some(m)) = (self.omni_open(), &self.menu) {
+            let _ = m.evaluate_script(&format!("window.__omni&&window.__omni({})", self.omni_json()));
+        }
+    }
+
+    /// Builds the lines for the typed text from the history, the bookmarks and what the engine suggested.
+    fn omni_rebuild(&mut self) {
+        let st = &self.state;
+        let built = if self.omni.typed.trim().is_empty() {
+            suggest::recent(st.history.iter().map(|h| h.url.as_str()))
+        } else {
+            let pages = suggest::pages(
+                st.bookmarks.iter().map(|b| (b.title.as_str(), b.url.as_str())),
+                st.history.iter().map(|h| (h.title.as_str(), h.url.as_str())),
+            );
+            suggest::build(&self.omni.typed, &pages, &self.omni.net, self.omni.inline_ok)
+        };
+        self.omni.rows = built.rows;
+        self.omni.inline = built.inline;
+    }
+
+    /// Opens the list, or updates it when it is open; closes it when there is nothing to list.
+    fn omni_show(&mut self) {
+        if self.omni.rows.is_empty() {
+            self.omni_close();
+            return;
+        }
+        if self.menu.is_some() {
+            if self.omni_open() {
+                if let Some(m) = &self.menu {
+                    let _ = m.set_bounds(self.menu_rect());
+                }
+                self.omni_push();
+            }
+            return;
+        }
+        self.menu_kind = MenuKind::Omni;
+        let url = format!("{}#theme={}", internal("omnibox"), self.state.settings.theme);
+        let init = format!("window.__OMNI={};", self.omni_json());
+        let p = self.proxy.clone();
+        // Like the list of saved logins, it does not take the keyboard: the person keeps typing in the address bar.
+        let builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
+            .with_bounds(self.menu_rect())
+            .with_focused(false)
+            .with_url(url)
+            .with_custom_protocol("app".into(), |_, req| serve(&req))
+            .with_ipc_handler(move |req: Request<String>| {
+                if is_internal(&req.uri().to_string()) {
+                    let _ = p.send_event(UserEvent::Ipc { from: Source::Menu, msg: req.into_body() });
+                }
+            })
+            .with_initialization_script(init.as_str());
+        self.menu = Some(attach(builder, &self.window, &self.surface));
+    }
+
+    /// Where the address field is, as the toolbar reports it with every message about the list.
+    fn omni_place(&mut self, v: &Value) {
+        let n = |k: &str| v[k].as_f64().filter(|x| x.is_finite()).unwrap_or(0.0);
+        let (x, y, w) = (n("x").max(0.0), n("y").max(0.0), n("w"));
+        if w >= 120.0 {
+            // a little gap under the field
+            self.omni.at = (x, y + 2.0, w);
+        }
+    }
+
+    /// Something was typed in the address bar (or it was clicked while empty): list what matches.
+    fn on_omni(&mut self, v: &Value) {
+        if self.menu.is_some() && !self.omni_open() {
+            return; // the menu or another box is open
+        }
+        let text = v["text"].as_str().unwrap_or("").to_string();
+        if text.len() > 4096 {
+            self.omni_close();
+            return;
+        }
+        self.omni_place(v);
+        if self.omni.at.2 < 120.0 {
+            return; // the toolbar has not said where its field is
+        }
+        let typing_forward = v["end"].as_bool() == Some(true) && v["del"].as_bool() != Some(true);
+        self.omni.inline_ok = typing_forward;
+        let lower = text.trim().to_lowercase();
+        // Suggestions of the engine for the text a moment ago stay while they still fit it.
+        self.omni.net.retain(|s| !lower.is_empty() && s.to_lowercase().starts_with(&lower));
+        self.omni.typed = text.clone();
+        self.omni_rebuild();
+        self.omni.sel = if text.trim().is_empty() { None } else { Some(0) };
+        self.omni_ask_engine();
+        self.omni_show();
+        if let (true, Some(full)) = (self.omni_open(), self.omni.inline.clone()) {
+            self.run_chrome(&format!("window.__inline&&window.__inline({},{})", json!(text), json!(full)));
+        }
+    }
+
+    /// Asks the search engine for suggestions for the typed text, after a short pause in the typing.
+    fn omni_ask_engine(&mut self) {
+        let seq = self.omni.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let typed = self.omni.typed.trim().to_string();
+        let private = self.active_tab().map(|t| t.private).unwrap_or(false);
+        if !suggest::wants_network(&typed, private, self.state.settings.suggest_search) {
+            return;
+        }
+        let engine = self.state.settings.engine.clone();
+        let latest = self.omni.seq.clone();
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            if latest.load(Ordering::SeqCst) != seq {
+                return;
+            }
+            let list = suggest::fetch(suggest_get, &engine, &typed);
+            if latest.load(Ordering::SeqCst) == seq && !list.is_empty() {
+                let _ = p.send_event(UserEvent::Suggest(seq, typed, list));
+            }
+        });
+    }
+
+    /// The engine answered.
+    fn on_suggest(&mut self, seq: u64, typed: &str, list: Vec<String>) {
+        if !self.omni_open() || seq != self.omni.seq.load(Ordering::SeqCst) || typed != self.omni.typed.trim() {
+            return;
+        }
+        let kept = self.omni.sel.filter(|&i| i > 0).and_then(|i| self.omni.rows.get(i)).map(|r| r.text.clone());
+        self.omni.net = list;
+        self.omni_rebuild();
+        if let Some(t) = kept {
+            self.omni.sel = self.omni.rows.iter().position(|r| r.text == t).or(Some(0));
+        }
+        self.omni_show();
+    }
+
+    /// The arrow keys: down and up go through the lines and put each one's text in the box. With the list closed they
+    /// open it for the text that is in the box.
+    fn omni_move(&mut self, v: &Value) {
+        if !self.omni_open() {
+            if self.menu.is_some() {
+                return;
+            }
+            self.omni_place(v);
+            if self.omni.at.2 < 120.0 {
+                return;
+            }
+            self.omni.typed = v["text"].as_str().unwrap_or("").chars().take(4096).collect();
+            self.omni.net.clear();
+            self.omni.inline_ok = false;
+            self.omni_rebuild();
+            self.omni.sel = if self.omni.typed.trim().is_empty() { None } else { Some(0) };
+            self.omni_ask_engine();
+            self.omni_show();
+            return;
+        }
+        let n = self.omni.rows.len();
+        if n == 0 {
+            return;
+        }
+        let blank = self.omni.typed.trim().is_empty();
+        let down = v["dir"].as_i64().unwrap_or(1) >= 0;
+        self.omni.sel = match (self.omni.sel, down) {
+            (None, true) => Some(0),
+            (None, false) => Some(n - 1),
+            (Some(i), true) if i + 1 < n => Some(i + 1),
+            (Some(_), true) => (!blank).then_some(0),
+            (Some(0), false) => (!blank).then_some(n - 1),
+            (Some(i), false) => Some(i - 1),
+        };
+        // The first line is the typed text (with its completion); no line is the typed text too.
+        let (text, from) = match self.omni.sel {
+            Some(i) if i > 0 || blank => (self.omni.rows[i].text.clone(), None),
+            _ => match &self.omni.inline {
+                Some(full) => (full.clone(), Some(self.omni.typed.encode_utf16().count())),
+                None => (self.omni.typed.clone(), None),
+            },
+        };
+        self.run_chrome(&format!("window.__omniText&&window.__omniText({},{})", json!(text), json!(from)));
+        self.omni_push();
+    }
+
+    /// Esc: the first one closes the list and puts back what was typed; with no list it puts back the address of the page.
+    fn omni_escape(&mut self) {
+        let was = self.omni_open();
+        let typed = was.then(|| self.omni.typed.clone());
+        self.omni_close();
+        self.run_chrome(&format!("window.__omniClosed&&window.__omniClosed({})", json!(typed)));
+    }
+
+    /// A line of the list was picked (with the mouse, or with the arrow keys and Enter).
+    fn omni_open_row(&mut self, r: &suggest::Row) {
+        if r.searches() {
+            let url = self.search_url(&r.go);
+            let id = self.active;
+            self.load_in(id, url);
+            self.push_chrome();
+        } else {
+            self.navigate(&r.go);
         }
     }
 
@@ -1382,8 +1682,23 @@ impl Browser {
             "select" => self.select(id),
             "go" => {
                 let text = v["text"].as_str().unwrap_or("").to_string();
-                self.navigate(&text);
+                // After the arrow keys the box holds a line of the list: that line says whether it is a search or a site.
+                let picked = if v["pick"].as_bool() == Some(true) && self.omni_open() {
+                    self.omni.sel.and_then(|i| self.omni.rows.get(i)).filter(|r| r.text == text).cloned()
+                } else {
+                    None
+                };
+                if self.omni_open() {
+                    self.omni_close();
+                }
+                match picked {
+                    Some(r) => self.omni_open_row(&r),
+                    None => self.navigate(&text),
+                }
             }
+            "omni" => self.on_omni(v),
+            "omniMove" => self.omni_move(v),
+            "omniEsc" => self.omni_escape(),
             "back" => self.run_js("history.back()"),
             "forward" => self.run_js("history.forward()"),
             "reload" => self.run_js("location.reload()"),
@@ -1407,7 +1722,12 @@ impl Browser {
             "tabSearch" => self.toggle_popup(MenuKind::Tabs),
             "nextTab" => self.cycle_tab(false),
             "prevTab" => self.cycle_tab(true),
-            "dismiss" => self.dismiss_menu(),
+            // A press in the address field keeps its list open; any other press in the toolbar closes whatever is open.
+            "dismiss" => {
+                if !(v["keep"].as_str() == Some("omni") && self.omni_open()) {
+                    self.dismiss_menu();
+                }
+            }
             // The window buttons and the drag and resize areas, drawn by the toolbar view when there is no title bar.
             "winDrag" if self.frameless() => {
                 let _ = self.window.drag_window();
@@ -1502,6 +1822,16 @@ impl Browser {
     fn on_menu(&mut self, v: &Value) {
         match v["cmd"].as_str().unwrap_or("") {
             "closeMenu" => self.dismiss_menu(),
+            "omniReady" => self.omni_push(),
+            "omniPick" => {
+                let n = v["n"].as_u64().unwrap_or(u64::MAX) as usize;
+                if let Some(r) = self.omni_open().then(|| self.omni.rows.get(n).cloned()).flatten() {
+                    self.omni_close();
+                    self.run_chrome("window.__omniDone&&window.__omniDone()");
+                    self.omni_open_row(&r);
+                }
+            }
+            "omniEsc" => self.omni_escape(),
             "pwFill" => self.do_fill(v["id"].as_u64().unwrap_or(0) as u32),
             "pwSave" => self.pw_save(),
             "pwNever" => self.pw_never(),
@@ -2582,6 +2912,7 @@ impl Browser {
                         "vertical_tabs" => st.vertical_tabs = flag,
                         "ctrl_tab_recent" => st.ctrl_tab_recent = flag,
                         "hover_cards" => st.hover_cards = flag,
+                        "suggest_search" => st.suggest_search = flag,
                         "page_zoom" => st.page_zoom = text.trim().parse::<u32>().unwrap_or(100).clamp(25, 300),
                         "system_titlebar" => st.system_titlebar = flag,
                         "ask_download_location" => st.ask_download_location = flag,

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Suggestions</title>
+<style>
+:root{--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--hover:rgba(27,31,35,.07);--accent:#0b6e5f;--sel:rgba(11,110,95,.14);color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.08);--accent:#45c2aa;--sel:rgba(69,194,170,.2)}}
+:root[data-theme="dark"]{--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--hover:rgba(255,255,255,.08);--accent:#45c2aa;--sel:rgba(69,194,170,.2)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--surface);color:var(--fg);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+.box{height:100%;padding:4px 0;border:1px solid var(--line);background:var(--surface);overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;height:36px;padding:0 14px;cursor:default}
+.row:hover{background:var(--hover)}
+.row.on{background:var(--sel)}
+.ic{display:grid;place-items:center;width:20px;height:20px;flex:none;color:var(--muted)}
+.ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ic .f{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--accent);color:var(--surface);font-size:10px;font-weight:700}
+.ic.bm{color:var(--accent)}
+.ic.bm svg{fill:var(--accent)}
+.tx{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tx b{font-weight:600}
+.tx .u{color:var(--accent)}
+.tx .s{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="box" id="box" role="listbox" aria-label="Suggestions"></div>
+<script>
+const $ = s => document.querySelector(s);
+const post = m => { try { window.ipc.postMessage(JSON.stringify(m)); } catch (_) {} };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const th = new URLSearchParams(location.hash.slice(1)).get('theme');
+if (th === 'Light') document.documentElement.dataset.theme = 'light';
+else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
+
+const ICON = {
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
+  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg>',
+};
+// kind: 0 a site, 1 words to search for, 2 a search made before
+const letter = t => { const m = String(t).replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '').match(/[\p{L}\p{N}]/u); return m ? m[0].toUpperCase() : '•'; };
+
+// The part of a suggestion that is not what was typed is bold, like Chrome's list.
+function words(text, typed) {
+  const t = String(typed || '').trim();
+  if (t && text.toLowerCase().startsWith(t.toLowerCase())) return esc(text.slice(0, t.length)) + '<b>' + esc(text.slice(t.length)) + '</b>';
+  return esc(text);
+}
+
+function row(r, i, d) {
+  let icon, body;
+  if (r.kind === 0) {
+    icon = r.bookmark ? `<span class="ic bm">${ICON.star}</span>` : `<span class="ic"><span class="f">${esc(letter(r.text))}</span></span>`;
+    body = (r.title ? esc(r.title) + ' <span class="s">–</span> ' : '') + `<span class="u">${esc(r.text)}</span>`;
+  } else if (r.kind === 2) {
+    icon = `<span class="ic">${ICON.clock}</span>`;
+    body = esc(r.text);
+  } else {
+    icon = `<span class="ic">${ICON.search}</span>`;
+    // the line for exactly what was typed says which engine it goes to
+    const own = i === d.search;
+    body = own ? esc(r.text) + ` <span class="s">– ${esc(d.engine || 'Web')} Search</span>` : words(r.text, d.typed);
+  }
+  return `<div class="row${i === d.sel ? ' on' : ''}" role="option" aria-selected="${i === d.sel}" data-n="${i}">${icon}<span class="tx">${body}</span></div>`;
+}
+
+window.__omni = d => {
+  const rows = Array.isArray(d.rows) ? d.rows : [];
+  // the first line that searches for the typed words (not a recent search, not a site)
+  d.search = rows.findIndex(r => r.kind === 1);
+  $('#box').innerHTML = rows.map((r, i) => row(r, i, d)).join('');
+};
+
+document.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  const r = e.target.closest('.row');
+  if (r) { e.preventDefault(); post({ cmd: 'omniPick', n: +r.dataset.n }); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') post({ cmd: 'omniEsc' }); });
+
+if (window.__OMNI) window.__omni(window.__OMNI);
+post({ cmd: 'omniReady' });
+</script>
+</body>
+</html>

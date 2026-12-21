@@ -56,8 +56,11 @@ const SETTINGS_VERSION: u32 = 2;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
-    pub theme: String,         // "System" | "Light" | "Dark"
-    pub engine: String,        // "Google" | "DuckDuckGo" | "Bing" | "Ecosia"
+    pub theme: String,  // "System" | "Light" | "Dark"
+    pub engine: String, // "Google" | "DuckDuckGo" | "Bing" | "Ecosia"
+    /// The list under the address bar also asks the search engine for suggestions (what is typed is sent to it; never from
+    /// private tabs or for web addresses). Sites from the history and bookmarks are listed either way.
+    pub suggest_search: bool,
     pub bookmarks_bar: String, // "always" | "newtab" | "never"
     pub https_only: bool,
     pub block_trackers: bool,
@@ -116,6 +119,7 @@ impl Default for Settings {
         Self {
             theme: "System".into(),
             engine: "Google".into(),
+            suggest_search: true,
             bookmarks_bar: "always".into(),
             https_only: true,
             block_trackers: true,

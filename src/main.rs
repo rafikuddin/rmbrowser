@@ -14,6 +14,7 @@ mod oauth;
 mod passwords;
 mod proxy;
 mod state;
+mod suggest;
 mod textutil;
 mod translate;
 mod update;
@@ -46,6 +47,8 @@ pub enum UserEvent {
     /// A web page told which language it is in: the tab, the address of the page that sent it and the message.
     WebTr(u32, String, String),
     CloseMenu,
+    /// The search engine's suggestions for the text typed in the address bar: the number of that change, the text and the answers.
+    Suggest(u64, String, Vec<String>),
     /// Ctrl+Tab (false) or Ctrl+Shift+Tab (true) pressed in the page of this tab.
     TabKey(u32, bool),
     /// How many ads and trackers the add-ons have blocked on the page of this tab.
