@@ -5,7 +5,7 @@
 //! normal computer (see the tests at the bottom of this file).
 
 use crate::rules::{self, Tabs};
-use crate::state::{Bookmark, State};
+use crate::state::{self, Bookmark, State};
 use crate::translate;
 use serde_json::Value;
 
@@ -24,20 +24,19 @@ const BAR_CMDS: [&str; 10] =
 /// Messages of the browser's own pages that the page sends by itself (nobody pressed anything), so they get no answer.
 const QUIET: [&str; 4] = ["vaultOpen", "defaultCheck", "listBackups", "proxyCheck"];
 
+/// The sign-in pages of Microsoft. The add-ons never run on them (the same list as the other versions): a blocker must not
+/// be able to break a sign-in or hide its consent screen.
+const AUTH_HOSTS: [&str; 4] =
+    ["login.microsoftonline.com", "login.live.com", "account.live.com", "login.microsoft.com"];
+
 /// Settings that this version does not do anything with yet. They are not saved, and the pages show them switched off.
-const NOT_YET: [&str; 13] = [
-    "block_trackers",
-    "block_ads",
-    "block_popups",
-    "hide_cookie_popups",
-    "dark_pages",
+const NOT_YET: [&str; 7] = [
     "use_translate",
     "offer_save_passwords",
     "autofill_passwords",
     "autofill_addresses",
     "ask_download_location",
     "show_downloads_done",
-    "page_zoom",
     "cookies_3p",
 ];
 
@@ -56,11 +55,22 @@ pub struct App<H: Host> {
     shown: String,
     old_url: String,
     target: String,
+    /// After a switch to another tab: the address that is loading and where to scroll it to when it has finished.
+    restore: Option<(String, u32)>,
 }
 
 /// A web address (the browser's own pages are http://app.localhost, so `loadable` alone would take them for one).
 fn web(url: &str) -> bool {
     rules::loadable(url) && !rules::is_internal(url)
+}
+
+/// Scrolls the page to `y`, trying again for a few seconds while it is still too short (pictures and text arrive late),
+/// and stopping as soon as the person touches the page.
+fn scroll_script(y: u32) -> String {
+    format!(
+        "(function(y){{var n=0,s=0;window.addEventListener('touchstart',function(){{s=1}},{{once:true,passive:true}});\
+         (function t(){{if(s)return;window.scrollTo(0,y);if(Math.abs((window.pageYOffset||0)-y)>2&&++n<25)setTimeout(t,120)}})()}})({y})"
+    )
 }
 
 fn str_of(v: &Value, key: &str) -> String {
@@ -87,6 +97,7 @@ impl<H: Host> App<H> {
             shown: first.clone(),
             old_url: String::new(),
             target: first,
+            restore: None,
         }
     }
 
@@ -131,9 +142,42 @@ impl<H: Host> App<H> {
         self.loading = started;
         if !started {
             self.record_history(url);
+            if let Some((u, y)) = self.restore.clone() {
+                if u == url {
+                    self.restore = None;
+                    self.host.eval(&scroll_script(y));
+                }
+            }
+        }
+        // The start-up script of the web view cannot be changed after it is made, so the add-ons get the switches as
+        // they are now each time a web page starts and when it has finished.
+        if web(url) {
+            self.push_addons();
         }
         self.push_bar();
         self.persist();
+    }
+
+    /// The add-on switches as the script of the add-ons reads them (`ui/addons.js` in its "live" mode).
+    pub fn addon_cfg(&self) -> String {
+        let s = &self.state.settings;
+        let off: Vec<String> =
+            s.addon_off_sites.iter().map(String::as_str).chain(AUTH_HOSTS).map(rules::json_string).collect();
+        format!(
+            "{{\"live\":true,\"ads\":{},\"trk\":{},\"pop\":{},\"cookies\":{},\"dark\":{},\"zoom\":{},\"off\":[{}]}}",
+            s.block_ads,
+            s.block_trackers,
+            s.block_popups,
+            s.hide_cookie_popups,
+            s.dark_pages,
+            s.page_zoom,
+            off.join(",")
+        )
+    }
+
+    /// Sends the switches to the web page that is shown (the pages of the browser itself have no add-ons).
+    fn push_addons(&self) {
+        self.host.eval(&format!("window.__rmCfg&&window.__rmCfg({})", self.addon_cfg()));
     }
 
     /// The page told its title.
@@ -174,13 +218,22 @@ impl<H: Host> App<H> {
                     self.navigate(&u);
                 }
             }
-            "newTab" => self.new_tab(),
+            "newTab" => {
+                self.remember_scroll(v);
+                self.new_tab();
+            }
             "tab" => {
                 if id == self.tabs.active_id() {
                     self.push_bar();
-                } else if self.tabs.activate(id) {
-                    let u = self.tabs.active().url.clone();
-                    self.begin_load(&u);
+                } else {
+                    self.remember_scroll(v);
+                    if self.tabs.activate(id) {
+                        let t = self.tabs.active().clone();
+                        self.begin_load(&t.url);
+                        if web(&t.url) && t.scroll > 0 {
+                            self.restore = Some((t.url, t.scroll));
+                        }
+                    }
                 }
             }
             "closeTab" => {
@@ -216,6 +269,15 @@ impl<H: Host> App<H> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The bar says how far down the page is when the person goes to another tab: kept for when they come back.
+    fn remember_scroll(&mut self, v: &Value) {
+        if web(&self.shown) {
+            let y = v["y"].as_u64().unwrap_or(0).min(u64::from(rules::MAX_SCROLL));
+            let id = self.tabs.active_id();
+            self.tabs.set_scroll(id, y as u32);
         }
     }
 
@@ -261,6 +323,7 @@ impl<H: Host> App<H> {
     }
 
     fn begin_load(&mut self, url: &str) {
+        self.restore = None;
         self.old_url = std::mem::replace(&mut self.shown, url.to_string());
         if self.old_url == url {
             // the same address again (a reload): the page that was shown before is not another page
@@ -372,17 +435,11 @@ impl<H: Host> App<H> {
         let mut st = self.state.clone();
         {
             let s = &mut st.settings;
-            s.block_trackers = false;
-            s.block_ads = false;
-            s.block_popups = false;
-            s.hide_cookie_popups = false;
-            s.dark_pages = false;
             s.use_translate = false;
             s.offer_save_passwords = false;
             s.autofill_passwords = false;
             s.autofill_addresses = false;
             s.proxy_on = false;
-            s.page_zoom = 100;
         }
         let base = serde_json::to_string(&st).unwrap_or_else(|_| "{}".to_string());
         let head = base.trim_end().strip_suffix('}').unwrap_or("{").to_string();
@@ -464,6 +521,24 @@ impl<H: Host> App<H> {
                 self.push_state();
                 self.toast("Browsing history cleared");
             }
+            "addonSite" => {
+                let raw = str_of(v, "host").trim().to_string();
+                let host = if raw.contains("://") { rules::host_of(&raw) } else { raw };
+                match state::clean_site(&host) {
+                    Some(h) => {
+                        let off = v["off"].as_bool().unwrap_or(true);
+                        let list = &mut self.state.settings.addon_off_sites;
+                        list.retain(|x| *x != h);
+                        if off {
+                            list.push(h);
+                        }
+                        list.truncate(200);
+                        self.state.save();
+                        self.push_state();
+                    }
+                    None => self.toast("That is not a site address. Try something like example.com"),
+                }
+            }
             "removeBookmark" => {
                 let url = str_of(v, "url");
                 self.state.bookmarks.retain(|b| b.url != url);
@@ -492,6 +567,12 @@ impl<H: Host> App<H> {
                 "engine" if ["Google", "DuckDuckGo", "Bing", "Ecosia"].contains(&text.as_str()) => st.engine = text,
                 "bookmarks_bar" if ["always", "newtab", "never"].contains(&text.as_str()) => st.bookmarks_bar = text,
                 "https_only" => st.https_only = flag,
+                "block_trackers" => st.block_trackers = flag,
+                "block_ads" => st.block_ads = flag,
+                "block_popups" => st.block_popups = flag,
+                "hide_cookie_popups" => st.hide_cookie_popups = flag,
+                "dark_pages" => st.dark_pages = flag,
+                "page_zoom" => st.page_zoom = text.trim().parse::<u32>().unwrap_or(100).clamp(25, 300),
                 "show_home" => st.show_home = flag,
                 "home_url" => st.home_url = text.trim().to_string(),
                 "show_sync_button" => st.show_sync_button = flag,
@@ -767,10 +848,17 @@ mod tests {
         assert!(e.contains("\"pw\":{\"ready\":false,\"err\":\"Saved passwords are not in the Rust version"));
         assert!(e.contains("\"enabled\":false"));
         // what is not done is shown as off, even though the saved settings say on
-        assert!(app.state.settings.block_ads);
+        app.state.settings.use_translate = true;
         let shown = app.state_json();
         assert!(shown.ends_with("}}"));
+        assert!(shown.contains("use_translate\":false") || shown.contains("use_translate: false"));
+        // what is done is shown as it is
+        app.state.settings.block_ads = false;
+        let shown = app.state_json();
         assert!(shown.contains("block_ads\":false") || shown.contains("block_ads: false"));
+        app.state.settings.block_ads = true;
+        let shown = app.state_json();
+        assert!(shown.contains("block_ads\":true") || shown.contains("block_ads: true"));
     }
 
     #[test]
@@ -790,15 +878,177 @@ mod tests {
         app.on_ipc(WEB, &bar("go", ",\"text\":\"cats\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "https://www.bing.com/search?q=cats");
         // not done yet: not saved, and the person is told
-        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"block_ads\",\"value\":false}");
-        assert!(app.state.settings.block_ads);
+        for key in ["use_translate", "offer_save_passwords", "autofill_passwords", "cookies_3p", "show_downloads_done"]
+        {
+            let before = app.state.settings.use_translate;
+            app.on_ipc(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{key}\",\"value\":false}}"));
+            assert_eq!(app.state.settings.use_translate, before, "{key}");
+        }
+        app.state.settings.use_translate = true;
+        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"use_translate\",\"value\":false}");
+        assert!(app.state.settings.use_translate);
         let n = evals(&log);
-        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"block_ads\",\"value\":false}");
+        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"use_translate\",\"value\":false}");
         assert!(log.evals.borrow()[n].contains("\"type\":\"toast\""));
         assert!(log.evals.borrow()[n].contains("That is not in the Rust version"));
         // a setting that does not exist
         app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"restore_tabs\",\"value\":\"x\"}");
         assert!(!app.state.restore_tabs.iter().any(|t| t == "x"));
+    }
+
+    fn set(app: &mut App<Log>, key: &str, value: &str) {
+        app.on_ipc(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{key}\",\"value\":{value}}}"));
+    }
+
+    #[test]
+    fn the_add_on_switches_are_done_and_saved() {
+        let (mut app, _) = app();
+        // the defaults of the other versions: ads, trackers and pop-ups on, cookie banners and dark pages off
+        let c = app.addon_cfg();
+        assert!(c.starts_with(
+            "{\"live\":true,\"ads\":true,\"trk\":true,\"pop\":true,\"cookies\":false,\"dark\":false,\"zoom\":100,"
+        ));
+        set(&mut app, "block_ads", "false");
+        set(&mut app, "block_trackers", "false");
+        set(&mut app, "block_popups", "false");
+        set(&mut app, "hide_cookie_popups", "true");
+        set(&mut app, "dark_pages", "true");
+        assert!(
+            !app.state.settings.block_ads && !app.state.settings.block_trackers && !app.state.settings.block_popups
+        );
+        assert!(app.state.settings.hide_cookie_popups && app.state.settings.dark_pages);
+        assert!(app
+            .addon_cfg()
+            .starts_with("{\"live\":true,\"ads\":false,\"trk\":false,\"pop\":false,\"cookies\":true,\"dark\":true,"));
+        // a text value is not a switch
+        set(&mut app, "block_ads", "\"true\"");
+        assert!(!app.state.settings.block_ads);
+        // text size
+        set(&mut app, "page_zoom", "\"125\"");
+        assert_eq!(app.state.settings.page_zoom, 125);
+        assert!(app.addon_cfg().contains("\"zoom\":125,"));
+        set(&mut app, "page_zoom", "\"9999\"");
+        assert_eq!(app.state.settings.page_zoom, 300);
+        set(&mut app, "page_zoom", "\"5\"");
+        assert_eq!(app.state.settings.page_zoom, 25);
+        set(&mut app, "page_zoom", "\"big\"");
+        assert_eq!(app.state.settings.page_zoom, 100);
+        // (that they are written to the file is done by State::save, which the other tests and the real build cover)
+        assert!(app.state.settings.dark_pages);
+    }
+
+    #[test]
+    fn web_pages_get_the_switches_when_they_start_and_finish_and_browser_pages_do_not() {
+        let (mut app, log) = app();
+        let n = evals(&log);
+        app.on_page_load(true, "http://app.localhost/settings");
+        app.on_page_load(false, "http://app.localhost/settings");
+        assert!(!log.evals.borrow()[n..].iter().any(|e| e.contains("__rmCfg")));
+        let cfg = |log: &Log| log.evals.borrow().iter().rev().find(|e| e.starts_with("window.__rmCfg&&")).cloned();
+        app.on_page_load(true, WEB);
+        let e = cfg(&log).expect("sent when the page starts");
+        assert!(e.starts_with("window.__rmCfg&&window.__rmCfg({\"live\":true,\"ads\":true"));
+        assert!(e.ends_with("\"login.microsoft.com\"]})"));
+        set(&mut app, "block_ads", "false");
+        app.on_page_load(false, WEB);
+        assert!(cfg(&log).unwrap().contains("\"ads\":false"), "sent again when the page has finished");
+    }
+
+    #[test]
+    fn pausing_the_add_ons_on_a_site() {
+        let (mut app, log) = app();
+        app.on_ipc(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"Example.com\",\"off\":true}");
+        assert_eq!(app.state.settings.addon_off_sites, vec!["example.com".to_string()]);
+        // an address is cut down to the site, "www." goes, and the same site is not listed twice
+        app.on_ipc(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"https://www.Example.com/a/b?c\",\"off\":true}");
+        app.on_ipc(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"news.test\",\"off\":true}");
+        assert_eq!(app.state.settings.addon_off_sites, vec!["example.com".to_string(), "news.test".to_string()]);
+        let c = app.addon_cfg();
+        assert!(c.contains("\"off\":[\"example.com\",\"news.test\",\"login.microsoftonline.com\""));
+        // the page gets the new list
+        assert!(last_eval(&log).contains("\"addon_off_sites\"") || last_eval(&log).contains("addon_off_sites"));
+        app.on_ipc(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"example.com\",\"off\":false}");
+        assert_eq!(app.state.settings.addon_off_sites, vec!["news.test".to_string()]);
+        // not a site: nothing changes and the person is told
+        for bad in ["", "a b", "exa\\\"mple.com", "user@example.com", "example.com:8080", "<script>"] {
+            let n = evals(&log);
+            app.on_ipc(PAGE, &format!("{{\"cmd\":\"addonSite\",\"host\":{},\"off\":true}}", rules::json_string(bad)));
+            assert_eq!(app.state.settings.addon_off_sites, vec!["news.test".to_string()], "{bad:?}");
+            assert!(log.evals.borrow()[n].contains("not a site address"), "{bad:?}");
+        }
+        // a web page cannot pause anything
+        app.on_ipc(WEB, "{\"cmd\":\"addonSite\",\"host\":\"evil.test\",\"off\":true}");
+        app.on_ipc("http://app.localhost.evil.com/", "{\"cmd\":\"addonSite\",\"host\":\"evil.test\",\"off\":true}");
+        assert_eq!(app.state.settings.addon_off_sites, vec!["news.test".to_string()]);
+        // a name with quotes cannot break out of the script
+        app.state.settings.addon_off_sites = vec!["a\"b</script>".to_string()];
+        assert!(app.addon_cfg().contains("\\u003c/script>") || !app.addon_cfg().contains("</script>"));
+    }
+
+    fn scrolls(log: &Log) -> Vec<String> {
+        log.evals.borrow().iter().filter(|e| e.contains("scrollTo")).cloned().collect()
+    }
+
+    #[test]
+    fn a_tab_is_scrolled_back_when_it_is_opened_again() {
+        let (mut app, log) = app();
+        app.on_page_load(true, WEB);
+        app.on_page_load(false, WEB);
+        let first = app.tabs.active_id();
+        // the person scrolls down, then opens a new tab: the bar tells how far down the page was
+        app.on_ipc(WEB, &bar("newTab", ",\"y\":700"));
+        assert_eq!(app.tabs.get(first).unwrap().scroll, 700);
+        let newtab = app.tabs.active_id();
+        let blank = "http://app.localhost/newtab";
+        app.on_page_load(true, blank);
+        app.on_page_load(false, blank);
+        // leaving a page of the browser itself records nothing
+        app.on_ipc(blank, &bar("tab", &format!(",\"id\":{first},\"y\":55")));
+        assert_eq!(app.tabs.get(newtab).unwrap().scroll, 0);
+        assert_eq!(log.loads.borrow().last().unwrap(), WEB);
+        // the page has to have finished before it is scrolled
+        app.on_page_load(true, WEB);
+        assert!(scrolls(&log).is_empty());
+        app.on_page_load(false, WEB);
+        let s = scrolls(&log);
+        assert_eq!(s.len(), 1);
+        assert!(s[0].contains("scrollTo(0,y)") && s[0].ends_with("})(700)"), "{}", s[0]);
+        // once only
+        app.on_page_load(false, WEB);
+        assert_eq!(scrolls(&log).len(), 1);
+    }
+
+    #[test]
+    fn scrolling_back_only_happens_for_the_page_that_was_asked_for() {
+        let (mut app, log) = app();
+        app.on_page_load(true, WEB);
+        app.on_page_load(false, WEB);
+        let first = app.tabs.active_id();
+        // nothing to scroll back to when the page was at the top, or the number is missing
+        app.on_ipc(WEB, &bar("newTab", ",\"y\":0"));
+        app.on_ipc("http://app.localhost/newtab", &bar("tab", &format!(",\"id\":{first}")));
+        app.on_page_load(false, WEB);
+        assert!(scrolls(&log).is_empty());
+        // a typed address after the switch cancels it
+        app.on_ipc(WEB, &bar("newTab", ",\"y\":300"));
+        app.on_ipc("http://app.localhost/newtab", &bar("tab", &format!(",\"id\":{first}")));
+        app.on_ipc(WEB, &bar("go", ",\"text\":\"http://example.org\""));
+        app.on_page_load(false, "http://example.org");
+        app.on_page_load(false, WEB);
+        assert!(scrolls(&log).is_empty());
+        // another address finishing is not the page that was asked for
+        app.on_ipc(WEB, &bar("newTab", ",\"y\":300"));
+        app.on_ipc("http://app.localhost/newtab", &bar("tab", &format!(",\"id\":{first}")));
+        assert!(log.loads.borrow().last().is_some());
+        app.on_page_load(false, "https://other.example/");
+        assert!(scrolls(&log).is_empty());
+        // a made-up number is cut down
+        app.on_ipc(WEB, &bar("newTab", ",\"y\":99999999999999"));
+        assert!(app.tabs.get(first).unwrap().scroll <= rules::MAX_SCROLL);
+        // a web page cannot send it: without the secret nothing is read
+        let before = app.tabs.get(first).unwrap().scroll;
+        app.on_ipc(WEB, "{\"cmd\":\"newTab\",\"y\":5}");
+        assert_eq!(app.tabs.get(first).unwrap().scroll, before);
     }
 
     #[test]

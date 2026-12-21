@@ -3,6 +3,9 @@
 //   ads      Ad blocker              trk      Tracker blocker        pop      Pop-up blocker
 //   cookies  Hide cookie pop-ups     dark     Dark pages             off      sites where every add-on is paused
 // Each part is wrapped so that one failing part cannot stop the others, and none of them may break the page.
+// The phone app written in Rust sets live:true in the settings. Its web view takes one start-up script that can never be
+// changed, so in that mode every part is installed and every switch is read each time it is used. The app sends the
+// current switches with window.__rmCfg({...}) whenever a page starts and whenever a setting changes.
 (function () {
   'use strict';
   var W = window, D = document, L = W.location;
@@ -13,15 +16,23 @@
   if (host === 'app.localhost' || /\.app\.localhost$/.test(host)) return;
   W.__rmAddons = 1;
   var C = W.__RM_CFG || {};
+  var LIVE = C.live === true;
 
   function endsWith(s, t) { return s.length >= t.length && s.lastIndexOf(t) === s.length - t.length; }
 
-  // Sites where the add-ons are paused: do nothing at all.
-  var off = C.off || [];
-  for (var oi = 0; oi < off.length; oi++) {
-    var o = String(off[oi]).toLowerCase();
-    if (host === o || endsWith(host, '.' + o)) return;
+  // Sites where the add-ons are paused.
+  function paused() {
+    var off = C.off || [];
+    for (var oi = 0; oi < off.length; oi++) {
+      var o = String(off[oi]).toLowerCase();
+      if (host === o || endsWith(host, '.' + o)) return true;
+    }
+    return false;
   }
+  // Do nothing at all there (in live mode the switches are read again each time, so the page can be un-paused).
+  if (!LIVE && paused()) return;
+  // Whether a part is switched on right now.
+  function on(k) { return !!C[k] && (!LIVE || !paused()); }
 
   function safe(fn) { try { fn(); } catch (e) { /* an add-on must never break the page */ } }
 
@@ -78,7 +89,7 @@
 
   // True when this address is on the block list (and counts it).
   function block(u) {
-    if (!(C.ads || C.trk)) return false;
+    if (!(on('ads') || on('trk'))) return false;
     var a = parseUrl(u);
     if (!a) return false;
     var pr = a.protocol;
@@ -87,8 +98,8 @@
     // Things from the same site as the page are the page's own business.
     var third = !(h === host || endsWith(h, '.' + host) || endsWith(host, '.' + h));
     var bad = false;
-    if (C.ads) bad = (third && suffixHit(AD, h)) || pathHit(ADP, h, p);
-    if (!bad && C.trk) bad = (third && suffixHit(TR, h)) || pathHit(TRP, h, p);
+    if (on('ads')) bad = (third && suffixHit(AD, h)) || pathHit(ADP, h, p);
+    if (!bad && on('trk')) bad = (third && suffixHit(TR, h)) || pathHit(TRP, h, p);
     if (bad) hit();
     return bad;
   }
@@ -100,7 +111,7 @@
     setTimeout(function () { safe(function () { el.dispatchEvent(new Event('error')); }); }, 0);
   }
 
-  if (C.ads || C.trk) {
+  if (LIVE || on('ads') || on('trk')) {
     safe(function () {
       var f0 = W.fetch;
       if (!f0) return;
@@ -193,7 +204,7 @@
   }
 
   // Ad code calls into googletag even when its script is gone. Give it something harmless to call.
-  if (C.ads) {
+  if (on('ads')) {
     safe(function () {
       if (W.googletag) return;
       var p;
@@ -212,12 +223,12 @@
   }
 
   // ---------------------------------------------------------------- pop-ups: window.open without a click
-  if (C.pop) {
+  if (LIVE || on('pop')) {
     safe(function () {
       var open0 = W.open;
       W.open = function () {
         var ua = navigator.userActivation;
-        if (ua && !ua.isActive) { hit(); return null; }
+        if (on('pop') && ua && !ua.isActive) { hit(); return null; }
         return open0.apply(this, arguments);
       };
     });
@@ -271,48 +282,101 @@
   }
 
   var isYT = host === 'youtube.com' || endsWith(host, '.youtube.com');
-  var cosmetic = [];
-  if (C.ads) cosmetic.push(AD_CSS + (isYT ? YT_CSS : ''));
-  if (C.cookies) cosmetic.push(COOKIE_CSS);
-  if (cosmetic.length) whenRoot(function () { addStyle(cosmetic.join('\n')); });
+  // In live mode the style sheets stay in the page and are switched on and off through their media attribute.
+  var styleAds = null, styleCookies = null, styleZoom = null;
+  function media(el, yes) { if (el) el.media = yes ? '' : 'not all'; }
+  if (LIVE) {
+    whenRoot(function () {
+      styleAds = addStyle(AD_CSS + (isYT ? YT_CSS : ''));
+      styleCookies = addStyle(COOKIE_CSS);
+      media(styleAds, on('ads'));
+      media(styleCookies, on('cookies'));
+    });
+  } else {
+    var cosmetic = [];
+    if (on('ads')) cosmetic.push(AD_CSS + (isYT ? YT_CSS : ''));
+    if (on('cookies')) cosmetic.push(COOKIE_CSS);
+    if (cosmetic.length) whenRoot(function () { addStyle(cosmetic.join('\n')); });
+  }
+
+  // ---------------------------------------------------------------- page zoom (live mode: the phone app's text size)
+  // On the <body>, not the <html> element, because the phone app draws its own bar on the <html> element.
+  function zoomCss() {
+    var z = Math.round(+C.zoom);
+    return z >= 25 && z <= 300 && z !== 100 ? 'body{zoom:' + (z / 100) + '!important}' : '';
+  }
+  if (LIVE) whenRoot(function () { styleZoom = addStyle(zoomCss()); });
 
   // ---------------------------------------------------------------- dark pages
-  if (C.dark) {
-    var darkEl = null;
-    var lum = function (css) {
-      var m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?/.exec(css || '');
-      if (!m) return null;
-      var a = m[4] === undefined ? 1 : (m[4].indexOf('%') > 0 ? parseFloat(m[4]) / 100 : parseFloat(m[4]));
-      if (a < 0.5) return null;
-      return (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255;
-    };
-    // A page that is already dark is left alone: inverting it would make it light.
-    var judge = function () {
-      if (!darkEl || !darkEl.parentNode) return;
-      safe(function () {
-        var meta = D.querySelector('meta[name="color-scheme"]');
-        var darkOnly = !!(meta && /dark/i.test(meta.content || '') && !/light/i.test(meta.content || ''));
-        if (darkEl.sheet) darkEl.sheet.disabled = true;
-        var l = null, els = [D.body, D.documentElement];
-        for (var i = 0; i < els.length && l === null; i++) if (els[i]) l = lum(getComputedStyle(els[i]).backgroundColor);
-        if (darkOnly || (l !== null && l < 0.4)) darkEl.parentNode.removeChild(darkEl);
-        else if (darkEl.sheet) darkEl.sheet.disabled = false;
-      });
-    };
-    whenRoot(function () { darkEl = addStyle(DARK_CSS); });
+  // The phone app's bar sits on the <html> element, which the filter turns over too: it gets the opposite filter.
+  var BAR_CSS = LIVE ? 'html>div[style*="2147483647"]{filter:invert(1) hue-rotate(180deg)!important}' : '';
+  var darkEl = null, darkWait = false;
+  function lum(css) {
+    var m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?/.exec(css || '');
+    if (!m) return null;
+    var a = m[4] === undefined ? 1 : (m[4].indexOf('%') > 0 ? parseFloat(m[4]) / 100 : parseFloat(m[4]));
+    if (a < 0.5) return null;
+    return (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255;
+  }
+  // A page that is already dark is left alone: inverting it would make it light.
+  function judge() {
+    if (!darkEl || !darkEl.parentNode) return;
+    safe(function () {
+      var meta = D.querySelector('meta[name="color-scheme"]');
+      var darkOnly = !!(meta && /dark/i.test(meta.content || '') && !/light/i.test(meta.content || ''));
+      if (darkEl.sheet) darkEl.sheet.disabled = true;
+      var l = null, els = [D.body, D.documentElement];
+      for (var i = 0; i < els.length && l === null; i++) if (els[i]) l = lum(getComputedStyle(els[i]).backgroundColor);
+      if (darkOnly || (l !== null && l < 0.4)) darkEl.parentNode.removeChild(darkEl);
+      else if (darkEl.sheet) darkEl.sheet.disabled = false;
+    });
+  }
+  function darkOn() {
+    if ((darkEl && darkEl.parentNode) || darkWait) return;
+    darkWait = true;
+    whenRoot(function () {
+      darkWait = false;
+      darkEl = addStyle(DARK_CSS + BAR_CSS);
+      if (D.readyState !== 'loading') judge();
+    });
+  }
+  function darkOff() {
+    if (darkEl && darkEl.parentNode) darkEl.parentNode.removeChild(darkEl);
+    darkEl = null;
+  }
+  if (LIVE || on('dark')) {
+    if (on('dark')) darkOn();
     D.addEventListener('DOMContentLoaded', judge);
     W.addEventListener('load', judge);
   }
 
+  // ---------------------------------------------------------------- the phone app sends the switches as they are now
+  if (LIVE) {
+    W.__rmCfg = function (n) {
+      safe(function () {
+        if (!n || typeof n !== 'object') return;
+        ['ads', 'trk', 'pop', 'cookies', 'dark'].forEach(function (k) { C[k] = n[k] === true; });
+        if (Array.isArray(n.off)) C.off = n.off.map(String);
+        C.zoom = +n.zoom || 100;
+        media(styleAds, on('ads'));
+        media(styleCookies, on('cookies'));
+        if (styleZoom) styleZoom.textContent = zoomCss();
+        if (on('dark')) darkOn(); else darkOff();
+      });
+    };
+  }
+
   // ---------------------------------------------------------------- YouTube video ads
   // Best effort: click "Skip" when it shows, otherwise jump to the end of the ad. YouTube changes often.
-  if (C.ads && isYT) {
+  if ((LIVE || on('ads')) && isYT) {
     var muted = false, wasMuted = false;
     setInterval(function () {
       safe(function () {
+        var active = on('ads');
+        if (!active && !muted) return;
         var player = D.querySelector('#movie_player.ad-showing, .html5-video-player.ad-showing');
         var video = D.querySelector('.html5-main-video, #movie_player video');
-        if (player && video) {
+        if (active && player && video) {
           if (!muted) { wasMuted = video.muted; muted = true; }
           video.muted = true;
           var skip = D.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button');

@@ -265,16 +265,32 @@ only sets the folder where Rust saves its files.
 searches and site matches under the box, the tab list (new tab, switch, close, close all), bookmarks (add, remove, the
 Bookmarks page), history (written when a page has loaded, the History page, clear), the new tab page, the Settings page with
 Search engine, Appearance and Languages, and a menu (new tab, bookmark, share, bookmarks, history, downloads, settings, help).
-The same saved-data file shape as the computer version.
+The same saved-data file shape as the computer version. **Add-ons (new):** the ad blocker, tracker blocker, pop-up blocker,
+*Hide cookie pop-ups*, *Dark pages*, the list of sites where add-ons are paused, and *Text size* (Page zoom), see below.
 
 **What it does not have yet** (the pages say "That is not in the Rust version of RM Browser yet." when you press such a button,
 and the switches for these show as off):
-- private tabs and tab groups; each tab loses its scroll position and form text when you switch to it (the web view loads the
-  address again); tab pictures in the tab list;
-- ad, tracker and pop-up blocking (the Extensions page), Unblock sites, page zoom, third-party cookie switch;
+- private tabs and tab groups; the page is loaded again when you switch tabs, so form text is lost (the scroll position is
+  remembered and put back once the page has loaded, retrying for about three seconds or until you touch the page); tab
+  pictures in the tab list. Private tabs and a switch without a reload cannot be done with one web view at all;
+- Unblock sites (it needs Android's proxy setting, which wry does not reach), the third-party cookie switch;
 - saved passwords, autofill, translating pages; downloads; website permissions and notifications; opening web links from other
   apps (default browser); OneDrive backup and restore; self-updating; address suggestions from the search engine (it has recent
   searches and your own history and bookmarks only); links that open a new window; text size and find in page.
+
+**The add-ons in the Rust app.** It uses the same `ui/addons.js` and `ui/blocklist.txt` as the computer version, in a "live" mode
+(`live:true` in the settings it starts with). A web view of wry takes its start-up scripts once, so they cannot be changed after
+the view is made. So the script is started with the switches as they were when the app started, installs all of its parts, reads
+each switch every time it is used, and the app sends the current switches (`window.__rmCfg({...})`, from `addon_cfg()` in
+`logic.rs`) each time a web page starts and finishes. A switch you change in Settings therefore applies to the next page you
+open; a page already open keeps what it had. What this cannot do, as on the computer: a tag written in the page's HTML may
+already have started its request before the script removes it (the test `addons-test.js` prints this limit), so it blocks less
+than the Java app, which can look at every request. *Text size* is the CSS `zoom` of the `<body>`, not Android's text size: it
+scales the whole page like browser zoom, and a site that sets its own sizes in `vw` units may look off. *Dark pages* turns the
+`<html>` element over with a filter; the bar is also drawn on that element, so it gets the opposite filter (its colours come out
+about 9% off pure white and black). The sign-in pages of Microsoft never get add-ons. Tests: `addons-live-test.js` (a real
+Chromium, 47 checks: switches at the start and changed afterwards, pop-ups through the devtools protocol without a click, paused
+sites, zoom on the body only, dark pages with a fixed bar that keeps its place while scrolling) and the `logic.rs` tests.
 
 **Security.** `window.ipc` exists in every page, so a web page can send messages to the app. The app accepts commands from the
 browser's own pages only (the exact address `http://app.localhost` and what is below it), and from the bar's script only when
@@ -976,6 +992,9 @@ libraries and nothing was run on a phone or an emulator.** The first GitHub buil
 to fail once or twice: open the red step of **Android (Rust)** and send the error text. What I am least sure of:
 - the `android_binding!` lines in `app.rs` (arguments and the `Rust` object name), taken from how Dioxus uses wry 0.55+ and tao
   0.35+: a wrong one shows as a build error or as "UnsatisfiedLinkError" in the emulator log;
+- whether wry on Android runs the two start-up scripts (the bar and the add-ons) at the start of every page and in that order,
+  whether `evaluate_script` reaches a web page when it has just started, and whether Android's web view takes the CSS `zoom` on
+  the `<body>` (Chromium does; only tested here in desktop Chromium, as is the dark filter with the fixed bar);
 - the Kotlin files wry writes: the Gradle libraries I listed were too few. The first GitHub build (21 December) built the Rust
   library (Gradle packed `librm_phone.so`), so the `android_binding!` and wry/tao calls compiled, and then the Kotlin step
   stopped on two things that were missing: the `BuildConfig` class (`buildFeatures { buildConfig true }` now) and

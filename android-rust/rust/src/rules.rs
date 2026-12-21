@@ -272,7 +272,13 @@ pub struct Tab {
     pub id: u32,
     pub url: String,
     pub title: String,
+    /// How far down the page was when the person left this tab (the page is loaded again when the tab is opened, and
+    /// scrolled back to here).
+    pub scroll: u32,
 }
+
+/// The largest scroll position that is believed (a page cannot be this long, but a message could claim it).
+pub const MAX_SCROLL: u32 = 10_000_000;
 
 /// The open tabs. The web view shows one of them; the others are only an address and a title until they are opened.
 #[derive(Debug)]
@@ -314,7 +320,7 @@ impl Tabs {
     fn push(&mut self, url: &str) -> u32 {
         let id = self.next;
         self.next += 1;
-        self.tabs.push(Tab { id, url: url.to_string(), title: String::new() });
+        self.tabs.push(Tab { id, url: url.to_string(), title: String::new(), scroll: 0 });
         id
     }
 
@@ -350,7 +356,7 @@ impl Tabs {
         let id = self.next;
         self.next += 1;
         let at = self.index(self.active).map(|i| i + 1).unwrap_or(self.tabs.len());
-        self.tabs.insert(at, Tab { id, url: url.to_string(), title: String::new() });
+        self.tabs.insert(at, Tab { id, url: url.to_string(), title: String::new(), scroll: 0 });
         self.active = id;
         Some(id)
     }
@@ -392,9 +398,16 @@ impl Tabs {
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
             if t.url != url {
                 t.url = url.to_string();
-                // the old title belongs to the old page
+                // the old title and the place in it belong to the old page
                 t.title.clear();
+                t.scroll = 0;
             }
+        }
+    }
+
+    pub fn set_scroll(&mut self, id: u32, y: u32) {
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            t.scroll = y.min(MAX_SCROLL);
         }
     }
 

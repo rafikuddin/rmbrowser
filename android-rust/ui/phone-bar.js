@@ -32,6 +32,9 @@
   const send = (cmd, extra) => {
     if (!ipc) return;
     let m = '{"cmd":' + stringify(cmd) + ',"tok":' + stringify(TOKEN);
+    // Where this page is scrolled to when the person leaves it for another tab (the page is loaded again later and the app
+    // scrolls it back).
+    if (cmd === 'tab' || cmd === 'newTab') m += ',"y":' + Math.max(0, Math.round(window.scrollY || window.pageYOffset || 0));
     if (extra) {
       for (const k of Object.keys(extra)) m += ',' + stringify(k) + ':' + stringify(extra[k]);
     }

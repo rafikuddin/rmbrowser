@@ -20,6 +20,10 @@ const PAGES_HTML: &str = include_str!("../../../ui/pages.html");
 const LOGO_PNG: &[u8] = include_bytes!("../../../assets/mark-256.png");
 /// The address bar, tab list and menu, drawn into every page. `__RM_TOKEN__` is replaced by the secret of this run.
 const BAR_JS: &str = include_str!("../../ui/phone-bar.js");
+/// The add-ons (ad, tracker and pop-up blocker, cookie banners, dark pages, text size): the same script the other versions
+/// use, in its "live" mode. The web view takes its start-up scripts once, so the switches are also sent to every page.
+const ADDONS_JS: &str = include_str!("../../../ui/addons.js");
+const BLOCKLIST: &str = include_str!("../../../ui/blocklist.txt");
 
 /// What the web view tells the main thread.
 enum Ev {
@@ -94,11 +98,18 @@ fn run() {
     let start = app.start_url();
 
     let bar_js = BAR_JS.replace("__RM_TOKEN__", &token);
+    let addons_js = format!(
+        "window.__RM_CFG={};window.__RM_LIST={};\n{}",
+        app.addon_cfg(),
+        rules::json_string(BLOCKLIST),
+        ADDONS_JS
+    );
     let (p_ipc, p_page, p_title) = (proxy.clone(), proxy.clone(), proxy.clone());
     let webview = WebViewBuilder::new()
         .with_url(start)
         .with_custom_protocol("app".into(), |_, req| serve(&req))
         .with_initialization_script(bar_js.as_str())
+        .with_initialization_script(addons_js.as_str())
         .with_ipc_handler(move |req: Request<String>| {
             let from = req.uri().to_string();
             let _ = p_ipc.send_event(Ev::Ipc(from, req.into_body()));
