@@ -1,6 +1,6 @@
 //! The rules behind the list under the address bar (like Chrome's): sites from the bookmarks and history that match what was
 //! typed, a completion for the box ("jugan" becomes "jugantor.com", with the added part selected), the line "search for what I
-//! typed" and the search engine's own suggestions. The same rules as the Android app's Suggest.java and SuggestSource.java.
+//! typed" and the search engine's own suggestions. The same rules the removed Java phone app had (Suggest.java, SuggestSource.java).
 //! Only the standard library, so it can be tested on its own.
 
 use std::collections::{HashMap, HashSet};

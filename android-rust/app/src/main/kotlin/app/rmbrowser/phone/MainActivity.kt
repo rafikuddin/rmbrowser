@@ -1,13 +1,18 @@
 package app.rmbrowser.phone
 
+import android.content.Intent
 import android.os.Bundle
 import android.system.Os
+import android.webkit.WebView
+import java.util.function.Consumer
 
 /**
- * The only Kotlin file of this app that is written by hand. WryActivity (and the files next to it in
- * src/main/kotlin/generated) is made by wry when the Rust library is built; it starts the library.
+ * WryActivity (and the files next to it in src/main/kotlin/generated) is made by wry when the Rust library is built; it
+ * starts the library. This class prepares the folders, and hands what only Java can do to [Bridge].
  */
 class MainActivity : WryActivity() {
+    private var bridge: Bridge? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The Rust program saves bookmarks, history and settings in the folder XDG_DATA_HOME names (like the
         // desktop version does). The app's own folder is the place on a phone; it must be set before Rust looks.
@@ -15,9 +20,40 @@ class MainActivity : WryActivity() {
             val home = filesDir.absolutePath
             Os.setenv("XDG_DATA_HOME", home, true)
             Os.setenv("HOME", home, true)
+            Os.setenv("TMPDIR", cacheDir.absolutePath, true)
         } catch (e: Exception) {
             // Rust then uses the current folder, which is not saved across runs
         }
+        bridge = Bridge(this, object : Bridge.Host {
+            override fun ask(permissions: Array<String>, done: Consumer<Boolean>) {
+                requestPermissions(permissions) { granted -> done.accept(granted == true) }
+            }
+        })
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) bridge?.intent(intent)
+    }
+
+    override fun onWebViewCreate(webView: WebView) {
+        bridge?.attach(webView)
+    }
+
+    /** Called by the Rust program (app.rs) through JNI. */
+    fun rmRun(json: String) {
+        bridge?.run(json)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        bridge?.intent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        bridge?.resume()
+    }
+
+    override fun onDestroy() {
+        bridge?.close()
+        super.onDestroy()
     }
 }

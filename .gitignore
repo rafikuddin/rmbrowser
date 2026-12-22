@@ -1,10 +1,5 @@
 /target
 /dist
-android/.gradle/
-android/local.properties
-android/**/build/
-android/**/*.jks
-android/**/*.keystore
 android-rust/.gradle/
 android-rust/local.properties
 android-rust/**/build/

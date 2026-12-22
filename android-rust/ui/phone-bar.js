@@ -27,6 +27,9 @@
   const doc = document;
   let root = doc.documentElement; // not there yet when the script runs at the very start of a page
   const HEIGHT = 52;
+  // ui/reader.js as a function (Reading mode and Listen to this page). The app puts it in; a test page that has none gets
+  // null, and then those two rows say they cannot do it.
+  const READER = /*__RM_READER__*/ null;
 
   /** A message for the app. */
   const send = (cmd, extra) => {
@@ -34,7 +37,7 @@
     let m = '{"cmd":' + stringify(cmd) + ',"tok":' + stringify(TOKEN);
     // Where this page is scrolled to when the person leaves it for another tab (the page is loaded again later and the app
     // scrolls it back).
-    if (cmd === 'tab' || cmd === 'newTab') m += ',"y":' + Math.max(0, Math.round(window.scrollY || window.pageYOffset || 0));
+    if (cmd === 'tab' || cmd === 'newTab' || cmd === 'newPrivateTab') m += ',"y":' + Math.max(0, Math.round(window.scrollY || window.pageYOffset || 0));
     if (extra) {
       for (const k of Object.keys(extra)) m += ',' + stringify(k) + ':' + stringify(extra[k]);
     }
@@ -52,11 +55,18 @@
     loading: false,
     bookmarked: false,
     theme: 'System',
-    tabs: { active: 0, tabs: [] },
+    tabs: { active: 0, tabs: [], groups: [] },
     recents: [],
     pages: [],
+    priv: false, // the tab in front is a private tab
+    site: null, // the site the add-ons can be paused on (a web page), else null
+    paused: false,
+    desktop: false,
+    translated: false,
+    canDefault: false,
+    langs: null, // the list of languages of the Translate panel, once the app has sent it
   };
-  let panel = ''; // '', 'editor', 'tabs', 'menu'
+  let panel = ''; // '', 'editor', 'tabs', 'menu', 'group', 'translate'
   let toastTimer = 0;
 
   // ---------------------------------------------------------------- the shadow tree
@@ -100,9 +110,43 @@
     .card .top .ti { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .card .top .ib { width: 36px; height: 36px; }
     .card .body { padding: 6px 12px 14px; font-size: 12px; color: var(--muted); height: 74px; overflow: hidden; word-break: break-all; }
-    .menu { position: fixed; top: ${HEIGHT - 6}px; right: 6px; min-width: 230px; max-width: calc(100vw - 12px); background: var(--bg); border-radius: 12px; box-shadow: var(--shadow); padding: 6px 0; border: 1px solid var(--line); }
+    .menu { position: fixed; top: ${HEIGHT - 6}px; right: 6px; width: 280px; max-width: calc(100vw - 12px); max-height: calc(100vh - ${HEIGHT + 6}px); overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--bg); border-radius: 12px; box-shadow: var(--shadow); padding: 6px 0; border: 1px solid var(--line); }
     .menu .row { min-height: 48px; padding-right: 16px; }
+    .menu .row .col { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .menu .row.dim .col, .menu .row.dim svg { opacity: .55; }
     .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+    .qrow { display: flex; padding: 0 6px; }
+    .qb { flex: 1; height: 48px; display: flex; align-items: center; justify-content: center; border-radius: 24px; color: var(--fg); }
+    .qb:active { background: var(--soft); }
+    .qb[disabled] { opacity: .38; }
+    .chk { width: 20px; height: 20px; border: 2px solid var(--muted); border-radius: 4px; flex: none; display: flex; align-items: center; justify-content: center; }
+    .chk svg { width: 16px; height: 16px; color: var(--bg); }
+    .chk.on { background: var(--accent); border-color: var(--accent); }
+    .fcount { flex: none; font-size: 13px; color: var(--muted); white-space: nowrap; }
+    .strip { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 16px; background: var(--card); border-bottom: 1px solid var(--line); font-size: 14px; }
+    .strip svg { width: 20px; height: 20px; color: var(--accent); flex: none; }
+    .strip .sl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sb { border-radius: 16px; padding: 6px 12px; font-size: 14px; color: var(--accent); }
+    .sb:active { background: var(--soft); }
+    .card.priv { background: #202124; color: #e8eaed; border-color: #3c4043; }
+    .card.priv.on { border-color: #8ab4f8; }
+    .card.priv .body { color: #9aa0a6; }
+    .card.g { border-top: 5px solid var(--gc); }
+    .ghead { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px 0; text-align: left; }
+    .ghead .gn { flex: 1; min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ghead .gc { font-size: 13px; color: var(--muted); }
+    .dot { width: 14px; height: 14px; border-radius: 7px; flex: none; background: var(--gc); }
+    .form { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .form label { font-size: 13px; color: var(--muted); }
+    .form input[type=text] { width: 100%; height: 44px; border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; background: var(--bg); color: var(--fg); font: inherit; outline: none; }
+    .form input[type=text]:focus { border-color: var(--accent); }
+    .swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+    .sw { width: 36px; height: 36px; border-radius: 18px; background: var(--gc); border: 3px solid transparent; display: flex; align-items: center; justify-content: center; }
+    .sw.on { border-color: var(--fg); }
+    .sw svg { width: 18px; height: 18px; color: #fff; display: none; }
+    .sw.on svg { display: block; }
+    .note { color: var(--muted); font-size: 13px; padding: 4px 16px 10px; margin: 0; }
+    .ok { color: var(--accent); }
     .scrim { position: fixed; inset: ${HEIGHT}px 0 0 0; }
     .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #323232; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; max-width: 85vw; }
     .empty { color: var(--muted); padding: 24px 16px; text-align: center; }
@@ -134,6 +178,23 @@
     gear: '<svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.47.47 0 0 0 .12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.5.5 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>',
     back: '<svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>',
+    forward: '<svg viewBox="0 0 24 24"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg>',
+    up: '<svg viewBox="0 0 24 24"><path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>',
+    down: '<svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>',
+    find: '<svg viewBox="0 0 24 24"><path d="M20 19.59V8l-6-6H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c.45 0 .85-.15 1.19-.4l-4.43-4.43c-.8.52-1.74.83-2.76.83-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5c0 1.02-.31 1.96-.83 2.75L20 19.59zM9 13c0 1.66 1.34 3 3 3s3-1.34 3-3-1.34-3-3-3-3 1.34-3 3z"/></svg>',
+    translate: '<svg viewBox="0 0 24 24"><path d="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/></svg>',
+    listen: '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>',
+    stop: '<svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-4-4h8V8H8v8z"/></svg>',
+    reader: '<svg viewBox="0 0 24 24"><path d="M13 12h7v1.5h-7zm0-2.5h7V11h-7zm0 5h7V16h-7zM21 4H3c-1.1 0-2 .9-2 2v13c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 15h-9V6h9v13z"/></svg>',
+    desktop: '<svg viewBox="0 0 24 24"><path d="M21 2H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H3V4h18v12z"/></svg>',
+    extension: '<svg viewBox="0 0 24 24"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
+    play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+    trash: '<svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>',
+    groups: '<svg viewBox="0 0 24 24"><path d="M13 13v8h8v-8h-8zM3 21h8v-8H3v8zM3 3v8h8V3H3zm13.66-1.31L11 7.34 16.66 13l5.66-5.66-5.66-5.65z"/></svg>',
+    home: '<svg viewBox="0 0 24 24"><path d="M18 1.01 8 1c-1.1 0-2 .9-2 2v3h2V5h10v14H8v-1H6v3c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM10 15h2V8H5v2h3.59L3 15.59 4.41 17 10 11.41z"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>',
+    incognito: '<svg viewBox="0 0 24 24" fill-rule="evenodd"><path d="M8,3h8l2,6h4v2H2V9h4z M3.9,17a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z M5.7,17a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z M12.9,17a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z M14.7,17a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z M11.1,16h1.8v1.6h-1.8z"/></svg>',
     share: '<svg viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/></svg>',
   };
 
@@ -168,7 +229,7 @@
   /** The browser's own pages (the app serves them at this exact address). */
   const isOwn = u => /^http:\/\/app\.localhost(?:[/?#]|$)/.test(u);
 
-  const dark = () => S.theme === 'Dark' || (S.theme !== 'Light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark = () => S.priv || S.theme === 'Dark' || (S.theme !== 'Light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
 
   // ---------------------------------------------------------------- the page makes room for the bar
   let applied = false;
@@ -230,18 +291,47 @@
       editorInput = input;
       bar.append(el('div', { class: 'pill' }, el('span', { html: ICON.search }), input));
       if (editorText) bar.append(iconBtn(ICON.close, 'Clear', () => { editorText = ''; input.value = ''; drawEditorList(); input.focus(); }));
+    } else if (F.on) {
+      bar.append(iconBtn(ICON.close, 'Close find in page', () => findClose()));
+      const input = el('input', {
+        type: 'text', enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off',
+        spellcheck: 'false', 'aria-label': 'Find in page', placeholder: 'Find in page',
+      });
+      input.value = F.q;
+      input.addEventListener('input', () => {
+        F.q = input.value;
+        clearTimeout(F.timer);
+        F.timer = setTimeout(() => findRun(F.q), 150);
+      });
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          clearTimeout(F.timer);
+          if (F.ran !== F.q) findRun(F.q);
+          else findStep(e.shiftKey ? -1 : 1);
+        } else if (e.key === 'Escape') {
+          findClose();
+        }
+      });
+      F.input = input;
+      F.label = el('span', { class: 'fcount', text: findText() });
+      bar.append(el('div', { class: 'pill' }, el('span', { html: ICON.search }), input, F.label));
+      bar.append(iconBtn(ICON.up, 'Previous match', () => findStep(-1)), iconBtn(ICON.down, 'Next match', () => findStep(1)));
     } else {
       const pill = el('button', { class: 'pill', 'aria-label': 'Address bar', on: { click: () => openEditor() } });
-      pill.append(el('span', { html: insecure ? ICON.warn : secure ? ICON.lock : ICON.search }), addressText());
+      pill.append(el('span', { html: S.priv ? ICON.incognito : insecure ? ICON.warn : secure ? ICON.lock : ICON.search }), addressText());
       bar.append(pill);
       bar.append(iconBtn(ICON.reload, S.loading ? 'Stop' : 'Reload', () => (S.loading ? window.stop() : window.location.reload())));
       bar.append(iconBtn('<div class="count"></div>', 'Tabs', () => setPanel(panel === 'tabs' ? '' : 'tabs')));
       bar.append(iconBtn(ICON.more, 'Menu', () => setPanel(panel === 'menu' ? '' : 'menu')));
       const c = bar.querySelector('.count');
-      if (c) c.textContent = S.tabs.tabs.length > 99 ? ':D' : String(S.tabs.tabs.length || 1);
+      // the number of tabs of the kind in front (private tabs are counted apart)
+      const n = S.tabs.tabs.filter(t => !!t.p === S.priv).length;
+      if (c) c.textContent = n > 99 ? ':D' : String(n || 1);
     }
     if (S.loading && !editing) bar.append(el('div', { class: 'prog' }));
     wrap.append(bar);
+    if (L.on && (panel === '' || panel === 'menu') && !editing) wrap.append(listenStrip());
 
     if (panel === 'editor') {
       editorList = el('div', { class: 'panel' });
@@ -249,6 +339,10 @@
       drawEditorList();
     } else if (panel === 'tabs') {
       wrap.append(tabsPanel());
+    } else if (panel === 'group') {
+      wrap.append(groupPanel());
+    } else if (panel === 'translate') {
+      wrap.append(translatePanel());
     } else if (panel === 'menu') {
       wrap.append(el('div', { class: 'scrim', on: { click: () => setPanel('') } }), menuPanel());
     }
@@ -256,6 +350,10 @@
       editorInput.focus();
       const n = editorInput.value.length;
       editorInput.setSelectionRange(n, n);
+    } else if (F.on && F.input) {
+      F.input.focus();
+      const n = F.input.value.length;
+      F.input.setSelectionRange(n, n);
     }
     host.style.setProperty('bottom', panel && panel !== 'menu' ? '0' : 'auto');
     host.style.setProperty('pointer-events', 'auto');
@@ -342,48 +440,625 @@
   }
 
   // ---- the tab list
+  const GCOL = ['#5f6368', '#1a73e8', '#d93025', '#f9ab00', '#1e8e3e', '#d01884', '#9334e6', '#007b83', '#e8710a'];
+  const GNAME = ['Grey', 'Blue', 'Red', 'Yellow', 'Green', 'Pink', 'Purple', 'Cyan', 'Orange'];
+  const groupById = id => S.tabs.groups.find(g => g.id === id) || null;
+  const gcolor = g => GCOL[g && g.color >= 0 && g.color < GCOL.length ? g.color : 0];
+
+  const tabCard = t => {
+    const isInternal = isOwn(t.url);
+    const name = t.title || (isInternal ? (t.p ? 'New Incognito tab' : 'New tab') : hostOf(t.url) || t.url);
+    const g = t.g ? groupById(t.g) : null;
+    const attrs = {
+      class: 'card' + (t.id === S.tabs.active ? ' on' : '') + (t.p ? ' priv' : '') + (g ? ' g' : ''),
+      role: 'button', tabindex: '0',
+      on: { click: () => { panel = ''; send('tab', { id: t.id }); draw(); } },
+    };
+    if (g) attrs.style = '--gc:' + gcolor(g);
+    const card = el('div', attrs);
+    card.append(el('div', { class: 'top' },
+      el('span', { class: 'ti', text: name }),
+      iconBtn(ICON.close, 'Close ' + name, e => { e.stopPropagation(); send('closeTab', { id: t.id }); }),
+    ));
+    card.append(el('div', { class: 'body', text: isInternal ? '' : shorten(t.url) }));
+    return card;
+  };
+
+  const groupHead = (g, count) => {
+    const b = el('button', { class: 'ghead', 'aria-label': 'Edit group ' + (g.name || 'without a name'), style: '--gc:' + gcolor(g), on: { click: () => openGroupEditor(g) } });
+    b.append(el('span', { class: 'dot' }), el('span', { class: 'gn', text: g.name || 'Group without a name' }), el('span', { class: 'gc', text: count === 1 ? '1 tab' : count + ' tabs' }));
+    return b;
+  };
+
   const tabsPanel = () => {
     const p = el('div', { class: 'panel' });
-    const n = S.tabs.tabs.length;
-    p.append(el('div', { class: 'head' }, el('span', { text: n === 1 ? '1 tab' : n + ' tabs' })));
+    const normal = S.tabs.tabs.filter(t => !t.p);
+    const priv = S.tabs.tabs.filter(t => t.p);
+    p.append(el('div', { class: 'head' }, el('span', { text: normal.length === 1 ? '1 tab' : normal.length + ' tabs' })));
     p.append(el('div', { class: 'acts' },
       el('button', { class: 'btn main', text: 'New tab', on: { click: () => { panel = ''; send('newTab'); draw(); } } }),
+      el('button', { class: 'btn', text: 'New Incognito tab', on: { click: () => { panel = ''; send('newPrivateTab'); draw(); } } }),
+    ));
+    p.append(el('div', { class: 'acts' },
       el('button', { class: 'btn', text: 'Close all tabs', on: { click: () => { panel = ''; send('closeAll'); draw(); } } }),
     ));
-    const grid = el('div', { class: 'grid' });
-    for (const t of S.tabs.tabs) {
-      const isInternal = isOwn(t.url);
-      const name = t.title || (isInternal ? 'New tab' : hostOf(t.url) || t.url);
-      const card = el('div', { class: 'card' + (t.id === S.tabs.active ? ' on' : ''), role: 'button', tabindex: '0', on: { click: () => { panel = ''; send('tab', { id: t.id }); draw(); } } });
-      card.append(el('div', { class: 'top' },
-        el('span', { class: 'ti', text: name }),
-        iconBtn(ICON.close, 'Close ' + name, e => { e.stopPropagation(); send('closeTab', { id: t.id }); }),
-      ));
-      card.append(el('div', { class: 'body', text: isInternal ? '' : shorten(t.url) }));
-      grid.append(card);
+    // the tabs of one group sit side by side in the list: each run of them gets its heading
+    let grid = null;
+    let run = -1;
+    for (const t of normal) {
+      const gid = t.g && groupById(t.g) ? t.g : 0;
+      if (!grid || gid !== run) {
+        run = gid;
+        if (gid) p.append(groupHead(groupById(gid), normal.filter(x => x.g === gid).length));
+        grid = el('div', { class: 'grid' });
+        p.append(grid);
+      }
+      grid.append(tabCard(t));
     }
-    p.append(grid);
+    if (priv.length) {
+      p.append(el('div', { class: 'head' }, el('span', { text: 'Incognito tabs (' + priv.length + ')' })));
+      const pg = el('div', { class: 'grid' });
+      for (const t of priv) pg.append(tabCard(t));
+      p.append(pg);
+    }
     return p;
   };
 
+  // ---- tab groups
+  let G = { mode: '', group: 0, name: '', color: 1 }; // mode: 'pick' (choose a group), 'new' or 'edit' (name and colour)
+
+  function openGroupEditor(g) {
+    G = g ? { mode: 'edit', group: g.id, name: g.name || '', color: g.color || 0 } : { mode: 'new', group: 0, name: '', color: 1 };
+    setPanel('group');
+  }
+
+  const groupPanel = () => {
+    const p = el('div', { class: 'panel' });
+    if (G.mode === 'pick') {
+      p.append(el('div', { class: 'head' }, el('span', { text: 'Add tab to group' })));
+      for (const g of S.tabs.groups) {
+        const n = S.tabs.tabs.filter(t => t.g === g.id).length;
+        const r = el('button', { class: 'row', style: '--gc:' + gcolor(g), on: { click: () => { send('groupAdd', { group: g.id }); toast('Tab added to ' + (g.name || 'the group')); setPanel(''); } } });
+        r.append(el('span', { class: 'dot' }), el('div', { class: 'col l1', text: g.name || 'Group without a name' }), el('span', { class: 'gc', text: n === 1 ? '1 tab' : n + ' tabs' }));
+        p.append(r);
+      }
+      p.append(el('button', { class: 'row', on: { click: () => openGroupEditor(null) } }, el('span', { html: ICON.plus }), el('div', { class: 'col', text: 'New group' })));
+      return p;
+    }
+    const editing = G.mode === 'edit';
+    p.append(el('div', { class: 'head' }, el('span', { text: editing ? 'Edit group' : 'New tab group' })));
+    const form = el('div', { class: 'form' });
+    const input = el('input', { type: 'text', id: 'gname', maxlength: '30', autocomplete: 'off', placeholder: 'Name (you can leave it empty)', 'aria-label': 'Group name' });
+    input.value = G.name;
+    input.addEventListener('input', () => { G.name = input.value; });
+    form.append(el('label', { for: 'gname', text: 'Name' }), input);
+    form.append(el('label', { text: 'Colour' }));
+    const sw = el('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Colour' });
+    const swatches = GCOL.map((c, i) => {
+      const b = el('button', { class: 'sw' + (i === G.color ? ' on' : ''), style: '--gc:' + c, role: 'radio', 'aria-label': GNAME[i], 'aria-checked': i === G.color ? 'true' : 'false', html: ICON.check });
+      b.addEventListener('click', () => {
+        G.color = i;
+        swatches.forEach((x, j) => { x.className = 'sw' + (j === i ? ' on' : ''); x.setAttribute('aria-checked', j === i ? 'true' : 'false'); });
+      });
+      return b;
+    });
+    swatches.forEach(b => sw.append(b));
+    form.append(sw);
+    const acts = el('div', { class: 'acts', style: 'padding:0' });
+    acts.append(el('button', { class: 'btn main', text: 'Done', on: { click: () => {
+      if (editing) {
+        send('groupEdit', { group: G.group, name: G.name, color: G.color });
+        setPanel('tabs');
+      } else {
+        send('groupNew', { name: G.name, color: G.color });
+        toast('Tab added to a new group');
+        setPanel('');
+      }
+    } } }));
+    acts.append(el('button', { class: 'btn', text: 'Cancel', on: { click: () => setPanel(editing ? 'tabs' : '') } }));
+    if (editing) acts.append(el('button', { class: 'btn', text: 'Ungroup', on: { click: () => { send('groupUngroup', { group: G.group }); setPanel('tabs'); } } }));
+    form.append(acts);
+    p.append(form);
+    return p;
+  };
+
+  /** The menu row for the group: take the tab out, pick a group, or make the first one. */
+  const groupRow = () => {
+    const t = S.tabs.tabs.find(x => x.id === S.tabs.active);
+    if (t && t.g && groupById(t.g)) return menuRow(ICON.groups, 'Remove tab from group', () => send('groupRemove'));
+    if (S.tabs.groups.length) return menuRow(ICON.groups, 'Add tab to group', () => { G = { mode: 'pick', group: 0, name: '', color: 1 }; setPanel('group'); });
+    return menuRow(ICON.groups, 'Add tab to new group', () => openGroupEditor(null));
+  };
+
+  // ---- Translate (the page is opened through Google's translation service: the app makes the address)
+  const translatePanel = () => {
+    const p = el('div', { class: 'panel' });
+    p.append(el('div', { class: 'head' }, el('span', { text: 'Translate this page to' })));
+    p.append(el('p', { class: 'note', text: 'The page is opened through Google Translate, so Google can see it. Some pages cannot be translated this way.' }));
+    if (S.translated) {
+      p.append(el('button', { class: 'row', on: { click: () => { panel = ''; send('showOriginal'); draw(); } } }, el('span', { html: ICON.translate }), el('div', { class: 'col', text: 'Show original' })));
+    }
+    if (!S.langs) {
+      p.append(el('div', { class: 'empty', text: 'One moment\u2026' }));
+      return p;
+    }
+    const row = l => el('button', { class: 'row', on: { click: () => { panel = ''; send('translate', { code: l.c }); draw(); } } },
+      el('span', { html: l.c === S.langs.target ? ICON.check : '' }), el('div', { class: 'col', text: l.n }));
+    if (S.langs.mine.length) {
+      p.append(el('div', { class: 'head' }, el('span', { text: 'Your languages' })));
+      for (const l of S.langs.mine) p.append(row(l));
+    }
+    p.append(el('div', { class: 'head' }, el('span', { text: 'All languages' })));
+    for (const l of S.langs.all) p.append(row(l));
+    return p;
+  };
+
+  function openTranslate() {
+    send('translatePanel');
+    setPanel('translate');
+  }
+
+  // ---- Find in page
+  // The matches are found in the text of the page and painted with the page's highlight list (CSS.highlights), which
+  // changes nothing in the page and stays while the cursor is in the box. Without it the match is selected instead.
+  const F = { on: false, url: '', q: '', ran: null, ranges: [], i: 0, timer: 0, input: null, label: null, sheet: null };
+
+  const findText = () => (F.ran === null || F.ran === '' ? '' : F.ranges.length ? (F.i + 1) + '/' + F.ranges.length : 'No matches');
+
+  const escapeRe = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const textNodes = () => {
+    const out = [];
+    const body = doc.body;
+    if (!body || !doc.createTreeWalker) return out;
+    const skip = /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|OPTION|TEMPLATE|HEAD|TITLE)$/;
+    const w = doc.createTreeWalker(body, 4 /* NodeFilter.SHOW_TEXT */, null);
+    let n;
+    let seen = 0;
+    while ((n = w.nextNode()) && seen < 60000) {
+      seen++;
+      const v = n.nodeValue;
+      const p = n.parentElement;
+      if (!v || !p || !v.trim() || skip.test(p.tagName)) continue;
+      if (p.closest && p.closest('#__rm_reading_mode')) continue;
+      let shown = true;
+      try {
+        shown = typeof p.checkVisibility === 'function' ? p.checkVisibility() : !!(p.offsetWidth || p.offsetHeight || p.getClientRects().length);
+      } catch (e) {
+        shown = true;
+      }
+      if (shown) out.push(n);
+    }
+    return out;
+  };
+
+  const hasHighlights = () => typeof Highlight === 'function' && window.CSS && CSS.highlights && typeof CSSStyleSheet === 'function';
+
+  const findPaint = () => {
+    if (hasHighlights()) {
+      try {
+        if (!F.sheet) {
+          F.sheet = new CSSStyleSheet();
+          F.sheet.replaceSync('::highlight(rmfind){background-color:#ffe066;color:#000}::highlight(rmfindcur){background-color:#ff9632;color:#000}');
+          doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, F.sheet];
+        }
+        CSS.highlights.delete('rmfind');
+        CSS.highlights.delete('rmfindcur');
+        if (F.ranges.length) {
+          CSS.highlights.set('rmfind', new Highlight(...F.ranges));
+          CSS.highlights.set('rmfindcur', new Highlight(F.ranges[F.i]));
+        }
+        return;
+      } catch (e) {
+        /* fall through to the selection */
+      }
+    }
+    try {
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      if (F.ranges.length) sel.addRange(F.ranges[F.i]);
+    } catch (e) {
+      /* no selection: the scrolling still shows the match */
+    }
+  };
+
+  const findUnpaint = () => {
+    try {
+      if (hasHighlights()) {
+        CSS.highlights.delete('rmfind');
+        CSS.highlights.delete('rmfindcur');
+        if (F.sheet) doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(x => x !== F.sheet);
+        F.sheet = null;
+      } else if (F.ranges.length) {
+        window.getSelection().removeAllRanges();
+      }
+    } catch (e) {
+      /* nothing was painted */
+    }
+  };
+
+  const findShow = () => {
+    const r = F.ranges[F.i];
+    if (r) {
+      let rect = null;
+      try {
+        rect = r.getBoundingClientRect();
+      } catch (e) {
+        rect = null;
+      }
+      if (rect && (rect.width || rect.height)) {
+        const top = HEIGHT + 24;
+        const bottom = (window.innerHeight || 600) - 80;
+        if (rect.top < top || rect.bottom > bottom) window.scrollBy(0, rect.top - (window.innerHeight || 600) / 3);
+      } else if (r.startContainer && r.startContainer.parentElement) {
+        r.startContainer.parentElement.scrollIntoView({ block: 'center' });
+      }
+    }
+    findPaint();
+    if (F.label) F.label.textContent = findText();
+  };
+
+  /** Looks for the words again (the first match is shown). */
+  function findRun(q) {
+    F.ran = q;
+    F.ranges = [];
+    F.i = 0;
+    const needle = q.trim() === '' ? '' : q;
+    if (needle) {
+      const re = new RegExp(escapeRe(needle), 'gi');
+      for (const n of textNodes()) {
+        const v = n.nodeValue;
+        re.lastIndex = 0;
+        let m;
+        while ((m = re.exec(v)) && F.ranges.length < 3000) {
+          if (m[0].length === 0) {
+            re.lastIndex++;
+            continue;
+          }
+          try {
+            const r = doc.createRange();
+            r.setStart(n, m.index);
+            r.setEnd(n, m.index + m[0].length);
+            F.ranges.push(r);
+          } catch (e) {
+            /* the text changed under us: skip it */
+          }
+        }
+        if (F.ranges.length >= 3000) break;
+      }
+    }
+    // start at the first match that is on the screen or below it
+    if (F.ranges.length) {
+      const k = F.ranges.findIndex(r => {
+        try {
+          return r.getBoundingClientRect().top >= HEIGHT;
+        } catch (e) {
+          return false;
+        }
+      });
+      F.i = k > 0 ? k : 0;
+    }
+    findShow();
+  }
+
+  function findStep(dir) {
+    if (!F.ranges.length) {
+      if (F.label) F.label.textContent = findText();
+      return;
+    }
+    F.i = (F.i + dir + F.ranges.length) % F.ranges.length;
+    findShow();
+  }
+
+  function findOpen() {
+    F.on = true;
+    F.q = '';
+    F.ran = null;
+    F.ranges = [];
+    F.i = 0;
+    panel = '';
+    draw();
+  }
+
+  function findClose() {
+    if (!F.on) return;
+    F.on = false;
+    findUnpaint();
+    F.ranges = [];
+    F.ran = null;
+    F.q = '';
+    draw();
+  }
+
+  // ---- Reading mode and Listen to this page (ui/reader.js)
+  const readerRun = mode => {
+    if (typeof READER !== 'function') return 'none';
+    try {
+      return READER(mode, dark(), HEIGHT);
+    } catch (e) {
+      return 'none';
+    }
+  };
+  const reading = () => !!doc.getElementById('__rm_reading_mode');
+
+  /** The bar goes back on top of anything the page or the reading view added after it. */
+  const onTop = () => {
+    if (root && host.nextSibling) root.append(host);
+  };
+
+  const toggleReading = () => {
+    const r = readerRun('show');
+    if (r === 'on') {
+      onTop();
+    } else if (r === 'none') {
+      toast('There is no article on this page to show in Reading mode.');
+    }
+    draw();
+  };
+
+  /** Cuts the text into pieces for the voice: each at most `max` characters, at a line end or a sentence end where it can. */
+  const chunks = (text, max) => {
+    const out = [];
+    if (typeof text !== 'string' || max < 20) return out;
+    const t = text.length > 200000 ? text.slice(0, 200000) : text;
+    const pieces = [];
+    const cutPoint = s => {
+      let best = -1;
+      for (let i = max - 1; i >= Math.floor(max / 2); i--) {
+        if ('.!?\u3002\u0964\u06d4\uff01\uff1f'.indexOf(s[i]) >= 0) {
+          best = i + 1;
+          break;
+        }
+      }
+      if (best < 0) {
+        for (let i = max - 1; i >= Math.floor(max / 2); i--) {
+          if (/\s/.test(s[i])) {
+            best = i;
+            break;
+          }
+        }
+      }
+      if (best < 0) {
+        best = max;
+        const c = s.charCodeAt(best - 1);
+        if (c >= 0xd800 && c <= 0xdbff) best--;
+      }
+      return Math.max(1, best);
+    };
+    for (const line of t.split(/\r?\n/)) {
+      let s = line.trim();
+      while (s.length > max) {
+        const cut = cutPoint(s);
+        const head = s.slice(0, cut).trim();
+        if (head) pieces.push(head);
+        s = s.slice(cut).trim();
+      }
+      if (s) pieces.push(s);
+    }
+    let cur = '';
+    for (const p of pieces) {
+      if (cur && cur.length + 1 + p.length > max) {
+        out.push(cur);
+        cur = '';
+      }
+      cur = cur ? cur + '\n' + p : p;
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+
+  /** A page's lang ("en", "en_US", "pt-BR") as a language tag, or "" when it is not one the voice could use. */
+  const speechTag = lang => {
+    const t = String(lang || '').trim().replace(/_/g, '-');
+    return /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/.test(t) ? t : '';
+  };
+
+  const L = { on: false, paused: false, parts: [], i: 0, gen: 0, lang: '' };
+
+  const canSpeak = () => !!window.speechSynthesis && typeof window.SpeechSynthesisUtterance === 'function';
+
+  function listenStop() {
+    const was = L.on;
+    L.on = false;
+    L.paused = false;
+    L.gen++;
+    try {
+      if (canSpeak()) window.speechSynthesis.cancel();
+    } catch (e) {
+      /* nothing is being said */
+    }
+    if (was) draw();
+  }
+
+  function speakPart() {
+    const gen = ++L.gen; // callbacks of an earlier piece see another number and do nothing
+    try {
+      const u = new window.SpeechSynthesisUtterance(L.parts[L.i]);
+      const tag = speechTag(L.lang);
+      if (tag) u.lang = tag;
+      u.onend = () => {
+        if (gen !== L.gen || !L.on || L.paused) return;
+        L.i++;
+        if (L.i >= L.parts.length) listenStop();
+        else speakPart();
+      };
+      u.onerror = e => {
+        if (gen !== L.gen) return;
+        const why = e && e.error;
+        if (why === 'canceled' || why === 'interrupted') return;
+        listenStop();
+        toast('The phone could not read this page aloud.');
+      };
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(u);
+    } catch (e) {
+      listenStop();
+      toast('The phone could not read this page aloud.');
+    }
+  }
+
+  function listenStart() {
+    if (!canSpeak()) {
+      toast('This web view cannot read pages aloud.');
+      return;
+    }
+    let o = null;
+    try {
+      const r = readerRun('text');
+      o = typeof r === 'string' ? parse(r) : null;
+    } catch (e) {
+      o = null;
+    }
+    const text = o && typeof o.text === 'string' ? o.text.trim() : '';
+    if (!text) {
+      toast('There is nothing on this page to read aloud.');
+      return;
+    }
+    L.on = true;
+    L.paused = false;
+    L.parts = chunks(text, 3000);
+    L.i = 0;
+    L.lang = o.lang || '';
+    draw();
+    speakPart();
+  }
+
+  function listenPause() {
+    if (!L.on) return;
+    if (L.paused) {
+      L.paused = false;
+      speakPart(); // starts the piece it stopped in again
+    } else {
+      L.paused = true;
+      L.gen++;
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {
+        /* nothing is being said */
+      }
+    }
+    draw();
+  }
+
+  const listenStrip = () => el('div', { class: 'strip' },
+    el('span', { html: ICON.listen }),
+    el('span', { class: 'sl', text: L.paused ? 'Paused' : 'Listening to this page' }),
+    el('button', { class: 'sb', text: L.paused ? 'Resume' : 'Pause', on: { click: listenPause } }),
+    el('button', { class: 'sb', text: 'Stop', on: { click: listenStop } }),
+  );
+
+  // ---- Desktop site
+  // The web view's own user agent cannot be changed from here, so sites still see the phone. What this does: the page is
+  // laid out 1024 pixels wide, as a computer would, and the scripts of the page are told they run on a computer.
+  const desktopAgent = ua => String(ua || '').replace(/\(Linux; Android[^)]*\)/, '(X11; Linux x86_64)').replace(' Mobile Safari', ' Safari');
+  let deskTold = false;
+  const applyDesktop = () => {
+    if (!S.desktop || !isWeb()) return;
+    try {
+      let m = doc.querySelector('meta[name=viewport]');
+      if (!m) {
+        m = doc.createElement('meta');
+        m.name = 'viewport';
+        (doc.head || root).appendChild(m);
+      }
+      if (m.getAttribute('content') !== 'width=1024') m.setAttribute('content', 'width=1024');
+    } catch (e) {
+      /* the page has no place for it yet: it is tried again when the page has loaded */
+    }
+    if (deskTold) return;
+    deskTold = true;
+    const ua = desktopAgent(navigator.userAgent);
+    const fake = (name, value) => {
+      try {
+        Object.defineProperty(navigator, name, { get: () => value, configurable: true });
+      } catch (e) {
+        /* this web view does not let it be changed */
+      }
+    };
+    fake('userAgent', ua);
+    fake('appVersion', ua.replace(/^Mozilla\//, ''));
+    fake('platform', 'Linux x86_64');
+    fake('maxTouchPoints', 0);
+    fake('userAgentData', undefined);
+  };
+
   // ---- the menu
-  const menuRow = (icon, label, fn) => el('button', { class: 'row', on: { click: () => { panel = ''; draw(); fn(); } } }, el('span', { html: icon }), el('div', { class: 'col', text: label }));
+  const menuRow = (icon, label, fn, cls) => el('button', { class: 'row' + (cls ? ' ' + cls : ''), role: 'menuitem', on: { click: () => { panel = ''; draw(); fn(); } } }, el('span', { html: icon }), el('div', { class: 'col', text: label }));
+
+  const isWeb = () => /^https?:\/\//i.test(S.url) && !isOwn(S.url);
+
+  const canBack = () => {
+    try {
+      if (window.navigation && typeof window.navigation.canGoBack === 'boolean') return window.navigation.canGoBack;
+    } catch (e) {
+      /* fall through */
+    }
+    return window.history.length > 1;
+  };
+  const canForward = () => {
+    try {
+      if (window.navigation && typeof window.navigation.canGoForward === 'boolean') return window.navigation.canGoForward;
+    } catch (e) {
+      /* fall through */
+    }
+    return true;
+  };
+  const reloadOrStop = () => (S.loading ? window.stop() : window.location.reload());
 
   const menuPanel = () => {
-    const m = el('div', { class: 'menu' });
-    m.append(menuRow(ICON.plus, 'New tab', () => send('newTab')));
-    const web = /^https?:\/\//i.test(S.url) && !isOwn(S.url);
+    const m = el('div', { class: 'menu', role: 'menu' });
+    const web = isWeb();
+    const quick = (icon, label, enabled, fn) => {
+      const a = { class: 'qb', 'aria-label': label, html: icon, on: { click: () => { panel = ''; draw(); fn(); } } };
+      if (!enabled) a.disabled = '';
+      return el('button', a);
+    };
+    m.append(el('div', { class: 'qrow' },
+      quick(ICON.back, 'Back', canBack(), () => window.history.back()),
+      quick(ICON.forward, 'Forward', canForward(), () => window.history.forward()),
+      quick(S.bookmarked ? ICON.star : ICON.starOff, S.bookmarked ? 'Remove bookmark' : 'Add bookmark', web, () => send('toggleBookmark')),
+      quick(S.loading ? ICON.close : ICON.reload, S.loading ? 'Stop loading' : 'Reload', true, reloadOrStop),
+    ));
+    const section = (...rows) => {
+      const r = rows.filter(Boolean);
+      if (!r.length) return;
+      m.append(el('hr'));
+      for (const x of r) m.append(x);
+    };
+    section(
+      menuRow(ICON.plus, 'New tab', () => send('newTab')),
+      menuRow(ICON.incognito, 'New Incognito tab', () => send('newPrivateTab')),
+      S.priv ? null : groupRow(),
+    );
+    section(
+      menuRow(ICON.history, 'History', () => send('openPage', { page: 'history' })),
+      menuRow(ICON.star, 'Bookmarks', () => send('openPage', { page: 'bookmarks' })),
+      menuRow(ICON.download, 'Downloads', () => send('openPage', { page: 'downloads' })),
+    );
     if (web) {
-      m.append(menuRow(S.bookmarked ? ICON.star : ICON.starOff, S.bookmarked ? 'Remove bookmark' : 'Add bookmark', () => send('toggleBookmark')));
-      m.append(menuRow(ICON.share, 'Share', share));
+      const desk = menuRow(ICON.desktop, 'Desktop site', () => send('toggleDesktop'));
+      desk.append(el('span', { class: 'chk' + (S.desktop ? ' on' : ''), html: S.desktop ? ICON.check : '', role: 'checkbox', 'aria-checked': S.desktop ? 'true' : 'false' }));
+      section(
+        menuRow(ICON.share, 'Share\u2026', share),
+        menuRow(ICON.find, 'Find in page', findOpen),
+        S.translated ? menuRow(ICON.translate, 'Show original', () => send('showOriginal')) : menuRow(ICON.translate, 'Translate\u2026', openTranslate),
+        L.on ? menuRow(ICON.stop, 'Stop listening', listenStop) : menuRow(ICON.listen, 'Listen to this page', listenStart),
+        menuRow(ICON.reader, reading() ? 'Exit Reading mode' : 'Show Reading mode', toggleReading),
+        menuRow(ICON.home, 'Add to Home screen', () => toast('Adding to the home screen is not in the Rust version yet.'), 'dim'),
+        desk,
+      );
     }
-    m.append(el('hr'));
-    m.append(menuRow(ICON.star, 'Bookmarks', () => send('openPage', { page: 'bookmarks' })));
-    m.append(menuRow(ICON.history, 'History', () => send('openPage', { page: 'history' })));
-    m.append(menuRow(ICON.download, 'Downloads', () => send('openPage', { page: 'downloads' })));
-    m.append(el('hr'));
-    m.append(menuRow(ICON.gear, 'Settings', () => send('openPage', { page: 'settings' })));
-    m.append(menuRow(ICON.help, 'Help', () => send('openPage', { page: 'help' })));
+    section(
+      menuRow(ICON.extension, 'Extensions', () => send('openPage', { page: 'settings#extensions' })),
+      S.site ? menuRow(S.paused ? ICON.play : ICON.pause, S.paused ? 'Turn add-ons back on for ' + S.site : 'Pause add-ons on ' + S.site, () => send('toggleSite')) : null,
+    );
+    section(
+      menuRow(ICON.trash, 'Delete browsing data', () => send('openPage', { page: 'settings#privacy' })),
+      menuRow(ICON.gear, 'Settings', () => send('openPage', { page: 'settings' })),
+      S.canDefault ? menuRow(ICON.help, 'Make RM Browser default', () => send('makeDefault')) : null,
+      menuRow(ICON.help, 'Help and About', () => send('openPage', { page: 'help' })),
+    );
+    // the first line of the menu is the round buttons, which need no line above them
     return m;
   };
 
@@ -419,7 +1094,9 @@
   }
 
   function setPanel(p) {
+    if (p && F.on) findClose();
     panel = p;
+    if (p) onTop(); // a reading view or the page may have added something after the bar
     draw();
   }
 
@@ -434,7 +1111,19 @@
         S.loading = !!m.loading;
         S.bookmarked = !!m.bookmarked;
         if (typeof m.theme === 'string') S.theme = m.theme;
-        if (m.tabs && Array.isArray(m.tabs.tabs)) S.tabs = m.tabs;
+        S.priv = !!m.private;
+        S.site = typeof m.site === 'string' ? m.site : null;
+        S.paused = !!m.paused;
+        S.desktop = !!m.desktop;
+        S.translated = !!m.translated;
+        S.canDefault = !!m.canDefault;
+        if (m.tabs && Array.isArray(m.tabs.tabs)) {
+          S.tabs = { active: m.tabs.active, tabs: m.tabs.tabs, groups: Array.isArray(m.tabs.groups) ? m.tabs.groups : [] };
+        }
+        // another page: what was being looked for is not on it
+        if (F.on && F.url && F.url !== S.url) findClose();
+        F.url = S.url;
+        applyDesktop();
         // the editor keeps what is being typed
         if (panel === 'editor') {
           const keep = editorText;
@@ -452,6 +1141,12 @@
           : [];
         if (m.open && panel !== 'editor') openEditor();
         else drawEditorList();
+        break;
+      }
+      case 'langs': {
+        const list = a => (Array.isArray(a) ? a.filter(x => x && typeof x.c === 'string' && typeof x.n === 'string').slice(0, 200).map(x => ({ c: x.c, n: x.n })) : []);
+        S.langs = { target: typeof m.target === 'string' ? m.target : '', mine: list(m.mine), all: list(m.all) };
+        if (panel === 'translate') draw();
         break;
       }
       case 'toast':
@@ -502,6 +1197,15 @@
     lastHref = window.location.href;
     send('barInit', { url: window.location.href, title: doc.title || '' });
   };
+  window.addEventListener('pagehide', () => {
+    try {
+      if (L.on && canSpeak()) window.speechSynthesis.cancel();
+    } catch (e) {
+      /* nothing is being said */
+    }
+  });
+  window.addEventListener('load', applyDesktop);
+  doc.addEventListener('DOMContentLoaded', applyDesktop);
   doc.addEventListener('fullscreenchange', attach);
   doc.addEventListener('webkitfullscreenchange', attach);
   if (window.matchMedia) {

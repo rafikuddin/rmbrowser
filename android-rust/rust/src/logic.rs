@@ -15,11 +15,35 @@ pub trait Host {
     fn eval(&self, js: &str);
     /// Loads an address in the web view.
     fn load(&self, url: &str);
+    /// Asks something of the phone (`Bridge.java`): a line of JSON with what to do.
+    fn android(&self, json: &str);
 }
 
 /// The messages of the bar. Only these are accepted from a web page, and only with the secret of this run.
-const BAR_CMDS: [&str; 10] =
-    ["barInit", "editor", "go", "newTab", "tab", "closeTab", "closeAll", "toggleBookmark", "openPage", "page"];
+const BAR_CMDS: [&str; 22] = [
+    "barInit",
+    "editor",
+    "go",
+    "newTab",
+    "newPrivateTab",
+    "tab",
+    "closeTab",
+    "closeAll",
+    "toggleBookmark",
+    "openPage",
+    "page",
+    "toggleDesktop",
+    "toggleSite",
+    "groupNew",
+    "groupAdd",
+    "groupRemove",
+    "groupEdit",
+    "groupUngroup",
+    "translatePanel",
+    "translate",
+    "showOriginal",
+    "makeDefault",
+];
 
 /// Messages of the browser's own pages that the page sends by itself (nobody pressed anything), so they get no answer.
 const QUIET: [&str; 4] = ["vaultOpen", "defaultCheck", "listBackups", "proxyCheck"];
@@ -30,14 +54,13 @@ const AUTH_HOSTS: [&str; 4] =
     ["login.microsoftonline.com", "login.live.com", "account.live.com", "login.microsoft.com"];
 
 /// Settings that this version does not do anything with yet. They are not saved, and the pages show them switched off.
-const NOT_YET: [&str; 8] = [
+const NOT_YET: [&str; 7] = [
     "use_translate",
     "offer_save_passwords",
     "autofill_passwords",
     "autofill_addresses",
     "ask_download_location",
     "show_downloads_done",
-    "cookies_3p",
     "suggest_search",
 ];
 
@@ -58,7 +81,15 @@ pub struct App<H: Host> {
     target: String,
     /// After a switch to another tab: the address that is loading and where to scroll it to when it has finished.
     restore: Option<(String, u32)>,
+    /// Android already sends web links here. True until the phone says otherwise, so the menu does not flash the row.
+    default_browser: bool,
+    /// The question a website has put to the person, while it is open.
+    ask: Option<device::Ask>,
+    /// The third-party cookie switch as last sent to the web view.
+    cookies_sent: Option<bool>,
 }
+
+mod device;
 
 /// A web address (the browser's own pages are http://app.localhost, so `loadable` alone would take them for one).
 fn web(url: &str) -> bool {
@@ -81,12 +112,13 @@ fn str_of(v: &Value, key: &str) -> String {
 impl<H: Host> App<H> {
     /// `token` is the secret of this run: the bar's script has it, web pages do not.
     pub fn new(host: H, state: State, token: &str) -> App<H> {
-        let mut urls = state.restore_tabs.clone();
-        let marker = urls.last().and_then(|l| l.strip_prefix("active:")).and_then(|n| n.parse::<usize>().ok());
-        if urls.last().map(|l| l.starts_with("active:")).unwrap_or(false) {
-            urls.pop();
+        let mut tabs = Tabs::restore_lines(&state.restore_tabs);
+        if state.settings.desktop_default {
+            let ids: Vec<u32> = tabs.list().iter().map(|t| t.id).collect();
+            for id in ids {
+                tabs.set_desktop(id, true);
+            }
         }
-        let tabs = Tabs::restore(&urls, marker.unwrap_or(0));
         let first = tabs.active().url.clone();
         App {
             host,
@@ -99,6 +131,9 @@ impl<H: Host> App<H> {
             old_url: String::new(),
             target: first,
             restore: None,
+            default_browser: true,
+            ask: None,
+            cookies_sent: None,
         }
     }
 
@@ -254,7 +289,63 @@ impl<H: Host> App<H> {
                 let u = self.tabs.active().url.clone();
                 self.begin_load(&u);
             }
+            "newPrivateTab" => {
+                self.remember_scroll(v);
+                self.new_private_tab();
+            }
             "toggleBookmark" => self.toggle_bookmark(),
+            "toggleDesktop" => self.toggle_desktop(),
+            "toggleSite" => self.toggle_site(),
+            "groupNew" => {
+                let id = self.tabs.active_id();
+                let color = v["color"].as_u64().and_then(|c| u8::try_from(c).ok()).unwrap_or(0);
+                if self.tabs.new_group(id, &str_of(v, "name"), color).is_some() {
+                    self.groups_changed();
+                } else {
+                    self.toast(if self.tabs.active().private {
+                        "Private tabs cannot be put in a group."
+                    } else {
+                        "There are too many tab groups."
+                    });
+                }
+            }
+            "groupAdd" => {
+                let id = self.tabs.active_id();
+                let g = v["group"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+                if self.tabs.add_to_group(id, g) {
+                    self.groups_changed();
+                }
+            }
+            "groupRemove" => {
+                let id = self.tabs.active_id();
+                if self.tabs.remove_from_group(id) {
+                    self.groups_changed();
+                }
+            }
+            "groupEdit" => {
+                let g = v["group"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+                let name = v["name"].as_str();
+                let color = v["color"].as_u64().and_then(|c| u8::try_from(c).ok());
+                if self.tabs.edit_group(g, name, color) {
+                    self.groups_changed();
+                }
+            }
+            "groupUngroup" => {
+                let g = v["group"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+                if self.tabs.ungroup(g) {
+                    self.groups_changed();
+                }
+            }
+            "translatePanel" => self.push_langs(),
+            "translate" => self.translate_page(&str_of(v, "code")),
+            "showOriginal" => {
+                let url = self.tabs.active().url.clone();
+                match rules::original_of(&url) {
+                    Some(o) => self.navigate(&o),
+                    None => self.toast("This page is not a translated page."),
+                }
+            }
+            "makeDefault" => self.phone(serde_json::json!({ "do": "defaultMake" })),
             "openPage" => {
                 let page = str_of(v, "page");
                 self.navigate(&rules::internal(&page));
@@ -284,12 +375,151 @@ impl<H: Host> App<H> {
 
     fn new_tab(&mut self) {
         match self.tabs.open(&rules::internal("newtab")) {
-            Some(_) => {
+            Some(id) => {
+                if self.state.settings.desktop_default {
+                    self.tabs.set_desktop(id, true);
+                }
                 let u = self.tabs.active().url.clone();
                 self.begin_load(&u);
             }
             None => self.toast("There are too many tabs open. Close one first."),
         }
+    }
+
+    fn new_private_tab(&mut self) {
+        match self.tabs.open_private(&rules::internal("private")) {
+            Some(id) => {
+                if self.state.settings.desktop_default {
+                    self.tabs.set_desktop(id, true);
+                }
+                let u = self.tabs.active().url.clone();
+                self.begin_load(&u);
+            }
+            None => self.toast("There are too many tabs open. Close one first."),
+        }
+    }
+
+    /// The tab groups changed: the tab list is drawn again and the new arrangement is kept.
+    fn groups_changed(&mut self) {
+        self.push_bar();
+        self.persist();
+    }
+
+    /// "Desktop site" for the tab in front: the page is loaded again and the bar script lays it out as a computer would.
+    /// The web view's own user agent cannot be changed while it runs, so sites still see the phone's.
+    fn toggle_desktop(&mut self) {
+        let tab = self.tabs.active().clone();
+        if !web(&tab.url) {
+            self.toast("Desktop site is for web pages.");
+            return;
+        }
+        self.tabs.set_desktop(tab.id, !tab.desktop);
+        self.toast(if tab.desktop { "Desktop site is off for this tab" } else { "Desktop site is on for this tab" });
+        self.begin_load(&tab.url);
+    }
+
+    /// The site of the page in front as the add-ons know it (no "www.", no port), or None for a page that is not a web
+    /// page and for the sign-in pages, where the add-ons never run.
+    fn addon_site(&self) -> Option<String> {
+        let url = &self.tabs.active().url;
+        if !web(url) {
+            return None;
+        }
+        let host = rules::host_of(url);
+        let host = host.split(':').next().unwrap_or("");
+        let site = state::clean_site(host)?;
+        if AUTH_HOSTS.contains(&site.as_str()) {
+            None
+        } else {
+            Some(site)
+        }
+    }
+
+    /// Pause (or turn back on) the add-ons on the site of the page in front. The page is loaded again.
+    fn toggle_site(&mut self) {
+        let site = match self.addon_site() {
+            Some(s) => s,
+            None => {
+                self.toast("Add-ons do not run on this page.");
+                return;
+            }
+        };
+        let url = self.tabs.active().url.clone();
+        let list = &mut self.state.settings.addon_off_sites;
+        let paused = list.iter().any(|x| *x == site);
+        if paused {
+            list.retain(|x| *x != site);
+        } else if list.len() >= 200 {
+            self.toast("Too many sites are on the list of paused sites.");
+            return;
+        } else {
+            list.push(site.clone());
+        }
+        self.state.save();
+        self.push_state();
+        self.toast(&if paused {
+            format!("Add-ons are back on for {site}")
+        } else {
+            format!("Add-ons are paused on {site}")
+        });
+        self.begin_load(&url);
+    }
+
+    /// The language the words of Google's translation page are in: the first preferred language, else English.
+    fn ui_language(&self) -> String {
+        let b = self.state.settings.languages.first().map(|l| translate::base(l)).unwrap_or_default();
+        if b.is_empty() {
+            "en".to_string()
+        } else {
+            b
+        }
+    }
+
+    /// Opens the page in front through Google's translation service, translated into `code`.
+    fn translate_page(&mut self, code: &str) {
+        let url = self.tabs.active().url.clone();
+        let g = match translate::google_code(code) {
+            Some(g) => g,
+            None => {
+                self.toast("That language is not on the list.");
+                return;
+            }
+        };
+        // a page that is already translated is translated again from the page it came from
+        let source = rules::original_of(&url).unwrap_or(url);
+        if !web(&source) {
+            self.toast("Only web pages can be translated.");
+            return;
+        }
+        let ui = self.ui_language();
+        match rules::translate_url(&source, &g, &ui) {
+            Some(u) => self.navigate(&u),
+            None => self.toast("This page cannot be translated."),
+        }
+    }
+
+    /// The list of languages for the Translate panel: the preferred ones first, then all of them.
+    fn push_langs(&self) {
+        let st = &self.state.settings;
+        let target = translate::target(&st.translate_target, &st.languages);
+        let mut mine: Vec<String> = vec![];
+        for l in &st.languages {
+            let b = translate::base(l);
+            if !b.is_empty() && !mine.contains(&b) && translate::google_code(&b).is_some() {
+                mine.push(b);
+            }
+        }
+        let item =
+            |c: &str| format!("{{\"c\":{},\"n\":{}}}", rules::json_string(c), rules::json_string(&translate::name(c)));
+        let mine_json: Vec<String> = mine.iter().map(|c| item(c)).collect();
+        let all_json: Vec<String> = translate::targets().iter().map(|(c, _)| item(c)).collect();
+        let msg = format!(
+            "{{\"type\":\"langs\",\"target\":{},\"mine\":[{}],\"all\":[{}]}}",
+            rules::json_string(&target),
+            mine_json.join(","),
+            all_json.join(",")
+        );
+        self.send_bar(&msg);
     }
 
     fn toggle_bookmark(&mut self) {
@@ -333,6 +563,8 @@ impl<H: Host> App<H> {
         self.awaiting = true;
         self.loading = true;
         self.target = url.to_string();
+        self.ask = None; // the page that asked is going away
+        self.sync_cookies();
         self.host.load(url);
         self.push_bar();
         self.persist();
@@ -343,12 +575,18 @@ impl<H: Host> App<H> {
             return;
         }
         let tab = self.tabs.active();
+        if tab.private {
+            return; // what is read in a private tab is not written down
+        }
         let title = if tab.title.is_empty() { rules::host_of(url) } else { tab.title.clone() };
         self.state.push_history(url, &title);
         self.state.save();
     }
 
     fn fix_history_title(&mut self, title: &str) {
+        if self.tabs.active().private {
+            return;
+        }
         let url = self.tabs.active().url.clone();
         let mut changed = false;
         if let Some(h) = self.state.history.first_mut() {
@@ -362,10 +600,10 @@ impl<H: Host> App<H> {
         }
     }
 
-    /// Remembers the open tabs for the next start (the last entry says which one was active).
+    /// Remembers the open tabs for the next start: the addresses of the tabs that are not private, the tab groups, and last
+    /// which tab was active (see `Tabs::save_lines`).
     fn persist(&mut self) {
-        let (mut urls, active) = self.tabs.snapshot();
-        urls.push(format!("active:{active}"));
+        let urls = self.tabs.save_lines();
         if urls != self.state.restore_tabs {
             self.state.restore_tabs = urls;
             self.state.save();
@@ -383,14 +621,25 @@ impl<H: Host> App<H> {
     fn push_bar(&self) {
         let t = self.tabs.active();
         let bookmarked = self.state.bookmarks.iter().any(|b| b.url == t.url);
+        let site = self.addon_site();
+        let paused = site.as_ref().map(|s| self.state.settings.addon_off_sites.iter().any(|x| x == s)).unwrap_or(false);
+        let site_json = site.as_deref().map(rules::json_string).unwrap_or_else(|| "null".to_string());
         let msg = format!(
-            "{{\"type\":\"bar\",\"url\":{},\"display\":{},\"title\":{},\"loading\":{},\"bookmarked\":{},\"theme\":{},\"tabs\":{}}}",
+            "{{\"type\":\"bar\",\"url\":{},\"display\":{},\"title\":{},\"loading\":{},\"bookmarked\":{},\"theme\":{},\
+             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"tabs\":{}}}",
             rules::json_string(&t.url),
             rules::json_string(&rules::display(&t.url)),
             rules::json_string(&t.title),
             self.loading,
             bookmarked,
             rules::json_string(&self.state.settings.theme),
+            web(&t.url),
+            !self.default_browser,
+            site_json,
+            paused,
+            t.private,
+            t.desktop && web(&t.url),
+            rules::original_of(&t.url).is_some(),
             self.tabs.json()
         );
         self.send_bar(&msg);
@@ -448,6 +697,7 @@ impl<H: Host> App<H> {
         let sep = if head.trim_end().ends_with('{') { "" } else { "," };
         let mut out = head;
         out.push_str(sep);
+        out.push_str("\"rustPhone\":true,");
         out.push_str("\"proxy\":{\"active\":false,\"fellBack\":false,\"restart\":false},");
         out.push_str("\"pw\":{\"ready\":false,\"err\":");
         out.push_str(&rules::json_string("Saved passwords are not in the Rust version of RM Browser yet."));
@@ -523,6 +773,13 @@ impl<H: Host> App<H> {
                 self.push_state();
                 self.toast("Browsing history cleared");
             }
+            "sitePerm" | "siteReset" | "siteResetAll" => self.site_command(cmd, v),
+            "openDownloads" | "notifSettings" | "appSettings" => self.phone(serde_json::json!({ "do": cmd })),
+            "downloadsClear" => {
+                self.state.downloads.clear();
+                self.state.save();
+                self.push_state();
+            }
             "addonSite" => {
                 let raw = str_of(v, "host").trim().to_string();
                 let host = if raw.contains("://") { rules::host_of(&raw) } else { raw };
@@ -583,25 +840,32 @@ impl<H: Host> App<H> {
                 "ctrl_tab_recent" => st.ctrl_tab_recent = flag,
                 "hover_cards" => st.hover_cards = flag,
                 "spell_check" => st.spell_check = flag,
+                "perm_location" if ["ask", "block"].contains(&text.as_str()) => st.perm_location = text,
+                "perm_camera" if ["ask", "block"].contains(&text.as_str()) => st.perm_camera = text,
+                "perm_microphone" if ["ask", "block"].contains(&text.as_str()) => st.perm_microphone = text,
+                "cookies_3p" if ["allow", "incognito", "block"].contains(&text.as_str()) => st.cookies_3p = text,
+                "desktop_default" => st.desktop_default = flag,
                 _ => {}
             }
         }
         self.state.save();
+        self.sync_cookies();
         self.push_state();
         self.push_bar();
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
 
     #[derive(Clone, Default)]
-    struct Log {
-        evals: Rc<RefCell<Vec<String>>>,
-        loads: Rc<RefCell<Vec<String>>>,
+    pub struct Log {
+        pub evals: Rc<RefCell<Vec<String>>>,
+        pub loads: Rc<RefCell<Vec<String>>>,
+        pub asks: Rc<RefCell<Vec<String>>>,
     }
 
     impl Host for Log {
@@ -611,13 +875,16 @@ mod tests {
         fn load(&self, url: &str) {
             self.loads.borrow_mut().push(url.to_string());
         }
+        fn android(&self, json: &str) {
+            self.asks.borrow_mut().push(json.to_string());
+        }
     }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
     const PAGE: &str = "http://app.localhost/settings";
-    const WEB: &str = "https://example.com/a";
+    pub const WEB: &str = "https://example.com/a";
 
-    fn app() -> (App<Log>, Log) {
+    pub fn app() -> (App<Log>, Log) {
         // every test uses its own data folder, so nothing is read from or written to the real one
         use std::sync::atomic::{AtomicU32, Ordering};
         static N: AtomicU32 = AtomicU32::new(0);
@@ -630,7 +897,7 @@ mod tests {
         (app, log)
     }
 
-    fn bar(cmd: &str, extra: &str) -> String {
+    pub fn bar(cmd: &str, extra: &str) -> String {
         format!("{{\"cmd\":\"{cmd}\",\"tok\":\"{TOKEN}\"{extra}}}")
     }
 
@@ -1149,5 +1416,331 @@ mod tests {
         assert!(!e.contains("</script>"));
         assert!(!e.contains('\u{2028}'));
         assert!(!e.contains("<img"));
+    }
+
+    /// Loads `url` in the tab in front the way the web view reports it.
+    fn show(app: &mut App<Log>, url: &str) {
+        app.on_ipc(WEB, &bar("go", &format!(",\"text\":{}", rules::json_string(url))));
+        app.on_page_load(true, url);
+        app.on_page_load(false, url);
+    }
+
+    fn bar_field(log: &Log, key: &str) -> String {
+        // the last answer of the bar, as a value of the key (a crude look is enough for these checks)
+        let e = log.evals.borrow().iter().rev().find(|e| e.contains("\"type\":\"bar\"")).cloned().unwrap_or_default();
+        let at = e.find(&format!("\"{key}\":")).unwrap_or_else(|| panic!("no {key} in {e}"));
+        let rest = &e[at + key.len() + 3..];
+        let end = rest.find([',', '}']).unwrap_or(rest.len());
+        rest[..end].to_string()
+    }
+
+    #[test]
+    fn a_private_tab_is_not_written_down() {
+        let (mut app, log) = app();
+        show(&mut app, "https://example.com/open");
+        assert_eq!(app.state.history.len(), 1);
+        app.on_ipc(WEB, &bar("newPrivateTab", ""));
+        assert_eq!(app.tabs.len(), 2);
+        assert!(app.tabs.active().private);
+        assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/private");
+        assert_eq!(bar_field(&log, "private"), "true");
+        show(&mut app, "https://secret.example/page");
+        app.on_title("A secret title");
+        // not in the history, and the title did not touch the earlier entry
+        assert_eq!(app.state.history.len(), 1);
+        assert_eq!(app.state.history[0].url, "https://example.com/open");
+        // not kept for the next start
+        assert!(!app.state.restore_tabs.iter().any(|l| l.contains("secret")));
+        assert!(!app.state.restore_tabs.iter().any(|l| l.contains("private")));
+        // the tab stays private as it goes from page to page, and the bar says so
+        show(&mut app, "https://secret.example/other");
+        assert!(app.tabs.active().private);
+        assert_eq!(app.state.history.len(), 1);
+        // a normal tab is written down again
+        app.on_ipc(WEB, &bar("newTab", ""));
+        assert!(!app.tabs.active().private);
+        assert_eq!(bar_field(&log, "private"), "false");
+        show(&mut app, "https://example.com/again");
+        assert_eq!(app.state.history.len(), 2);
+        // and the start page of a private tab cannot be reached by typing
+        app.on_ipc(WEB, &bar("go", ",\"text\":\"about:private\""));
+        assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/newtab");
+        // the bar's tab list says which tabs are private
+        let tabs = app.tabs.json();
+        assert!(tabs.contains("\"p\":true") && tabs.contains("\"p\":false"));
+        // a private tab cannot be put in a group
+        let p = app.tabs.list().iter().find(|t| t.private).unwrap().id;
+        app.on_ipc(WEB, &bar("tab", &format!(",\"id\":{p}")));
+        app.on_ipc(WEB, &bar("groupNew", ",\"name\":\"x\",\"color\":1"));
+        assert!(app.tabs.groups().is_empty());
+        assert!(last_eval(&log).contains("cannot be put in a group"));
+    }
+
+    #[test]
+    fn a_private_tab_is_lost_at_the_next_start() {
+        let (mut app, _) = app();
+        show(&mut app, "https://example.com/one");
+        app.on_ipc(WEB, &bar("newPrivateTab", ""));
+        show(&mut app, "https://secret.example/");
+        let again = App::new(Log::default(), app.state.clone(), TOKEN);
+        assert_eq!(again.tabs.len(), 1);
+        assert_eq!(again.start_url(), "https://example.com/one");
+    }
+
+    #[test]
+    fn desktop_site() {
+        let (mut app, log) = app();
+        // not on the browser's own pages
+        app.on_ipc(WEB, &bar("toggleDesktop", ""));
+        assert!(!app.tabs.active().desktop);
+        assert!(last_eval(&log).contains("for web pages"));
+        show(&mut app, "https://example.com/a");
+        assert_eq!(bar_field(&log, "desktop"), "false");
+        let n = log.loads.borrow().len();
+        app.on_ipc(WEB, &bar("toggleDesktop", ""));
+        assert!(app.tabs.active().desktop);
+        // the page is loaded again
+        assert_eq!(log.loads.borrow().len(), n + 1);
+        assert_eq!(log.loads.borrow().last().unwrap(), "https://example.com/a");
+        assert_eq!(bar_field(&log, "desktop"), "true");
+        // it belongs to this tab
+        app.on_ipc(WEB, &bar("newTab", ""));
+        assert_eq!(bar_field(&log, "desktop"), "false");
+        let first = app.tabs.list()[0].id;
+        app.on_ipc(WEB, &bar("tab", &format!(",\"id\":{first}")));
+        assert_eq!(bar_field(&log, "desktop"), "true");
+        // and goes on when this tab goes to another site
+        show(&mut app, "https://other.example/");
+        assert_eq!(bar_field(&log, "desktop"), "true");
+        // a browser page is never shown as a desktop page
+        app.on_ipc(WEB, &bar("openPage", ",\"page\":\"settings\""));
+        assert_eq!(bar_field(&log, "desktop"), "false");
+        // off again
+        show(&mut app, "https://other.example/");
+        app.on_ipc(WEB, &bar("toggleDesktop", ""));
+        assert!(!app.tabs.active().desktop);
+        assert!(last_eval(&log).contains("\"desktop\":false") || bar_field(&log, "desktop") == "false");
+        // not kept for the next start
+        let again = App::new(Log::default(), app.state.clone(), TOKEN);
+        assert!(again.tabs.list().iter().all(|t| !t.desktop));
+    }
+
+    #[test]
+    fn pausing_the_add_ons_from_the_menu() {
+        let (mut app, log) = app();
+        // nothing to pause on a browser page
+        assert_eq!(bar_field(&log_after(&mut app), "site"), "null");
+        app.on_ipc(WEB, &bar("toggleSite", ""));
+        assert!(app.state.settings.addon_off_sites.is_empty());
+        assert!(last_eval(&log).contains("do not run on this page"));
+        show(&mut app, "https://www.News.Example.com:8443/a");
+        // a port is cut off, "www." too
+        assert_eq!(bar_field(&log, "site"), "\"news.example.com\"");
+        assert_eq!(bar_field(&log, "paused"), "false");
+        let n = log.loads.borrow().len();
+        app.on_ipc(WEB, &bar("toggleSite", ""));
+        assert_eq!(app.state.settings.addon_off_sites, vec!["news.example.com".to_string()]);
+        assert_eq!(bar_field(&log, "paused"), "true");
+        assert_eq!(log.loads.borrow().len(), n + 1); // the page is loaded again
+        assert!(log.evals.borrow().iter().any(|e| e.contains("Add-ons are paused on news.example.com")));
+        // the pages of the browser see the list
+        assert!(app.addon_cfg().contains("\"off\":[\"news.example.com\""));
+        // back on
+        app.on_ipc(WEB, &bar("toggleSite", ""));
+        assert!(app.state.settings.addon_off_sites.is_empty());
+        assert_eq!(bar_field(&log, "paused"), "false");
+        assert!(log.evals.borrow().iter().any(|e| e.contains("Add-ons are back on for news.example.com")));
+        // sign-in pages have no add-ons, so there is nothing to pause
+        show(&mut app, "https://login.microsoftonline.com/x");
+        assert_eq!(bar_field(&log, "site"), "null");
+        app.on_ipc(WEB, &bar("toggleSite", ""));
+        assert!(app.state.settings.addon_off_sites.is_empty());
+        // an address that is not a site name
+        show(&mut app, "https://192.168.0.1/");
+        assert_eq!(bar_field(&log, "site"), "\"192.168.0.1\"");
+        // the list stops growing at 200 sites
+        show(&mut app, "https://one.example/");
+        app.state.settings.addon_off_sites = (0..200).map(|i| format!("s{i}.test")).collect();
+        app.on_ipc(WEB, &bar("toggleSite", ""));
+        assert_eq!(app.state.settings.addon_off_sites.len(), 200);
+        assert!(!app.state.settings.addon_off_sites.iter().any(|x| x == "one.example"));
+        assert!(last_eval(&log).contains("Too many sites"));
+    }
+
+    /// The log of an app that has just said something to its bar.
+    fn log_after(app: &mut App<Log>) -> Log {
+        let log = Log::default();
+        let host = Log { evals: log.evals.clone(), loads: log.loads.clone(), ..Log::default() };
+        let mut fresh = App::new(host, app.state.clone(), TOKEN);
+        fresh.on_ipc(WEB, &bar("barInit", ",\"url\":\"http://app.localhost/newtab\",\"title\":\"\""));
+        log
+    }
+
+    #[test]
+    fn tab_groups_from_the_menu() {
+        let (mut app, log) = app();
+        show(&mut app, "https://a.example/");
+        app.on_ipc(WEB, &bar("newTab", ""));
+        show(&mut app, "https://b.example/");
+        app.on_ipc(WEB, &bar("newTab", ""));
+        show(&mut app, "https://c.example/");
+        let ids: Vec<u32> = app.tabs.list().iter().map(|t| t.id).collect();
+        // the tab in front (c) goes in a new group
+        app.on_ipc(WEB, &bar("groupNew", ",\"name\":\"  Reading   list \",\"color\":4"));
+        assert_eq!(app.tabs.groups().len(), 1);
+        assert_eq!(app.tabs.groups()[0].name, "Reading list");
+        assert_eq!(app.tabs.groups()[0].color, 4);
+        assert_eq!(app.tabs.get(ids[2]).unwrap().group, app.tabs.groups()[0].id);
+        let e = last_eval(&log);
+        assert!(e.contains("\"groups\":[{\"id\":1,\"name\":\"Reading list\",\"color\":4}]"), "{e}");
+        // another tab joins it
+        app.on_ipc(WEB, &bar("tab", &format!(",\"id\":{}", ids[0])));
+        let g = app.tabs.groups()[0].id;
+        app.on_ipc(WEB, &bar("groupAdd", &format!(",\"group\":{g}")));
+        assert_eq!(app.tabs.get(ids[0]).unwrap().group, g);
+        // they sit side by side
+        let order: Vec<u32> = app.tabs.list().iter().map(|t| t.id).collect();
+        assert_eq!(order, vec![ids[1], ids[2], ids[0]]);
+        // a group that is not there changes nothing
+        app.on_ipc(WEB, &bar("groupAdd", ",\"group\":99"));
+        app.on_ipc(WEB, &bar("groupEdit", ",\"group\":99,\"name\":\"x\""));
+        app.on_ipc(WEB, &bar("groupUngroup", ",\"group\":99"));
+        assert_eq!(app.tabs.groups().len(), 1);
+        // rename and recolour
+        app.on_ipc(WEB, &bar("groupEdit", &format!(",\"group\":{g},\"name\":\"Later\",\"color\":2")));
+        assert_eq!((app.tabs.groups()[0].name.clone(), app.tabs.groups()[0].color), ("Later".to_string(), 2));
+        // the groups are kept for the next start
+        let again = App::new(Log::default(), app.state.clone(), TOKEN);
+        assert_eq!(again.tabs.groups().len(), 1);
+        assert_eq!(again.tabs.groups()[0].name, "Later");
+        assert_eq!(again.tabs.list().iter().filter(|t| t.group != 0).count(), 2);
+        // take the tab out
+        app.on_ipc(WEB, &bar("groupRemove", ""));
+        assert_eq!(app.tabs.get(ids[0]).unwrap().group, 0);
+        assert_eq!(app.tabs.groups().len(), 1);
+        // dissolve the group
+        app.on_ipc(WEB, &bar("groupUngroup", &format!(",\"group\":{g}")));
+        assert!(app.tabs.groups().is_empty());
+        assert!(app.tabs.list().iter().all(|t| t.group == 0));
+        let again = App::new(Log::default(), app.state.clone(), TOKEN);
+        assert!(again.tabs.groups().is_empty());
+        // junk
+        app.on_ipc(WEB, &bar("groupNew", ",\"name\":7,\"color\":\"red\""));
+        assert_eq!(app.tabs.groups().len(), 1);
+        assert_eq!(app.tabs.groups()[0].color, 0);
+        // a web page without the secret cannot do any of this
+        let before = app.tabs.groups().len();
+        app.on_ipc(WEB, "{\"cmd\":\"groupUngroup\",\"group\":2}");
+        app.on_ipc(WEB, "{\"cmd\":\"newPrivateTab\"}");
+        app.on_ipc(WEB, "{\"cmd\":\"toggleDesktop\"}");
+        app.on_ipc(WEB, "{\"cmd\":\"toggleSite\"}");
+        app.on_ipc(WEB, "{\"cmd\":\"translate\",\"code\":\"bn\"}");
+        assert_eq!(app.tabs.groups().len(), before);
+        assert!(app.tabs.list().iter().all(|t| !t.private && !t.desktop));
+    }
+
+    #[test]
+    fn translating_a_page() {
+        let (mut app, log) = app();
+        // nothing to translate on a browser page
+        app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
+        assert!(last_eval(&log).contains("Only web pages can be translated"));
+        show(&mut app, "https://www.example.com/news/a?id=7");
+        assert_eq!(bar_field(&log, "translated"), "false");
+        app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
+        assert_eq!(
+            log.loads.borrow().last().unwrap(),
+            "https://www-example-com.translate.goog/news/a?id=7&_x_tr_sl=auto&_x_tr_tl=bn&_x_tr_hl=en&_x_tr_pto=wapp"
+        );
+        // the tab shows the translated page, and the bar knows
+        app.on_page_load(
+            true,
+            "https://www-example-com.translate.goog/news/a?id=7&_x_tr_sl=auto&_x_tr_tl=bn&_x_tr_hl=en&_x_tr_pto=wapp",
+        );
+        assert_eq!(bar_field(&log, "translated"), "true");
+        // another language: from the page it came from, not from the translation
+        app.on_ipc(WEB, &bar("translate", ",\"code\":\"fr\""));
+        assert!(log
+            .loads
+            .borrow()
+            .last()
+            .unwrap()
+            .starts_with("https://www-example-com.translate.goog/news/a?id=7&_x_tr_sl=auto&_x_tr_tl=fr"));
+        assert_eq!(log.loads.borrow().last().unwrap().matches("translate.goog").count(), 1);
+        // back to the original
+        app.on_ipc(WEB, &bar("showOriginal", ""));
+        assert_eq!(log.loads.borrow().last().unwrap(), "https://www.example.com/news/a?id=7");
+        // the words of the translation page follow the first preferred language
+        app.state.settings.languages = vec!["bn-BD".to_string(), "en".to_string()];
+        app.on_ipc(WEB, &bar("translate", ",\"code\":\"de\""));
+        assert!(log.loads.borrow().last().unwrap().contains("_x_tr_tl=de&_x_tr_hl=bn&"));
+        // Hebrew and the rest of the odd codes are the ones Google knows
+        app.on_ipc(WEB, &bar("translate", ",\"code\":\"he\""));
+        assert!(log.loads.borrow().last().unwrap().contains("_x_tr_tl=iw&"));
+        // a language that is not on the list, and codes that try to add to the address
+        let n = log.loads.borrow().len();
+        for bad in ["", "xx", "bn&x=1", "../..", "bn#", "<b>"] {
+            app.on_ipc(WEB, &bar("translate", &format!(",\"code\":{}", rules::json_string(bad))));
+            assert_eq!(log.loads.borrow().len(), n, "{bad:?}");
+            assert!(last_eval(&log).contains("not on the list"), "{bad:?}");
+        }
+        // pages that cannot be sent: a site with a port, an address that is a number
+        for u in ["https://example.com:8443/", "https://192.168.0.1/", "http://localhost/"] {
+            show(&mut app, u);
+            let n = log.loads.borrow().len();
+            app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
+            assert_eq!(log.loads.borrow().len(), n, "{u}");
+            assert!(last_eval(&log).contains("cannot be translated"), "{u}");
+        }
+        // "Show original" on a page that is not a translation
+        show(&mut app, "https://example.com/");
+        let n = log.loads.borrow().len();
+        app.on_ipc(WEB, &bar("showOriginal", ""));
+        assert_eq!(log.loads.borrow().len(), n);
+        assert!(last_eval(&log).contains("not a translated page"));
+    }
+
+    #[test]
+    fn the_list_of_languages_for_the_translate_panel() {
+        let (mut app, log) = app();
+        app.state.settings.languages = vec!["bn-BD".to_string(), "en-US".to_string(), "en".to_string()];
+        app.on_ipc(WEB, &bar("translatePanel", ""));
+        let e = last_eval(&log);
+        assert!(e.contains("\"type\":\"langs\""));
+        // the preferred languages first, without doubles
+        assert!(
+            e.contains("\"mine\":[{\"c\":\"bn\",\"n\":\"Bangla\"},{\"c\":\"en\",\"n\":\"English\"}]")
+                || e.contains("\"mine\":[{\"c\":\"bn\""),
+            "{e}"
+        );
+        assert_eq!(e.matches("\"mine\":[{\"c\":\"bn\"").count(), 1);
+        assert!(e.contains("\"target\":\"bn\""));
+        // all of them, and none with a region
+        assert!(e.contains("\"all\":[{"));
+        assert!(!e.contains("\"c\":\"en-US\""));
+        // the chosen target
+        app.state.settings.translate_target = "fr".to_string();
+        app.on_ipc(WEB, &bar("translatePanel", ""));
+        assert!(last_eval(&log).contains("\"target\":\"fr\""));
+    }
+
+    #[test]
+    fn what_the_menu_needs_to_know_about_the_page() {
+        let (mut app, log) = app();
+        app.on_ipc(WEB, &bar("barInit", ",\"url\":\"http://app.localhost/newtab\",\"title\":\"\""));
+        assert_eq!(bar_field(&log, "web"), "false");
+        show(&mut app, "https://example.com/a");
+        assert_eq!(bar_field(&log, "web"), "true");
+        app.on_ipc(WEB, &bar("openPage", ",\"page\":\"settings#extensions\""));
+        assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/settings#extensions");
+        assert_eq!(bar_field(&log, "web"), "false");
+        app.on_ipc(WEB, &bar("openPage", ",\"page\":\"settings#privacy\""));
+        assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/settings#privacy");
+    }
+
+    #[test]
+    fn the_pages_know_this_is_the_rust_version() {
+        let (app, _) = app();
+        assert!(app.state_json().contains("\"rustPhone\":true"));
     }
 }

@@ -415,14 +415,30 @@ function pagePrivate() {
   const eng = (S.settings && S.settings.engine) || 'Google';
   const ph = 'Search ' + eng + ' or type a URL';
   const hat = '<svg class="privico" viewBox="0 0 24 24" aria-hidden="true" fill-rule="evenodd"><path d="M8,3h8l2,6h4v2H2V9h4z M3.9,17a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z M5.7,17a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z M12.9,17a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z M14.7,17a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z M11.1,16h1.8v1.6h-1.8z"/></svg>';
+  // The Rust phone app has one web view, so it can leave private pages out of the history and the next start, but cannot keep
+  // their cookies apart: its page says so.
+  const rust = !!(S && S.rustPhone);
+  const lead = rust
+    ? 'Pages you open in a private tab are not saved in your history, and the tab is not kept for next time. In this version, cookies and site data are shared with your other tabs.'
+    : 'Pages you open in a private tab are not saved in your history, and their cookies and site data are cleared when you close the last private tab.';
+  const saves = rust
+    ? '<li>Your browsing history</li><li>A saved copy of these tabs for next time</li>'
+    : '<li>Your browsing history</li><li>Cookies and site data, once you close all private tabs</li><li>A saved copy of these tabs for next time</li>';
+  const shared = rust
+    ? '<div class="privcard"><b>Not kept apart in this version</b><ul><li>Cookies and site data, which stay on the phone</li><li>Sites you are signed in to in other tabs</li></ul></div>'
+    : '';
+  const foot = rust
+    ? 'Files you download and bookmarks you add are kept. Private tabs are gone the next time RM Browser starts.'
+    : 'Files you download and bookmarks you add are kept. Private tabs close when you close RM Browser or Android closes it in the background.';
   return `<div class="pg"><div class="ntp priv">${hat}<h1 class="brand-t">You\u2019ve gone Incognito</h1>` +
-    `<p class="lead">Pages you open in a private tab are not saved in your history, and their cookies and site data are cleared when you close the last private tab.</p>` +
+    `<p class="lead">${lead}</p>` +
     `<form class="sbox pill" id="sf" role="search">${I.search}<input id="q" aria-label="${esc(ph)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false" value="${esc(F.q)}"${isAndroid() ? ' readonly inputmode="none"' : ''}></form>` +
     `<div class="privcols">` +
-    `<div class="privcard"><b>RM Browser won\u2019t save</b><ul><li>Your browsing history</li><li>Cookies and site data, once you close all private tabs</li><li>A saved copy of these tabs for next time</li></ul></div>` +
+    `<div class="privcard"><b>RM Browser won\u2019t save</b><ul>${saves}</ul></div>` +
     `<div class="privcard"><b>Still visible to</b><ul><li>The websites you visit</li><li>Your school, employer or internet provider</li><li>Anyone who can see your screen</li></ul></div>` +
+    shared +
     `</div>` +
-    `<p class="privfoot">Files you download and bookmarks you add are kept. Private tabs close when you close RM Browser or Android closes it in the background.</p>` +
+    `<p class="privfoot">${foot}</p>` +
     `</div></div>`;
 }
 
@@ -989,7 +1005,7 @@ function xcards() {
       (open ? `<ul class="xm">${a.more.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '') +
       `<div class="xf"><button class="btn" data-a="xdet" data-k="${a.key}" aria-expanded="${open}">${open ? 'Hide details' : 'Details'}</button>` +
       `<button class="sw" role="switch" aria-checked="${on}" aria-label="${esc(a.name)}" data-a="tog" data-k="${a.key}"><i></i></button></div></section>`;
-  }).join('') + `</div>` + (showPx ? xproxy() : '');
+  }).join('') + `</div>` + (showPx && !S.rustPhone ? xproxy() : '');
 }
 
 // Unblock sites: send web pages through a proxy that the person already has (this is not a VPN service).

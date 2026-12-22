@@ -8,8 +8,11 @@
 //
 // It only reads the page and builds new elements with createElement and textContent: nothing from the page is ever
 // written back as HTML, and scripts, forms, menus, comments and other pages' parts are left out.
-function (MODE, DARK) {
+function (MODE, DARK, TOP) {
   'use strict';
+  // TOP: pixels at the top that stay free (the Rust phone app draws its address bar there). The other versions
+  // leave it out, which is 0.
+  TOP = Math.max(0, Math.min(300, Math.round(Number(TOP) || 0)));
   var doc = document;
   var ID = '__rm_reading_mode';
   try {
@@ -116,7 +119,7 @@ function (MODE, DARK) {
     // ---- the clean copy, over the page (in its own shadow tree, so the page's styles cannot reach it)
     var bg = DARK ? '#16191a' : '#fbfaf6', fg = DARK ? '#e8ecea' : '#1d2125', mut = DARK ? '#9aa6a2' : '#5a636b', line = DARK ? '#33403d' : '#ddd8cc';
     var css = ':host{all:initial}' +
-      '.wrap{position:fixed;inset:0;z-index:2147483647;overflow:auto;-webkit-overflow-scrolling:touch;background:' + bg + ';color:' + fg + ';}' +
+      '.wrap{position:fixed;inset:' + TOP + 'px 0 0 0;z-index:2147483647;overflow:auto;-webkit-overflow-scrolling:touch;background:' + bg + ';color:' + fg + ';}' +
       '.col{max-width:680px;margin:0 auto;padding:28px 20px 80px;font:19px/1.7 Georgia,"Noto Serif",serif;word-wrap:break-word;overflow-wrap:anywhere}' +
       'h1{font:700 28px/1.25 system-ui,sans-serif;margin:0 0 6px}' +
       '.site{font:13px system-ui,sans-serif;color:' + mut + ';margin:0 0 22px;padding-bottom:14px;border-bottom:1px solid ' + line + '}' +

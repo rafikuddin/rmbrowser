@@ -103,6 +103,15 @@ pub struct Settings {
     /// language) and the languages that are always or never translated.
     pub languages: Vec<String>,
     pub spell_check: bool,
+    /// Phone: what websites may use. A site's own choice for location, camera, microphone (0 ask, 1 allow, 2 block),
+    /// what a site without one gets ("ask" or "block"), third-party cookies ("block", "incognito" or "allow") and
+    /// whether new tabs ask for the desktop site.
+    pub site_perms: std::collections::BTreeMap<String, [u8; 3]>,
+    pub perm_location: String,
+    pub perm_camera: String,
+    pub perm_microphone: String,
+    pub cookies_3p: String,
+    pub desktop_default: bool,
     pub use_translate: bool,
     pub translate_target: String,
     pub translate_always: Vec<String>,
@@ -151,6 +160,12 @@ impl Default for Settings {
             autofill_addresses: true,
             languages: crate::translate::default_languages(),
             spell_check: true,
+            site_perms: Default::default(),
+            perm_location: "ask".into(),
+            perm_camera: "ask".into(),
+            perm_microphone: "ask".into(),
+            cookies_3p: "block".into(),
+            desktop_default: false,
             use_translate: true,
             translate_target: String::new(),
             translate_always: vec![],

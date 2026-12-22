@@ -3,16 +3,20 @@
 use crate::logic::{App, Host};
 use crate::rules;
 use crate::state::State;
-use std::{borrow::Cow, cell::RefCell, ffi::CString, os::raw::c_char, rc::Rc};
+use jni::{
+    objects::{JClass, JString},
+    JNIEnv,
+};
+use std::{borrow::Cow, cell::RefCell, ffi::CString, os::raw::c_char, rc::Rc, sync::Mutex};
 use tao::{
     event::Event,
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::WindowBuilder,
 };
 use wry::{
     android_setup,
     http::{Request, Response},
-    PageLoadEvent, WebView, WebViewBuilder,
+    PageLoadEvent, WebView, WebViewBuilder, WebViewExtAndroid,
 };
 
 /// The pages of the browser (new tab, settings, history, ...): the same file the other versions use.
@@ -20,6 +24,9 @@ const PAGES_HTML: &str = include_str!("../../../ui/pages.html");
 const LOGO_PNG: &[u8] = include_bytes!("../../../assets/mark-256.png");
 /// The address bar, tab list and menu, drawn into every page. `__RM_TOKEN__` is replaced by the secret of this run.
 const BAR_JS: &str = include_str!("../../ui/phone-bar.js");
+/// Reading mode and "Listen to this page": the same script as the other versions (a function), put into the bar's script where
+/// it says `/*__RM_READER__*/ null`.
+const READER_JS: &str = include_str!("../../../ui/reader.js");
 /// The add-ons (ad, tracker and pop-up blocker, cookie banners, dark pages, text size): the same script the other versions
 /// use, in its "live" mode. The web view takes its start-up scripts once, so the switches are also sent to every page.
 const ADDONS_JS: &str = include_str!("../../../ui/addons.js");
@@ -33,6 +40,23 @@ enum Ev {
     Page(bool, String),
     /// The title of the page.
     Title(String),
+    /// Something `Bridge.java` tells the browser.
+    Android(String),
+}
+
+/// The way from Java into the event loop.
+static PROXY: Mutex<Option<EventLoopProxy<Ev>>> = Mutex::new(None);
+
+/// `Bridge.event(String)`: the only call from the Java side into this program.
+#[no_mangle]
+pub extern "system" fn Java_app_rmbrowser_phone_Bridge_event(mut env: JNIEnv, _class: JClass, json: JString) {
+    let text: String = match env.get_string(&json) {
+        Ok(s) => s.into(),
+        Err(_) => return,
+    };
+    if let Some(p) = PROXY.lock().ok().and_then(|g| g.clone()) {
+        let _ = p.send_event(Ev::Android(text));
+    }
 }
 
 #[link(name = "log")]
@@ -79,6 +103,22 @@ impl Host for WebHost {
             }
         }
     }
+
+    fn android(&self, json: &str) {
+        let json = json.to_string();
+        if let Some(v) = self.view.borrow().as_ref() {
+            // runs on the Java thread of the activity: MainActivity.rmRun takes the request
+            v.handle().exec(move |env, activity, _webview| {
+                let done = env.new_string(&json).and_then(|s| {
+                    env.call_method(activity, "rmRun", "(Ljava/lang/String;)V", &[(&s).into()]).map(|_| ())
+                });
+                if done.is_err() {
+                    let _ = env.exception_describe();
+                    let _ = env.exception_clear();
+                }
+            });
+        }
+    }
 }
 
 fn run() {
@@ -91,13 +131,16 @@ fn run() {
 
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    if let Ok(mut g) = PROXY.lock() {
+        *g = Some(proxy.clone());
+    }
     let window = WindowBuilder::new().with_title("RM Browser").build(&event_loop).expect("could not create the window");
 
     let cell: Rc<RefCell<Option<WebView>>> = Rc::new(RefCell::new(None));
     let mut app = App::new(WebHost { view: cell.clone() }, state, &token);
     let start = app.start_url();
 
-    let bar_js = BAR_JS.replace("__RM_TOKEN__", &token);
+    let bar_js = BAR_JS.replace("/*__RM_READER__*/ null", &format!("({READER_JS}\n)")).replace("__RM_TOKEN__", &token);
     let addons_js = format!(
         "window.__RM_CFG={};window.__RM_LIST={};\n{}",
         app.addon_cfg(),
@@ -124,6 +167,7 @@ fn run() {
         .expect("could not create the web view");
     *cell.borrow_mut() = Some(webview);
     log(4, "web view created");
+    app.start_phone();
 
     let keep = window;
     event_loop.run(move |event, _, control_flow| {
@@ -140,6 +184,7 @@ fn run() {
                     app.on_page_load(started, &url)
                 }
                 Ev::Title(t) => app.on_title(&t),
+                Ev::Android(json) => app.on_android(&json),
             }
         }
     });

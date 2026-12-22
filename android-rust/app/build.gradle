@@ -25,7 +25,7 @@ android {
     compileSdk 35
 
     defaultConfig {
-        // another name than the Java version of the app ("app.rmbrowser"), so both can be installed side by side
+        // not "app.rmbrowser", the name of the Java app that was removed: a phone that still has that app keeps it next to this one
         applicationId 'app.rmbrowser.rust'
         minSdk 29
         // Android 15 draws apps under the status bar when targetSdk is 35 or more. The bar of this app is drawn
