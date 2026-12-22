@@ -3,10 +3,9 @@
 # Save this file in the repo as  .github/workflows/build.yml  (one time).
 #
 # Windows, macOS and Linux build the Rust program in this repo.
-# Android builds the phone app in the android/ folder (Java, Gradle). It shows the same pages as the desktop program.
-# Android (Rust) builds the same phone app written in Rust (android-rust/): a program in Rust that fills one web view,
-# with the address bar, tabs and menu drawn into the pages. It is a first version with fewer features, so the Java app
-# stays until it can do everything; the two install side by side. A failure of this job does not stop the others.
+# Android (Rust) builds the phone app written in Rust (android-rust/): a program in Rust that fills one web view,
+# with the address bar, tabs and menu drawn into the pages. It is the only phone app now (the Java app was removed).
+# It is a first version with fewer features. A failure of this job does not stop the others.
 # iOS is not built: an iPhone app needs its own Swift project, and an iPhone only installs apps that are signed
 # with an Apple developer account.
 # None of these steps has been run on GitHub yet, so the first run may need a fix.
@@ -212,66 +211,6 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # ------------------------------------------------------------------ Android
-  android:
-    name: Android
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Cache Gradle
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: android-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: android-
-
-      # With the four ANDROID_* secrets set (Settings, Secrets and variables, Actions) the app is signed with your
-      # own key, and every later build installs over the one before it. Without them it is signed with a throw-away
-      # test key: it installs fine, but to install a newer build you first remove the old app.
-      - name: Build the APK
-        env:
-          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ -x "$SDKM" ]; then
-            yes | "$SDKM" --licenses >/dev/null 2>&1 || true
-            "$SDKM" "platforms;android-35" "build-tools;34.0.0" >/dev/null 2>&1 || true
-          fi
-          mkdir -p dist
-          NAME=RM-Browser-android-test.apk
-          if [ -n "${KS_B64:-}" ]; then
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            export RM_KEYSTORE="$RUNNER_TEMP/release.jks" RM_KEYSTORE_PASSWORD="$KS_PASS" RM_KEY_ALIAS="$KS_ALIAS" RM_KEY_PASSWORD="$KS_KEY_PASS"
-            NAME=RM-Browser-android.apk
-          fi
-          cd android
-          chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace assembleRelease
-          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
-          test -n "$APK"
-          cp "$APK" "$GITHUB_WORKSPACE/dist/$NAME"
-          rm -f "$RUNNER_TEMP/release.jks"
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: dist-android
-          path: dist/*
-          if-no-files-found: error
-
   # ------------------------------------------------------------------ Android (Rust)
   android-rust:
     name: Android (Rust)
@@ -414,7 +353,7 @@ jobs:
   # ------------------------------------------------------------------ Releases
   release:
     name: Publish
-    needs: [windows, linux, macos, android, android-rust]
+    needs: [windows, linux, macos, android-rust]
     if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.publish) && (needs.windows.result == 'success' || needs.linux.result == 'success' || needs.macos.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
@@ -450,19 +389,6 @@ jobs:
                       digest = hashlib.sha256(f.read()).hexdigest()
                   out["files"][plat] = {"name": name, "sha256": digest, "size": os.path.getsize(path)}
 
-          # The phone app. A file signed with your own key (RM-Browser-android.apk) can update an installed copy.
-          # The throw-away test key (RM-Browser-android-test.apk) changes with every build, so Android refuses it as an
-          # update; it is listed with "test_key" so the app can say so instead of downloading it.
-          for name, test_key in (("RM-Browser-android.apk", False), ("RM-Browser-android-test.apk", True)):
-              path = os.path.join("dist", name)
-              if os.path.isfile(path):
-                  with open(path, "rb") as f:
-                      digest = hashlib.sha256(f.read()).hexdigest()
-                  entry = {"name": name, "sha256": digest, "size": os.path.getsize(path)}
-                  if test_key:
-                      entry["test_key"] = True
-                  out["files"]["android"] = entry
-                  break
           with open("dist/update.json", "w") as f:
               json.dump(out, f, indent=2)
           print(json.dumps(out, indent=2))
@@ -482,7 +408,7 @@ jobs:
           gh release create latest "${files[@]}" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease \
             --title "RM Browser, latest build" \
-            --notes "Automatic build ${RM_BUILD} of commit ${GITHUB_SHA::7}. Installed copies of RM Browser update themselves from this release. Windows, macOS and Linux files update themselves. The Android file (.apk) updates itself too if it was built with your own signing key (the first install is by hand: open it on the phone and allow installing from this source); the -test file uses a throw-away key and cannot update an installed copy. RM-Browser-android-rust.apk is the first version of the phone app written in Rust (it installs next to the other one and has fewer features). There is no iPhone version."
+            --notes "Automatic build ${RM_BUILD} of commit ${GITHUB_SHA::7}. Installed copies of RM Browser update themselves from this release. Windows, macOS and Linux files update themselves. RM-Browser-android-rust.apk is the phone app, written in Rust (a first version with fewer features; the -test file uses a throw-away signing key, so each build must be installed by removing the old one first). It does not update itself yet. There is no iPhone version."
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="$GITHUB_REF_NAME"
             gh release delete "$TAG" --yes --repo "$GITHUB_REPOSITORY" || true
