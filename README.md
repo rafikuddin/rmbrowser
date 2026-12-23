@@ -301,7 +301,9 @@ src/browser.rs   tabs, layout, menu, IPC between the pages and Rust
 src/state.rs     saved data (JSON)
 src/oauth.rs     sign-in (PKCE, loopback), token refresh
 src/launch.rs    a web link given on the command line, and starting again after a quit (standard library only)
-src/files.rs     the Downloads page's file checks and Open containing folder (standard library only)
+src/files.rs     the Downloads page's file checks, Open file and Open containing folder (standard library only)
+src/sites.rs     computers: what a website may use (location, camera, microphone, notifications)
+src/permissions.rs  computers: puts those rules in front of each web view
 src/update.rs    looks for a newer build on GitHub, downloads and checks it, starts the install
 src/cloud.rs     upload, list, download, delete backups (OneDrive)
 ui/chrome.html   tab strip (or tab list on the side), address bar, bookmarks bar
@@ -512,7 +514,8 @@ Settings, Downloads looks like Chrome's:
 - **The Downloads page** (menu, Downloads, or `about:downloads`) is laid out like Edge's:
   - On the left: a search box and the file types (All files, PDFs, Documents, Apps, Images, Compressed files, Videos, Audio,
     Others, sorted by the file ending). On a phone-width window they become a row of chips above the list.
-  - On the right: the files grouped by day (newest first), each on a card with its time and folder, **Open containing
+  - On the right: the files grouped by day (newest first), each on a card with its time and folder, **Open file** (opens
+    it with the system's program; for a file that could run a program RM Browser asks *Open anyway* first), **Open containing
     folder** (selects the file in Explorer on Windows and in Finder on macOS, opens the folder on Linux), **Delete file**
     (deletes it from the disk for good, there is no recycle bin step; the card stays, struck through and marked *Removed*),
     and an **X** that removes the card from the list only.
@@ -523,12 +526,35 @@ Settings, Downloads looks like Chrome's:
     list, refusing names that are not plain file names.
 - The folder is not part of a backup restore: a path from another computer means nothing on this one.
 - File names from the web are cleaned first (no folders, no `<>:"/\|?*`, no trailing dots, no reserved Windows names).
-- On the phone, Android's download manager saves the file to the Download folder; open it from the Downloads page.
+- On the phone, Android's download manager saves the file to the Download folder; **Open file** on the Downloads page
+  opens it with whichever app on the phone can.
 
 How the windows are made (`src/dialogs.rs`, no extra crates): Windows runs a small PowerShell script (Windows Forms folder
 and Save As dialogs, shown on top), macOS asks `osascript` (`choose folder`, `choose file name`), Linux uses `zenity` or, if
 that is missing, `kdialog`. If none can be run, Change shows a message and "ask where to save" saves in the folder instead of
 losing the download.
+
+## Site settings and notifications (computers)
+
+Settings has **Site settings** (what websites may use, and a list of sites you allowed or blocked) and **Notifications**.
+What can be set depends on what each system's page engine lets an app decide:
+
+| | Location | Camera | Microphone | Notifications |
+|---|---|---|---|---|
+| Windows (WebView2) | yes | yes | yes | yes |
+| Linux (WebKitGTK) | yes | yes | yes | yes |
+| macOS (WebKit) | no | yes | yes | websites cannot send them |
+
+- Only `https` pages (and `localhost`) are ever given any of these.
+- A site you set to Allowed or Blocked is not asked about. Other sites follow the default: *Ask first* or *Blocked*.
+- **The question.** Linux: RM Browser asks, with *Remember my choice for this site*. Windows and macOS: the page engine
+  asks, and the answer is not kept by RM Browser, so set a site to Allowed to stop being asked.
+- Windows: if you answered such a question in an older build, WebView2 may still hold that answer, and it wins.
+- The computer's own privacy settings must allow location, camera and microphone too. Location and camera on Linux also
+  depend on what the distribution has installed (GeoClue, GStreamer).
+- A site can notify you only while one of its pages is open. **System notification settings** opens the system's page on
+  Windows, GNOME and KDE.
+- Code: `src/sites.rs` (the rules), `src/permissions.rs` (the web view side).
 
 ## Add-ons
 
@@ -685,6 +711,11 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 - Restoring merges bookmarks and history by address and replaces settings
 
 ## Unverified
+
+- Site settings on computers: the Linux question, Block and Allow were run here with location only, on a virtual screen.
+  Camera, microphone and notifications were not tried on Linux. The Windows code was type-checked but never run, and the
+  macOS part was never compiled on a Mac.
+- **Open file** has not been tried on a real computer or phone.
 
 **Links, default browser, downloads and website permissions on the phone (new):** the Rust decisions are tested on the
 build computer with stand-ins for the phone; the Java was only compiled against hand-written stand-ins for Android's classes.

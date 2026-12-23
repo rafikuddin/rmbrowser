@@ -779,6 +779,7 @@ impl<H: Host> App<H> {
             "setItem" | "setFrequency" | "setWifi" | "connect" | "signInCancel" | "disconnect" | "backupNow"
             | "listBackups" | "restore" | "deleteBackup" => self.backup_command(cmd, v),
             "checkUpdate" | "downloadUpdate" | "installUpdate" | "setUpdateAuto" => self.update_command(cmd, v),
+            "downloadOpen" => self.download_open(v),
             "openDownloads" | "notifSettings" | "appSettings" => self.phone(serde_json::json!({ "do": cmd })),
             "downloadsClear" => {
                 self.state.downloads.clear();

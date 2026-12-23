@@ -29,6 +29,9 @@ pub struct DownloadItem {
     /// The file was deleted from the Downloads page.
     #[serde(default)]
     pub removed: bool,
+    /// Phone only: the number Android's download manager knows the file by (0: none), for "Open file".
+    #[serde(default)]
+    pub phone_id: i64,
 }
 
 /// A download folder is kept only as a full path (it may be on a drive that is not plugged in right now, so it
@@ -104,6 +107,10 @@ pub struct Settings {
     pub perm_microphone: String,
     pub cookies_3p: String,
     pub desktop_default: bool,
+    /// Computers: notifications, kept apart from `site_perms` so that settings saved before still load. A site's choice
+    /// (1 allow, 2 block) and what a site without one gets ("ask" or "block").
+    pub site_notif: std::collections::BTreeMap<String, u8>,
+    pub perm_notifications: String,
     pub use_translate: bool,
     pub translate_target: String,
     pub translate_always: Vec<String>,
@@ -152,6 +159,8 @@ impl Default for Settings {
             perm_microphone: "ask".into(),
             cookies_3p: "block".into(),
             desktop_default: false,
+            site_notif: Default::default(),
+            perm_notifications: "ask".into(),
             use_translate: true,
             translate_target: String::new(),
             translate_always: vec![],
@@ -189,6 +198,7 @@ impl Settings {
         seen.truncate(200);
         self.addon_off_sites = seen;
         self.download_dir = clean_download_dir(&self.download_dir);
+        self.site_notif.retain(|site, v| clean_site(site).as_deref() == Some(site.as_str()) && (*v == 1 || *v == 2));
         // The languages end up in the web view's start-up options and in a script: only codes of the list are kept.
         self.languages = crate::translate::clean_languages(&self.languages);
         self.translate_target = crate::translate::clean_code(&self.translate_target).unwrap_or_default();

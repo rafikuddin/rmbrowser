@@ -73,7 +73,7 @@ impl<H: Host> App<H> {
             "suggestClosed" => self.hide_suggestions(),
             "saveAnswer" => self.save_answer(&v),
             "toast" => self.toast(v["text"].as_str().unwrap_or("")),
-            "download" => self.download_started(v["name"].as_str().unwrap_or("")),
+            "download" => self.download_started(v["name"].as_str().unwrap_or(""), v["id"].as_i64().unwrap_or(0)),
             "downloadDone" => self.download_done(v["name"].as_str().unwrap_or(""), v["ok"].as_bool().unwrap_or(false)),
             "perm" => {
                 let kinds: Vec<usize> = v["kinds"]
@@ -118,7 +118,7 @@ impl<H: Host> App<H> {
 
     // ------------------------------------------------------------ downloads
 
-    fn download_started(&mut self, name: &str) {
+    fn download_started(&mut self, name: &str, phone_id: i64) {
         if name.is_empty() {
             return;
         }
@@ -132,6 +132,7 @@ impl<H: Host> App<H> {
                     folder: "Downloads".to_string(),
                     status: "downloading".to_string(),
                     removed: false,
+                    phone_id,
                 },
             );
             self.state.downloads.truncate(MAX_DOWNLOADS);
@@ -150,6 +151,18 @@ impl<H: Host> App<H> {
             if !ok {
                 self.toast(&format!("Download failed: {name}"));
             }
+        }
+    }
+
+    /// "Open file" on the Downloads page. The page names an entry by name, folder and time; what is opened comes from
+    /// the saved entry.
+    pub(super) fn download_open(&mut self, v: &Value) {
+        let s = |k: &str| v[k].as_str().unwrap_or("");
+        let found = self.state.downloads.iter().find(|d| {
+            d.name == s("name") && d.folder == s("folder") && d.time == s("time") && !d.removed && d.status == "done"
+        });
+        if let Some(d) = found {
+            self.phone(json!({ "do": "downloadOpen", "id": d.phone_id, "name": d.name }));
         }
     }
 
@@ -317,6 +330,20 @@ mod tests {
         app.on_ipc(WEB, r#"{"cmd":"openDownloads"}"#);
         assert!(log.loads.borrow().is_empty());
         assert!(log.asks.borrow().is_empty());
+    }
+
+    #[test]
+    fn open_file_names_the_download_android_knows() {
+        let (mut app, log) = app();
+        app.on_android(r#"{"ev":"download","name":"a.pdf","id":41}"#);
+        let d = app.state.downloads[0].clone();
+        let cmd = json!({ "cmd": "downloadOpen", "name": d.name, "folder": d.folder, "time": d.time }).to_string();
+        app.on_ipc("http://app.localhost/downloads", &cmd);
+        assert!(!asked(&log).iter().any(|a| a["do"] == "downloadOpen")); // not finished yet
+        app.on_android(r#"{"ev":"downloadDone","name":"a.pdf","ok":true}"#);
+        app.on_ipc("http://app.localhost/downloads", &cmd);
+        assert_eq!(last(&log)["do"], "downloadOpen");
+        assert_eq!(last(&log)["id"], 41);
     }
 
     #[test]

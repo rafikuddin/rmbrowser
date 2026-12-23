@@ -183,6 +183,7 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 .dlx{flex:none;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--muted)}
 .dlx:hover{background:var(--hover);color:var(--fg)}
 .dlbad{color:var(--danger)}
+.dlask{flex-basis:100%;font-size:13px}
 .lnk{padding:0;border:0;background:none;color:var(--accent);text-decoration:underline;font:inherit}
 @media (max-width:760px){.dlp{grid-template-columns:minmax(0,1fr);gap:16px}.dlcats{flex-direction:row;overflow-x:auto;gap:8px;padding-bottom:4px}.dlcat{width:auto;flex:none;height:36px;padding:0 14px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}.dlcat svg{display:none}.dlcat[aria-current=true]{border-color:transparent}}
 .vdiv{align-self:stretch;width:1px;margin:8px 0;background:var(--line);flex:none}
@@ -304,6 +305,9 @@ window.__recv = m => {
         const bad = () => { showSecret(m); toast('Could not copy. The password is shown: select it and copy it by hand.'); };
         try { navigator.clipboard.writeText(m.password).then(() => toast('Password copied'), bad); } catch (_) { bad(); }
       } else showSecret(m);
+      break;
+    case 'dlConfirm':
+      F.dlAsk = dlKey(m.item); render();
       break;
     case 'pwSaved':
       F.pwform = null; F.pwsite = F.pwuser = F.pwpass = null; render();
@@ -498,6 +502,8 @@ const dlDay = t => {
 };
 const dlTime = t => String(t || '').split(',').slice(1).join(',').trim();
 
+const dlKey = d => JSON.stringify([d.name, d.folder || '', d.time]);
+
 function dlList() {
   const where = S.download_path ? 'in ' + S.download_path : 'to your Downloads folder';
   if (!S.downloads.length) return empty('No downloads yet', 'Files you download are saved ' + where + '.');
@@ -516,7 +522,12 @@ function dlList() {
     else if (st === 'failed') sub = '<span class="dlbad">Download failed</span>';
     else {
       sub = esc(dlTime(d.time) + (d.folder ? ' · ' + d.folder : ''));
-      if (!phone && d.folder) btns = `<div class="dlb"><button class="sbtn" data-a="dlShow" data-i="${i}">Open containing folder</button><button class="sbtn" data-a="dlDel" data-i="${i}">Delete file</button></div>`;
+      const open = `<button class="sbtn" data-a="dlOpen" data-i="${i}">Open file</button>`;
+      if (phone) btns = `<div class="dlb">${open}</div>`;
+      else if (d.folder) btns = F.dlAsk === dlKey(d)
+        // the browser asks for this before it opens a file that could run a program
+        ? `<div class="dlb" role="alert"><span class="dlask">This file can run programs on your computer.</span><button class="sbtn" data-a="dlRun" data-i="${i}">Open anyway</button><button class="sbtn" data-a="dlNo">Cancel</button></div>`
+        : `<div class="dlb">${open}<button class="sbtn" data-a="dlShow" data-i="${i}">Open containing folder</button><button class="sbtn" data-a="dlDel" data-i="${i}">Delete file</button></div>`;
     }
     out += `<div class="dc${d.removed ? ' gone' : ''}"><span class="dic" aria-hidden="true">${tile}</span>` +
       `<div class="dtx"><div class="dn">${esc(d.name)}</div><div class="sub">${sub}</div>${btns}</div>` +
@@ -779,11 +790,11 @@ function showSecret(m) {
 }
 
 // ---------------------------------------------------------------- settings
-const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
+const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['notifications', 'Notifications'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
 const isAndroid = () => OS === 'android';
 // The phone's Settings has no Default browser section: the ⋮ menu has "Make RM Browser default".
-// Site settings is the phone's: it covers what the phone's web view can really do (see secSites).
-const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && s[0] === 'default') && !(!isAndroid() && s[0] === 'sites'));
+// On the phone, notifications are a switch in the phone's own settings (a row of the settings list), not a section.
+const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && (s[0] === 'default' || s[0] === 'notifications')));
 const DEV = () => isAndroid() ? 'phone' : 'computer';
 const section = () => {
   const h = (location.hash || '').slice(1).split('/')[0]; // "sites/location" is the Location page inside Site settings
@@ -1031,16 +1042,17 @@ function secBackup() {
   return h;
 }
 
-// ---------------------------------------------------------------- site settings (phone)
-// Only what the phone's web view can really do: a site's Location, Camera and Microphone, third-party cookies, and the
-// Desktop site default. Chrome's other rows (notifications, pop-ups, JavaScript, sound ...) would do nothing here, so they are
-// not listed.
-const PERMS = [['location', 'Location'], ['camera', 'Camera'], ['microphone', 'Microphone']];
-const PERM_HELP = {
-  location: 'Sites ask before they can see where this phone is. A site you allow here does not ask again.',
-  camera: 'Sites ask before they can use the camera. A site you allow here does not ask again.',
-  microphone: 'Sites ask before they can use the microphone. A site you allow here does not ask again.',
-};
+// ---------------------------------------------------------------- site settings
+// Only what each web view can really do. Phone: location, camera, microphone, third-party cookies and Desktop site.
+// Windows and Linux: location, camera, microphone and notifications. macOS: camera and microphone.
+const PERMS = [['location', 'Location'], ['camera', 'Camera'], ['microphone', 'Microphone'], ['notifications', 'Notifications']];
+const permList = () => isAndroid() ? PERMS.slice(0, 3) : OS === 'macos' ? PERMS.slice(1, 3) : PERMS;
+const permHelp = k => ({
+  location: 'Sites ask before they can see where this ' + DEV() + ' is.',
+  camera: 'Sites ask before they can use the camera.',
+  microphone: 'Sites ask before they can use the microphone.',
+  notifications: 'Sites ask before they can send notifications.',
+}[k]) + ' A site you allow here does not ask again.';
 const CHOICES = ['Ask first', 'Allowed', 'Blocked']; // by the number the browser keeps: 0, 1, 2
 const COOKIES3 = [
   ['allow', 'Allow third-party cookies', 'Sites can use cookies from other sites in the pages you open, for example to keep you signed in to an embedded service.'],
@@ -1048,9 +1060,11 @@ const COOKIES3 = [
   ['block', 'Block third-party cookies', 'Sites cannot use cookies from other sites. Some pages with an embedded sign-in may not work.'],
 ];
 const sitePerms = () => (S.settings && S.settings.site_perms) || {};
-const siteHosts = () => Object.keys(sitePerms()).sort();
+// Notifications are kept on their own (computers only).
+const notifSites = () => (!isAndroid() && S.settings && S.settings.site_notif) || {};
+const siteHosts = () => [...new Set(Object.keys(sitePerms()).concat(Object.keys(notifSites())))].sort();
 const permDefault = k => S.settings['perm_' + k] === 'block' ? 'block' : 'ask';
-const siteChoice = (host, i) => { const a = sitePerms()[host]; return a && a[i] >= 1 && a[i] <= 2 ? a[i] : 0; };
+const siteChoice = (host, i) => { const v = i === 3 ? notifSites()[host] : (sitePerms()[host] || [])[i]; return v === 1 || v === 2 ? v : 0; };
 const subPath = () => {
   const h = (location.hash || '').slice(1).split('/');
   return h[0] === 'sites' ? h.slice(1).map(x => { try { return decodeURIComponent(x); } catch (e) { return ''; } }) : [];
@@ -1061,7 +1075,7 @@ const subTitle = () => {
   if (a === 'cookies') return 'Third-party cookies';
   if (a === 'desktop') return 'Desktop site';
   if (a === 'site') return b || 'Site';
-  const p = PERMS.find(x => x[0] === a);
+  const p = permList().find(x => x[0] === a);
   return p ? p[1] : 'Site settings';
 };
 const goSub = v => { history.pushState({ rmsub: 1 }, '', '#sites' + (v ? '/' + v : '')); render(); window.scrollTo(0, 0); };
@@ -1081,23 +1095,38 @@ const permSummary = k => {
 };
 const subRow = (v, title, sub) => `<button class="srow" data-a="sv" data-v="${esc(v)}"><b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
 const siteRow = (h, sub) => subRow('site/' + encodeURIComponent(h), h, sub);
-const siteSummary = h => PERMS.map((p, i) => siteChoice(h, i) ? p[1] + ': ' + CHOICES[siteChoice(h, i)].toLowerCase() : '').filter(Boolean).join(' · ');
+const siteSummary = h => permList().map(p => { const c = siteChoice(h, PERMS.indexOf(p)); return c ? p[1] + ': ' + CHOICES[c].toLowerCase() : ''; }).filter(Boolean).join(' · ');
+
+// The default for every site, and the sites that are allowed or blocked.
+function permBlock(k, label) {
+  const i = PERMS.findIndex(p => p[0] === k), hosts = siteHosts();
+  const list = (title, want) => {
+    const hs = hosts.filter(h => siteChoice(h, i) === want);
+    return `<div class="gl">${title}</div>` + (hs.length
+      ? `<div class="srows">${hs.map(h => siteRow(h, CHOICES[want])).join('')}</div>`
+      : `<p class="note">No sites.</p>`);
+  };
+  return `<div class="grp">${selectKV('perm_' + k, permDefault(k), [['ask', 'Ask first'], ['block', 'Blocked']], label, permHelp(k))}</div>` +
+    list('Allowed', 1) + list('Blocked', 2);
+}
+// What a question on a computer does with the answer, and what else has to allow it.
+const askNote = () => OS === 'linux' ? '' : ' The question does not remember your answer: set a site to Allowed to stop being asked.';
+const deviceNote = () => isAndroid()
+  ? 'Camera and microphone also need Android\'s own permission, which Android asks for the first time a site is allowed. Sites that are not https are never given any of these.'
+  : 'Your computer\'s own privacy settings must allow this too. Sites that are not https are never given any of these.' + askNote();
+
+function secNotifications() {
+  if (OS === 'macos') return `<p class="note">Websites cannot send notifications in RM Browser on macOS: its page engine, WebKit, does not offer them, so there is nothing to set here.</p>`;
+  return permBlock('notifications', 'Websites') +
+    `<div class="acts"><button class="btn" data-a="sv" data-v="all">Add a site</button><button class="btn" data-a="notif">System notification settings</button></div>` +
+    `<p class="note">A site can notify you only while one of its pages is open.${askNote()}</p>`;
+}
 
 function secSites() {
   const [a, b] = subPath();
   const s = S.settings;
-  const known = PERMS.some(p => p[0] === a);
-  if (known) {
-    const i = PERMS.findIndex(p => p[0] === a), hosts = siteHosts();
-    const list = (title, want) => {
-      const hs = hosts.filter(h => siteChoice(h, i) === want);
-      return `<div class="gl">${title}</div>` + (hs.length
-        ? `<div class="srows">${hs.map(h => siteRow(h, CHOICES[want])).join('')}</div>`
-        : `<p class="note">No sites.</p>`);
-    };
-    return `<div class="grp">${selectKV('perm_' + a, permDefault(a), [['ask', 'Ask first'], ['block', 'Blocked']], PERMS[i][1], PERM_HELP[a])}</div>` +
-      list('Allowed', 1) + list('Blocked', 2) +
-      `<p class="note">Camera and microphone also need Android's own permission, which Android asks for the first time a site is allowed. Sites that are not https are never given any of these.</p>`;
+  if (permList().some(p => p[0] === a)) {
+    return permBlock(a, permList().find(p => p[0] === a)[1]) + `<p class="note">${deviceNote()}</p>`;
   }
   if (a === 'all') {
     const hosts = siteHosts();
@@ -1107,36 +1136,43 @@ function secSites() {
       (hosts.length
         ? `<div class="gl">Sites with a saved choice</div><div class="srows">${hosts.map(h => siteRow(h, siteSummary(h))).join('')}</div>` +
           `<div class="acts"><button class="btn dng" data-a="siteResetAll">Reset all sites</button></div>`
-        : `<p class="note" style="margin-top:14px">No site has a saved choice yet. When a site asks for your location, camera or microphone and you tick “Remember my choice”, it is listed here.</p>`);
+        : `<p class="note" style="margin-top:14px">No site has a saved choice yet. ` + (isAndroid() || OS === 'linux'
+          ? 'When a site asks and you tick “Remember my choice”, it is listed here.'
+          : 'Add a site above to allow or block it.') + `</p>`);
   }
   if (a === 'site' && b) {
     const h = esc(b);
-    return `<div class="grp">` + PERMS.map((p, i) =>
+    return `<div class="grp">` + permList().map(p => [p, PERMS.indexOf(p)]).map(([p, i]) =>
       `<div class="row"><div class="tx"><div>${p[1]}</div><div class="sub">Without a choice: ${permDefault(p[0]) === 'block' ? 'blocked' : 'ask first'}</div></div>` +
       `<select class="sel" data-ch="siteperm:${p[0]}" data-site="${h}" aria-label="${p[1]} for ${h}">` +
       ['ask', 'allow', 'block'].map((w, n) => `<option value="${w}"${siteChoice(b, i) === n ? ' selected' : ''}>${CHOICES[n]}</option>`).join('') + `</select></div>`).join('') + `</div>` +
       `<div class="acts"><button class="btn dng" data-a="siteReset" data-h="${h}"${siteHosts().includes(b) ? '' : ' disabled'}>Reset permissions</button></div>`;
   }
-  if (a === 'cookies') {
+  if (a === 'cookies' && isAndroid()) {
     const cur = s.cookies_3p || 'block';
     return `<div class="grp">` + COOKIES3.map(c =>
       `<div class="row ind"><button class="rd" role="radio" aria-checked="${cur === c[0]}" aria-label="${esc(c[1])}" data-a="c3p" data-v="${c[0]}"><span class="dot"></span></button>` +
       `<div class="tx"><div>${c[1]}</div><div class="sub">${c[2]}</div></div></div>`).join('') + `</div>` +
       `<p class="note">The choice applies to the tabs that are open and to new ones.</p>`;
   }
-  if (a === 'desktop') {
+  if (a === 'desktop' && isAndroid()) {
     return `<div class="grp">` + toggle('tog', 'desktop_default', s.desktop_default, 'Desktop site', 'Ask sites for their desktop version in every new tab. The ⋮ menu can still switch one tab.') + `</div>`;
   }
   const n = siteHosts().length;
   const c3 = { allow: 'Third-party cookies are allowed', incognito: 'Third-party cookies are blocked in Incognito' }[s.cookies_3p] || 'Third-party cookies are blocked';
-  return `<div class="srows">${subRow('all', 'All sites', n ? n + (n === 1 ? ' site has a saved choice' : ' sites have a saved choice') : 'No site has a saved choice')}</div>` +
-    `<div class="gl">Permissions</div><div class="srows">${PERMS.map(p => subRow(p[0], p[1], permSummary(p[0]))).join('')}</div>` +
+  const main = `<div class="srows">${subRow('all', 'All sites', n ? n + (n === 1 ? ' site has a saved choice' : ' sites have a saved choice') : 'No site has a saved choice')}</div>` +
+    `<div class="gl">Permissions</div><div class="srows">${permList().map(p => subRow(p[0], p[1], permSummary(p[0]))).join('')}</div>`;
+  if (!isAndroid()) {
+    return main + (OS === 'macos' ? `<p class="note">Location and notifications are not listed: WebKit on macOS does not let RM Browser decide them.</p>` : '') +
+      `<p class="note">Pop-up windows and ads are under Extensions.</p>`;
+  }
+  return main +
     `<div class="gl">Content</div><div class="srows">${subRow('cookies', 'Third-party cookies', c3)}${subRow('desktop', 'Desktop site', s.desktop_default ? 'On' : 'Off')}</div>` +
     `<div class="gl">Phone</div><div class="srows"><button class="srow" data-a="appSettings"><b>Phone permissions</b><span>In your phone’s settings</span></button></div>` +
     `<p class="note">Not listed: notifications, pop-ups, JavaScript, sound and the other Chrome rows. Android’s web view has no way to change them, so they would do nothing here.</p>`;
 }
 
-const sectionBody = sec => ({ appearance: secAppearance, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, sites: secSites, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
+const sectionBody = sec => ({ appearance: secAppearance, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, sites: secSites, notifications: secNotifications, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
 
 // Chrome for Android's Settings: a "Search settings" bar and rounded rows (title and one line under it). Tapping a row
 // opens that section under a header with a back arrow. Only sections the phone app really has are listed.
@@ -1188,7 +1224,9 @@ function pageSettings() {
   const body = sectionBody(sec);
   return `<div class="set"><nav class="snav" aria-label="Settings sections">` +
     sections().map(s => `<button data-a="sec" data-s="${s[0]}"${s[0] === sec ? ' aria-current="true"' : ''}>${s[1]}</button>`).join('') +
-    `</nav><main><h1>${sections().find(s => s[0] === sec)[1]}</h1>${body}</main></div>`;
+    `</nav><main>` + (sec === 'sites' && subPath().length
+      ? `<button class="sbtn" data-a="sback">Back to Site settings</button><h1>${esc(subTitle())}</h1>`
+      : `<h1>${sections().find(s => s[0] === sec)[1]}</h1>`) + `${body}</main></div>`;
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -1308,6 +1346,14 @@ function act(a, d) {
     case 'rmBm': post({ cmd: 'removeBookmark', url: d.u }); break;
     case 'openDl': post({ cmd: 'openDownloads' }); break;
     case 'dlCat': F.dlcat = d.c; render(); break;
+    case 'dlOpen': case 'dlRun': {
+      const it = S.downloads[+d.i];
+      F.dlAsk = null;
+      if (it) post({ cmd: 'downloadOpen', name: it.name, folder: it.folder || '', time: it.time, run: a === 'dlRun' });
+      if (a === 'dlRun') render();
+      break;
+    }
+    case 'dlNo': F.dlAsk = null; render(); break;
     case 'dlShow': case 'dlDel': case 'dlRm': {
       const it = S.downloads[+d.i];
       if (it) post({ cmd: a === 'dlShow' ? 'downloadShow' : a === 'dlDel' ? 'downloadDelete' : 'downloadRemove', name: it.name, folder: it.folder || '', time: it.time });

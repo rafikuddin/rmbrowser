@@ -12,6 +12,74 @@ pub fn plain_name(name: &str) -> bool {
         && !name.chars().any(|c| c.is_control())
 }
 
+/// Could opening this file run a program? The Downloads page asks before opening one of these.
+pub fn can_run(name: &str) -> bool {
+    const ENDINGS: &[&str] = &[
+        "exe",
+        "msi",
+        "msix",
+        "msixbundle",
+        "appx",
+        "appxbundle",
+        "appinstaller",
+        "msp",
+        "bat",
+        "cmd",
+        "com",
+        "scr",
+        "pif",
+        "ps1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "hta",
+        "lnk",
+        "url",
+        "reg",
+        "jar",
+        "cpl",
+        "msc",
+        "chm",
+        "inf",
+        "gadget",
+        "application",
+        "iso",
+        "img",
+        "vhd",
+        "vhdx",
+        "sh",
+        "bash",
+        "run",
+        "bin",
+        "appimage",
+        "deb",
+        "rpm",
+        "desktop",
+        "py",
+        "pl",
+        "rb",
+        "app",
+        "pkg",
+        "dmg",
+        "command",
+        "scpt",
+        "terminal",
+        "workflow",
+        "docm",
+        "xlsm",
+        "pptm",
+    ];
+    let name = name.trim_end_matches(['.', ' ']);
+    match name.rsplit_once('.') {
+        Some((_, ending)) => ENDINGS.contains(&ending.to_ascii_lowercase().as_str()),
+        // A file without an ending can be a program on Linux and macOS.
+        None => true,
+    }
+}
+
 /// Do two folder texts name the same folder? Trailing slashes and (as on Windows) letter case do not count.
 pub fn same_folder(a: &str, b: &str) -> bool {
     let cut = |s: &str| s.trim_end_matches(['/', '\\']).replace('\\', "/");

@@ -142,6 +142,9 @@ final class Bridge {
             case "defaultMake":
                 makeDefault();
                 break;
+            case "downloadOpen":
+                openDownload(o.optLong("id"), o.optString("name"));
+                break;
             case "openDownloads":
                 open(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), "Open the Downloads app to see your files.");
                 break;
@@ -384,11 +387,47 @@ final class Bridge {
                 toast("Downloads are not available on this phone.");
                 return;
             }
-            dm.enqueue(r);
-            send(msg("download", "name", name));
+            long id = dm.enqueue(r);
+            send(msg("download", "name", name, "id", id));
         } catch (RuntimeException e) {
             toast("Could not start the download.");
         }
+    }
+
+    /** "Open file": by Android's number for the download, or by name for entries from before that was kept. */
+    private void openDownload(long id, String name) {
+        try {
+            DownloadManager dm = (DownloadManager) act.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) return;
+            Uri file = id > 0 ? dm.getUriForDownloadedFile(id) : null;
+            if (file == null) {
+                id = newestDownload(dm, name);
+                file = id > 0 ? dm.getUriForDownloadedFile(id) : null;
+            }
+            if (file == null) {
+                toast("That file is not there any more.");
+                return;
+            }
+            Intent view = new Intent(Intent.ACTION_VIEW);
+            view.setDataAndType(file, dm.getMimeTypeForDownloadedFile(id));
+            view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            open(view, "No app on this phone can open this file.");
+        } catch (RuntimeException e) {
+            toast("Could not open the file.");
+        }
+    }
+
+    private static long newestDownload(DownloadManager dm, String name) {
+        long best = 0;
+        try (Cursor c = dm.query(new DownloadManager.Query().setFilterByStatus(DownloadManager.STATUS_SUCCESSFUL))) {
+            if (c == null) return 0;
+            int id = c.getColumnIndex(DownloadManager.COLUMN_ID);
+            int title = c.getColumnIndex(DownloadManager.COLUMN_TITLE);
+            while (id >= 0 && title >= 0 && c.moveToNext()) {
+                if (name.equals(c.getString(title))) best = Math.max(best, c.getLong(id));
+            }
+        }
+        return best;
     }
 
     private void watchDownloads() {

@@ -4,7 +4,7 @@ use crate::{
     cloud::{self, Payload},
     defaultbrowser, dialogs, files, launch,
     oauth::{self, Provider},
-    passwords,
+    passwords, permissions, sites,
     state::{now_human, now_iso, DownloadItem, Settings, State},
     suggest, translate,
     update::{self, Status},
@@ -251,6 +251,23 @@ fn download_folder(custom: &str) -> PathBuf {
     dirs::download_dir().or_else(|| dirs::home_dir().map(|h| h.join("Downloads"))).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Opens the system's notification settings. False when there is no such page to open.
+fn open_notification_settings() -> bool {
+    if cfg!(target_os = "windows") {
+        return open::that_detached("ms-settings:notifications").is_ok();
+    }
+    if cfg!(target_os = "linux") {
+        // GNOME, then KDE.
+        let tries: [(&str, &[&str]); 3] = [
+            ("gnome-control-center", &["notifications"]),
+            ("systemsettings", &["kcm_notifications"]),
+            ("systemsettings5", &["kcm_notifications"]),
+        ];
+        return tries.iter().any(|(program, args)| std::process::Command::new(program).args(*args).spawn().is_ok());
+    }
+    false
+}
+
 /// The file name in the address of a download (used when the web view does not suggest one).
 fn url_file_name(u: &str) -> String {
     u.split(['?', '#'])
@@ -429,6 +446,8 @@ pub struct Browser {
     was_max: bool,
     /// Goes up whenever an add-on setting changes. A tab made with an older number is made again before it is used.
     addons_gen: u32,
+    /// The Site settings, as the tabs' permission callbacks see them (see sync_dl_prefs).
+    site_rules: permissions::SharedRules,
     /// Download folder and "ask where to save", as the tabs' download handlers see them (see sync_dl_prefs).
     dl_prefs: Arc<Mutex<DlPrefs>>,
     /// The tab showing the sign-in page of the backup account, while a sign-in is going on.
@@ -526,6 +545,7 @@ impl Browser {
             was_max: false,
             addons_gen: 0,
             dl_prefs: Arc::new(Mutex::new(DlPrefs { dir: String::new(), ask: false })),
+            site_rules: Default::default(),
             signin_tab: None,
             vault: None,
             vault_err: None,
@@ -814,9 +834,10 @@ impl Browser {
         self.push_chrome();
     }
 
-    /// Copies the download settings to where the web views' download handlers can read them.
+    /// Copies the download and site settings to where the web views' callbacks can read them.
     fn sync_dl_prefs(&self) {
         let s = &self.state.settings;
+        *self.site_rules.lock().unwrap_or_else(|e| e.into_inner()) = sites::Rules::from(s);
         let mut g = self.dl_prefs.lock().unwrap_or_else(|e| e.into_inner());
         g.dir = s.download_dir.clone();
         g.ask = s.ask_download_location;
@@ -859,96 +880,105 @@ impl Browser {
         let dl_prefs = self.dl_prefs.clone();
         let addons = self.addon_script();
         let lang = self.lang_script();
-        let builder = with_lang_args(WebViewBuilder::new())
-            .with_bounds(bounds)
-            .with_url(url)
-            .with_incognito(private)
-            .with_custom_protocol("app".into(), |_, req| serve(&req))
-            // Only the browser's own pages may send commands.
-            .with_ipc_handler(move |req: Request<String>| {
-                if is_internal(&req.uri().to_string()) {
-                    let _ = p_ipc.send_event(UserEvent::Ipc { from: Source::Page(id), msg: req.into_body() });
-                } else {
-                    match req.body().as_str() {
-                        DISMISS => {
-                            let _ = p_ipc.send_event(UserEvent::CloseMenu);
+        let address: permissions::PageAddress = std::sync::Arc::new(std::sync::Mutex::new(url.clone()));
+        let shown = address.clone();
+        let builder =
+            permissions::before_build(with_lang_args(WebViewBuilder::new()), self.site_rules.clone(), address)
+                .with_bounds(bounds)
+                .with_url(url)
+                .with_incognito(private)
+                .with_custom_protocol("app".into(), |_, req| serve(&req))
+                // Only the browser's own pages may send commands.
+                .with_ipc_handler(move |req: Request<String>| {
+                    if is_internal(&req.uri().to_string()) {
+                        let _ = p_ipc.send_event(UserEvent::Ipc { from: Source::Page(id), msg: req.into_body() });
+                    } else {
+                        match req.body().as_str() {
+                            DISMISS => {
+                                let _ = p_ipc.send_event(UserEvent::CloseMenu);
+                            }
+                            NEXT_TAB => {
+                                let _ = p_ipc.send_event(UserEvent::TabKey(id, false));
+                            }
+                            PREV_TAB => {
+                                let _ = p_ipc.send_event(UserEvent::TabKey(id, true));
+                            }
+                            // The add-ons report a count: only a short message with a plain number is read.
+                            body if body.starts_with(BLOCKED_PREFIX) && body.len() < 48 => {
+                                let n = body[BLOCKED_PREFIX.len()..].trim_end_matches('}').parse::<u32>().unwrap_or(0);
+                                let _ = p_ipc.send_event(UserEvent::Blocked(id, n.min(99_999)));
+                            }
+                            // Logins and addresses: what is read is decided by on_web_pw, which also checks which page
+                            // sent it (the address comes from the web view, not from the message).
+                            body if body.starts_with(passwords::WEB_PREFIX) && body.len() < 4096 => {
+                                let _ = p_ipc.send_event(UserEvent::WebPw(id, req.uri().to_string(), body.to_string()));
+                            }
+                            // Which language the page is in, what it is doing, and the text it wants translated: what is
+                            // done with it is decided by on_web_tr, which also checks which page sent it.
+                            body if ((body.starts_with(translate::WEB_PREFIX)
+                                || body.starts_with(translate::STATUS_PREFIX))
+                                && body.len() < 400)
+                                || (body.starts_with(translate::TEXT_PREFIX)
+                                    && body.len() < translate::MAX_MESSAGE) =>
+                            {
+                                let _ = p_ipc.send_event(UserEvent::WebTr(id, req.uri().to_string(), body.to_string()));
+                            }
+                            _ => {}
                         }
-                        NEXT_TAB => {
-                            let _ = p_ipc.send_event(UserEvent::TabKey(id, false));
-                        }
-                        PREV_TAB => {
-                            let _ = p_ipc.send_event(UserEvent::TabKey(id, true));
-                        }
-                        // The add-ons report a count: only a short message with a plain number is read.
-                        body if body.starts_with(BLOCKED_PREFIX) && body.len() < 48 => {
-                            let n = body[BLOCKED_PREFIX.len()..].trim_end_matches('}').parse::<u32>().unwrap_or(0);
-                            let _ = p_ipc.send_event(UserEvent::Blocked(id, n.min(99_999)));
-                        }
-                        // Logins and addresses: what is read is decided by on_web_pw, which also checks which page
-                        // sent it (the address comes from the web view, not from the message).
-                        body if body.starts_with(passwords::WEB_PREFIX) && body.len() < 4096 => {
-                            let _ = p_ipc.send_event(UserEvent::WebPw(id, req.uri().to_string(), body.to_string()));
-                        }
-                        // Which language the page is in, what it is doing, and the text it wants translated: what is
-                        // done with it is decided by on_web_tr, which also checks which page sent it.
-                        body if ((body.starts_with(translate::WEB_PREFIX)
-                            || body.starts_with(translate::STATUS_PREFIX))
-                            && body.len() < 400)
-                            || (body.starts_with(translate::TEXT_PREFIX) && body.len() < translate::MAX_MESSAGE) =>
-                        {
-                            let _ = p_ipc.send_event(UserEvent::WebTr(id, req.uri().to_string(), body.to_string()));
-                        }
-                        _ => {}
                     }
-                }
-            })
-            .with_initialization_script(PAGE_JS)
-            .with_initialization_script(addons.as_str())
-            .with_initialization_script(lang.as_str())
-            .with_initialization_script(PAGETR_JS)
-            .with_initialization_script(AUTOFILL_JS)
-            .with_document_title_changed_handler(move |t| {
-                let _ = p_title.send_event(UserEvent::Title(id, t));
-            })
-            .with_on_page_load_handler(move |_event: PageLoadEvent, u: String| {
-                let _ = p_url.send_event(UserEvent::Url(id, u));
-            })
-            // target=_blank links and window.open open a new tab.
-            .with_new_window_req_handler(move |u, _| {
-                let _ = p_win.send_event(UserEvent::OpenTab(u));
-                NewWindowResponse::Deny
-            })
-            // The web view suggests a file name; the folder is the one in the settings. With "ask where to save" a
-            // Save As window opens first (this waits for it: the window of the browser is busy until it is closed).
-            .with_download_started_handler(move |u: String, path: &mut PathBuf| {
-                let suggested =
-                    if path.is_dir() { None } else { path.file_name().and_then(|n| n.to_str()).map(str::to_string) };
-                let name = dialogs::safe_file_name(&suggested.unwrap_or_else(|| url_file_name(&u)));
-                let (dir, ask) = {
-                    let g = dl_prefs.lock().unwrap_or_else(|e| e.into_inner());
-                    (g.dir.clone(), g.ask)
-                };
-                let folder = download_folder(&dir);
-                let mut target = folder.join(&name);
-                if ask {
-                    match dialogs::pick_save(&folder, &name) {
-                        Ok(Some(chosen)) => target = chosen,
-                        // The Save As window was closed: no download.
-                        Ok(None) => return false,
-                        // No window could be shown: save in the folder instead of losing the download.
-                        Err(_) => {}
+                })
+                .with_initialization_script(PAGE_JS)
+                .with_initialization_script(addons.as_str())
+                .with_initialization_script(lang.as_str())
+                .with_initialization_script(PAGETR_JS)
+                .with_initialization_script(AUTOFILL_JS)
+                .with_document_title_changed_handler(move |t| {
+                    let _ = p_title.send_event(UserEvent::Title(id, t));
+                })
+                .with_on_page_load_handler(move |_event: PageLoadEvent, u: String| {
+                    *shown.lock().unwrap_or_else(|e| e.into_inner()) = u.clone();
+                    let _ = p_url.send_event(UserEvent::Url(id, u));
+                })
+                // target=_blank links and window.open open a new tab.
+                .with_new_window_req_handler(move |u, _| {
+                    let _ = p_win.send_event(UserEvent::OpenTab(u));
+                    NewWindowResponse::Deny
+                })
+                // The web view suggests a file name; the folder is the one in the settings. With "ask where to save" a
+                // Save As window opens first (this waits for it: the window of the browser is busy until it is closed).
+                .with_download_started_handler(move |u: String, path: &mut PathBuf| {
+                    let suggested = if path.is_dir() {
+                        None
+                    } else {
+                        path.file_name().and_then(|n| n.to_str()).map(str::to_string)
+                    };
+                    let name = dialogs::safe_file_name(&suggested.unwrap_or_else(|| url_file_name(&u)));
+                    let (dir, ask) = {
+                        let g = dl_prefs.lock().unwrap_or_else(|e| e.into_inner());
+                        (g.dir.clone(), g.ask)
+                    };
+                    let folder = download_folder(&dir);
+                    let mut target = folder.join(&name);
+                    if ask {
+                        match dialogs::pick_save(&folder, &name) {
+                            Ok(Some(chosen)) => target = chosen,
+                            // The Save As window was closed: no download.
+                            Ok(None) => return false,
+                            // No window could be shown: save in the folder instead of losing the download.
+                            Err(_) => {}
+                        }
                     }
-                }
-                let file = target.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
-                let saved_in = target.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
-                *path = target;
-                let _ = p_dl.send_event(UserEvent::Download(file, saved_in));
-                true
-            })
-            .with_download_completed_handler(move |_u: String, p: Option<PathBuf>, ok: bool| {
-                let _ = p_done.send_event(UserEvent::DownloadDone(p.map(|p| p.to_string_lossy().to_string()), ok));
-            });
+                    let file = target.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
+                    let saved_in = target.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+                    *path = target;
+                    let _ = p_dl.send_event(UserEvent::Download(file, saved_in));
+                    true
+                })
+                .with_download_completed_handler(move |_u: String, p: Option<PathBuf>, ok: bool| {
+                    let _ = p_done.send_event(UserEvent::DownloadDone(p.map(|p| p.to_string_lossy().to_string()), ok));
+                });
         let view = attach(builder, &self.window, &self.surface);
+        permissions::after_build(&view, self.site_rules.clone(), private, self.proxy.clone());
         if (zoom - 1.0).abs() > 0.001 {
             let _ = view.zoom(zoom);
         }
@@ -1271,6 +1301,13 @@ impl Browser {
             UserEvent::WebTr(tab, uri, body) => {
                 self.on_web_tr(tab, &uri, &body);
             }
+            UserEvent::SiteAnswer(site, perms, allow) => {
+                for p in perms {
+                    sites::set_choice(&mut self.state.settings, &site, p, if allow { 1 } else { 2 });
+                }
+                self.state.save();
+                self.push_all_pages();
+            }
             UserEvent::Url(id, url) => {
                 let mut record = None;
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
@@ -1325,7 +1362,14 @@ impl Browser {
             UserEvent::Download(name, folder) => {
                 self.state.downloads.insert(
                     0,
-                    DownloadItem { name, time: now_human(), folder, status: "downloading".into(), removed: false },
+                    DownloadItem {
+                        name,
+                        time: now_human(),
+                        folder,
+                        status: "downloading".into(),
+                        removed: false,
+                        phone_id: 0,
+                    },
                 );
                 self.state.downloads.truncate(500);
                 self.state.save();
@@ -2856,6 +2900,12 @@ impl Browser {
                         "system_titlebar" => st.system_titlebar = flag,
                         "ask_download_location" => st.ask_download_location = flag,
                         "show_downloads_done" => st.show_downloads_done = flag,
+                        "perm_location" if ["ask", "block"].contains(&text.as_str()) => st.perm_location = text,
+                        "perm_camera" if ["ask", "block"].contains(&text.as_str()) => st.perm_camera = text,
+                        "perm_microphone" if ["ask", "block"].contains(&text.as_str()) => st.perm_microphone = text,
+                        "perm_notifications" if ["ask", "block"].contains(&text.as_str()) => {
+                            st.perm_notifications = text
+                        }
                         "offer_save_passwords" => st.offer_save_passwords = flag,
                         "autofill_passwords" => st.autofill_passwords = flag,
                         "autofill_addresses" => st.autofill_addresses = flag,
@@ -2995,6 +3045,59 @@ impl Browser {
             }
             "openDownloads" => {
                 let _ = open::that(download_folder(&self.state.settings.download_dir));
+            }
+            // "Open file". A file that could run a program is opened only after the person said so again.
+            "downloadOpen" => {
+                let Some(i) = self.find_download(v) else { return };
+                let d = self.state.downloads[i].clone();
+                if d.status == "downloading" || d.status == "failed" {
+                    return;
+                }
+                match files::file_path(&d.folder, &d.name).filter(|p| !d.removed && p.is_file()) {
+                    Some(path) => {
+                        if files::can_run(&d.name) && v["run"].as_bool() != Some(true) {
+                            let key = json!({ "name": d.name, "folder": d.folder, "time": d.time });
+                            self.send_page(id, json!({ "type": "dlConfirm", "item": key }));
+                        } else if open::that_detached(&path).is_err() {
+                            self.toast(id, "No program on this computer could open that file");
+                        }
+                    }
+                    None => {
+                        self.state.downloads[i].removed = true;
+                        self.state.save();
+                        self.push_all_pages();
+                        self.toast(id, "That file is not there any more");
+                    }
+                }
+            }
+            "sitePerm" => {
+                let perm = sites::PERMS.iter().position(|p| Some(*p) == v["perm"].as_str());
+                let value = ["ask", "allow", "block"].iter().position(|w| Some(*w) == v["value"].as_str());
+                if let (Some(p), Some(w)) = (perm, value) {
+                    sites::set_choice(&mut self.state.settings, &s("site"), p, w as u8);
+                    self.state.save();
+                    self.push_all_pages();
+                }
+            }
+            "siteReset" => {
+                if let Some(site) = crate::state::clean_site(&s("site")) {
+                    self.state.settings.site_perms.remove(&site);
+                    self.state.settings.site_notif.remove(&site);
+                    self.state.save();
+                    self.push_all_pages();
+                }
+            }
+            "siteResetAll" => {
+                self.state.settings.site_perms.clear();
+                self.state.settings.site_notif.clear();
+                self.state.save();
+                self.push_all_pages();
+            }
+            // The system's own page about notifications (Windows, or a Linux desktop that has one).
+            "notifSettings" => {
+                if !open_notification_settings() {
+                    self.toast(id, "Open your system settings, then Notifications");
+                }
             }
             // The Downloads page: Open containing folder, Delete file, remove from the list, Clear all. The page names an
             // entry by its name, folder and time; the file's place comes from the saved entry, never from the page.

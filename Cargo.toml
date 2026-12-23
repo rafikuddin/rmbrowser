@@ -21,8 +21,14 @@ url = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
+# The same versions the web view library uses: Site settings talks to the web view itself (src/permissions.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38"
+windows-core = "0.61"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
