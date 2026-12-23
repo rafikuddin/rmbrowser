@@ -417,7 +417,7 @@ jobs:
           gh release create latest "${files[@]}" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease \
             --title "RM Browser, latest build" \
-            --notes "Automatic build ${RM_BUILD} of commit ${GITHUB_SHA::7}. Installed copies of RM Browser update themselves from this release. Windows, macOS and Linux files update themselves. RM-Browser-android-rust.apk is the phone app, written in Rust; it looks here for newer builds and asks you before installing one (the -test file uses a throw-away signing key, so each build must be installed by removing the old one first). There is no iPhone version."
+            --notes "Automatic build ${RM_BUILD} of commit ${GITHUB_SHA::7}. Installed copies of RM Browser update themselves from this release. Windows, macOS and Linux files update themselves. RM-Browser-android-rust.apk is the phone app, written in Rust; it looks here for newer builds and, on Android 12 or later, can install them after you leave the app (some phones still ask first) (the -test file uses a throw-away signing key, so each build must be installed by removing the old one first). There is no iPhone version."
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="$GITHUB_REF_NAME"
             gh release delete "$TAG" --yes --repo "$GITHUB_REPOSITORY" || true
