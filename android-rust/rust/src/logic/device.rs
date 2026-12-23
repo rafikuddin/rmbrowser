@@ -66,6 +66,7 @@ impl<H: Host> App<H> {
             }
             "web" => self.web_message(&v),
             "resume" => self.resumed(),
+            "hidden" => self.hidden(),
             "netFree" => self.net_free(),
             "installBlocked" => self.install_blocked(v["message"].as_str().unwrap_or("")),
             "pick" => self.suggestion_picked(&v),

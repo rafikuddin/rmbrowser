@@ -560,7 +560,7 @@ function updateCard() {
       icon = OK_ICON;
       if (isAndroid()) {
         line = `Version ${esc(i.version)} is ready to install.`;
-        sub = 'Android asks you to confirm. RM Browser closes while it updates, then open it again.';
+        sub = 'RM Browser closes while it updates, then open it again. Android may ask you to confirm.';
         btn = '<button class="btn" data-a="installUpdate">Install</button>';
       } else {
         line = 'To finish updating, restart RM Browser.';
@@ -588,7 +588,7 @@ function updateCard() {
   let opts = '';
   if (U.enabled) {
     opts += isAndroid()
-      ? toggle('updAuto', 'auto', S.updates.auto, 'Update automatically', 'Looks about every 6 hours when you open the app, and downloads a new version by itself on Wi-Fi. Android always asks you to confirm the install.')
+      ? toggle('updAuto', 'auto', S.updates.auto, 'Update automatically', 'Looks about every 6 hours when you open the app, downloads a new version by itself on Wi-Fi, and on Android 12 or later installs it after you leave the app, where your phone allows that.')
       : toggle('updAuto', 'auto', S.updates.auto, 'Download updates automatically', 'Looks about every 6 hours and downloads in the background. You choose when to restart.');
     if (U.self) {
       opts += `<div class="row"><div class="tx"><div>Restart to update on idle <span class="pill gray">Preview</span></div>` +

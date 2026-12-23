@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.net.ConnectivityManager;
+import android.os.Build;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -19,6 +20,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Arrays;
+import java.util.function.BooleanSupplier;
 
 /**
  * The parts of updating that need Android itself; the Rust program does the checking and downloading (logic/update.rs).
@@ -28,7 +30,22 @@ final class Updater {
     private static final String CHANNEL = "updates";
     private static final int NOTIFICATION = 1;
 
+    /** Set when Android wanted to ask after all: not tried again until the app is started anew. */
+    static volatile boolean quietRefused;
+
     private Updater() {
+    }
+
+    /**
+     * True when an update may go in without a question: Android 12 or later, this app already allowed to install apps,
+     * and no refusal so far. Android still has the last word (some phones always ask).
+     */
+    static boolean canBeQuiet(Context c) {
+        try {
+            return Build.VERSION.SDK_INT >= 31 && !quietRefused && c.getPackageManager().canRequestPackageInstalls();
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** True on mobile data, where a download may cost money. When in doubt, say yes. */
@@ -81,14 +98,19 @@ final class Updater {
 
     /**
      * Gives the file to Android's installer in a session, so the installer never has to open a file of ours. Android
-     * answers through {@link UpdateResult}, and asks the person before it installs anything.
+     * answers through {@link UpdateResult}. From Android 12 an app may update itself without a question; where that is
+     * not allowed Android asks the person first. A quiet install never asks, and is dropped when {@code cameBack} says
+     * the person is using the app again.
      */
-    static void install(Context c, File apk) throws IOException {
+    static void install(Context c, File apk, boolean quiet, BooleanSupplier cameBack) throws IOException {
         PackageInstaller pi = c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(c.getPackageName());
         params.setSize(apk.length());
+        if (Build.VERSION.SDK_INT >= 31) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        }
         int id = pi.createSession(params);
         try (PackageInstaller.Session s = pi.openSession(id)) {
             try (InputStream in = new FileInputStream(apk); OutputStream out = s.openWrite("rm-browser.apk", 0, apk.length())) {
@@ -97,8 +119,13 @@ final class Updater {
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                 s.fsync(out);
             }
+            if (quiet && cameBack.getAsBoolean()) {
+                pi.abandonSession(id);
+                return;
+            }
             // Android adds its answer to this message, so it has to be changeable; it can only reach our own receiver
-            PendingIntent back = PendingIntent.getBroadcast(c, id, new Intent(c, UpdateResult.class),
+            PendingIntent back = PendingIntent.getBroadcast(c, id,
+                    new Intent(c, UpdateResult.class).putExtra("quiet", quiet),
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
             s.commit(back.getIntentSender());
         } catch (IOException | RuntimeException e) {

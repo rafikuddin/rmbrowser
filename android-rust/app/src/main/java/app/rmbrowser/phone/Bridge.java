@@ -10,9 +10,13 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
@@ -38,6 +42,10 @@ final class Bridge {
     }
 
     private static final int REQUEST_DEFAULT = 41;
+    /** How long the app has to be out of sight before an update goes in by itself. */
+    private static final long QUIET_AFTER_MS = 60_000;
+    /** A sign-in in the web browser needs the app to stay: no update for this long after one was opened. */
+    private static final long SIGN_IN_MS = 15 * 60_000;
 
     private final Activity act;
     private final Host host;
@@ -45,7 +53,10 @@ final class Bridge {
     private final Fill fill;
     private WebView web;
     private boolean ready;
-    private boolean onScreen;
+    private volatile boolean onScreen;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Runnable quietInstall;
+    private long signInAt = -SIGN_IN_MS;
     private final List<String> waiting = new ArrayList<>();
     private BroadcastReceiver downloads;
 
@@ -160,10 +171,13 @@ final class Bridge {
                 if (!Updater.metered(act)) send(msg("netFree"));
                 break;
             case "updateReady":
-                updateReady(new File(o.optString("path")), o.optString("version"));
+                updateReady(new File(o.optString("path")), o.optString("version"), o.optBoolean("auto"));
                 break;
             case "install":
                 install(new File(o.optString("path")));
+                break;
+            case "installQuiet":
+                installQuietly(new File(o.optString("path")));
                 break;
             case "suggestHide":
                 fill.hide();
@@ -178,6 +192,7 @@ final class Bridge {
 
     void resume() {
         onScreen = true;
+        cancelQuietInstall();
         Updater.clearNotification(act);
         if (ready) {
             reportDefault();
@@ -189,7 +204,13 @@ final class Bridge {
         onScreen = false;
     }
 
+    /** The app is out of sight (not merely behind a question of Android's). */
+    void hidden() {
+        if (ready) send(msg("hidden"));
+    }
+
     void close() {
+        cancelQuietInstall();
         if (downloads != null) {
             try {
                 act.unregisterReceiver(downloads);
@@ -228,6 +249,7 @@ final class Bridge {
      */
     private void openSignIn(String url) {
         if (!url.startsWith("https://login.microsoftonline.com/")) return;
+        signInAt = SystemClock.elapsedRealtime();
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
         try {
             PackageManager pm = act.getPackageManager();
@@ -250,14 +272,16 @@ final class Bridge {
     // ------------------------------------------------------------ updating the app
 
     /** A new version has been downloaded: is it one Android will take? */
-    private void updateReady(File apk, String version) {
+    private void updateReady(File apk, String version, boolean auto) {
         new Thread(() -> {
             String why = Updater.problem(act, apk); // reads the whole file: not on the main thread
             act.runOnUiThread(() -> {
                 if (why != null) {
                     send(msg("installBlocked", "message", why));
                 } else if (onScreen) {
-                    toast("Update ready. Open Settings, About RM Browser to install it.");
+                    toast(auto && Updater.canBeQuiet(act)
+                            ? "Update ready. It installs after you leave RM Browser."
+                            : "Update ready. Open Settings, About RM Browser to install it.");
                 } else {
                     Updater.notifyReady(act, version);
                 }
@@ -276,11 +300,38 @@ final class Bridge {
         toast("Android will ask you to confirm. RM Browser closes while it updates, then open it again.");
         new Thread(() -> {
             try {
-                Updater.install(act, apk);
+                Updater.install(act, apk, false, null);
             } catch (Exception e) {
                 act.runOnUiThread(() -> toast("Could not start the install."));
             }
         }, "update-install").start();
+    }
+
+    private void cancelQuietInstall() {
+        if (quietInstall != null) main.removeCallbacks(quietInstall);
+        quietInstall = null;
+    }
+
+    /** Installs without a question, once the app has been out of sight for a while. */
+    private void installQuietly(File apk) {
+        cancelQuietInstall();
+        if (onScreen || !Updater.canBeQuiet(act)) return;
+        long left = SystemClock.elapsedRealtime();
+        quietInstall = () -> {
+            long now = SystemClock.elapsedRealtime();
+            // Android may stop a hidden app for a while: this then runs late, perhaps just as the person comes back
+            if (onScreen || now - left > QUIET_AFTER_MS + 30_000 || now - signInAt < SIGN_IN_MS) return;
+            AudioManager audio = (AudioManager) act.getSystemService(Context.AUDIO_SERVICE);
+            if (audio != null && audio.isMusicActive()) return; // something is playing, maybe from one of the tabs
+            new Thread(() -> {
+                try {
+                    Updater.install(act, apk, true, () -> onScreen);
+                } catch (Exception e) {
+                    // the Install button is still there
+                }
+            }, "update-quiet").start();
+        };
+        main.postDelayed(quietInstall, QUIET_AFTER_MS);
     }
 
     // ------------------------------------------------------------ default browser

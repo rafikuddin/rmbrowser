@@ -137,8 +137,12 @@ Browser while you are signing in, press Connect again.
 
 **Self-update on the phone (new).** A build made on GitHub looks in the release **latest** about every 6 hours when you open
 it (and when you press **Check for updates**). With **Update automatically** on, a newer build is downloaded when the
-connection is not metered, its SHA-256 is checked, and you are told; on mobile data there is a **Download** button. You then
-press **Install** and Android asks you to confirm (the first time it also asks you to allow RM Browser to install apps). It
+connection is not metered and its SHA-256 is checked; on mobile data there is a **Download** button. The first time, press
+**Install**: Android asks you to allow RM Browser to install apps and to confirm. After that, on Android 12 or later, a
+downloaded build is installed by itself about a minute after you leave the app, where the phone allows that without asking;
+your tabs come back the next time you open it. It waits if a private tab is open, something is playing, or a OneDrive sign-in
+was opened in the last 15 minutes, and anything typed into a page is lost, as whenever Android closes an app. Turn **Update
+automatically** off to stop all of this. Some phones always ask, and Android 17 asks until this app targets a newer Android. It
 needs your own signing key: a build signed with the throw-away key is refused by Android, and the app says so instead of
 downloading it. So the first build with your key has to be installed by hand.
 
@@ -653,8 +657,8 @@ Things to know:
 - **The repository must be public.** The browser downloads without signing in, so a private repository gives
   "No published build was found".
 - To turn updates off for a build, build it without `RM_UPDATE_REPO` (that is what happens with a plain `cargo build`).
-- The phone app updates itself too, but Android asks you to confirm each install, and it needs your own signing key (see
-  "Android in Rust").
+- The phone app updates itself too; it needs your own signing key, and on some phones Android asks you to confirm each
+  install (see "Android in Rust").
 - The macOS swap and the Windows silent install have not been run on a real computer yet.
 
 ### iPhone

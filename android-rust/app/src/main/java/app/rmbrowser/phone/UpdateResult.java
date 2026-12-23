@@ -13,6 +13,19 @@ public class UpdateResult extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_SUCCESS) return;
+        if (intent.getBooleanExtra("quiet", false)) {
+            // nobody asked for this install, so nothing pops up: the Install button in Settings is still there
+            Updater.quietRefused = true;
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                try {
+                    context.getPackageManager().getPackageInstaller()
+                            .abandonSession(intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1));
+                } catch (RuntimeException e) {
+                    // already gone
+                }
+            }
+            return;
+        }
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             // Android wants the person to confirm: show its own question
             Parcelable p = intent.getParcelableExtra(Intent.EXTRA_INTENT);

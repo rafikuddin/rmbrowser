@@ -1,7 +1,8 @@
 //! Updating the phone app. Looking for a newer build and downloading it (`update.rs`) is the same as on the computers.
 //! Installing is done by Android's own installer (`Updater.java`), which always asks the person first: an ordinary app
 //! cannot replace itself silently. So "automatic" means: look about every 6 hours when the app is opened, download a
-//! newer build on a connection that costs nothing, then wait for the person to tap Install.
+//! newer build on a connection that costs nothing. It is then installed when the app is left, if Android allows that
+//! without asking (Android 12 and later), or when the person taps Install.
 
 use super::{backup::Done, App, Host};
 use crate::state;
@@ -196,9 +197,8 @@ impl<H: Host> App<H> {
                     Ok(path) => {
                         let version = self.upd.found.as_ref().map(|f| f.version.clone()).unwrap_or_default();
                         self.upd.status = Status::Ready { version: version.clone() };
-                        self.phone(
-                            json!({"do": "updateReady", "path": path.display().to_string(), "version": version}),
-                        );
+                        let (text, auto) = (path.display().to_string(), self.state.updates.auto);
+                        self.phone(json!({"do": "updateReady", "path": text, "version": version, "auto": auto}));
                         self.upd.file = Some(path);
                     }
                     Err(message) => self.upd.status = Status::Error { message },
@@ -206,6 +206,22 @@ impl<H: Host> App<H> {
             }
         }
         self.push_state();
+    }
+
+    /// The app has left the screen: the moment to install without getting in the way. Android decides whether that is
+    /// allowed without asking (`Updater.java`); when it is not, nothing happens and the Install button stays.
+    pub(super) fn hidden(&mut self) {
+        if !self.state.updates.auto || !matches!(self.upd.status, Status::Ready { .. }) {
+            return;
+        }
+        // the app is closed by an update: a private tab would be gone
+        if self.tabs.list().iter().any(|t| t.private) {
+            return;
+        }
+        if let Some(f) = self.upd.file.as_ref().filter(|f| f.is_file()) {
+            let path = f.display().to_string();
+            self.phone(json!({"do": "installQuiet", "path": path}));
+        }
     }
 
     /// The connection costs nothing (the answer to "netAsk").
@@ -230,10 +246,11 @@ impl<H: Host> App<H> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{app, Log};
+    use super::super::tests::{app, bar, Log};
     use super::*;
 
     const ABOUT: &str = "http://app.localhost/settings";
+    const PAGE_OF_APP: &str = "http://app.localhost/newtab";
 
     fn found(test_key: bool) -> Found {
         Found {
@@ -276,9 +293,24 @@ mod tests {
         app.on_done(Done::Update(Msg::Downloaded(Ok(file.clone()))));
         assert_eq!(status(&app)["status"], "ready");
         assert!(asked(&log, "updateReady"));
-        assert!(!asked(&log, "install")); // only the button does that
+        assert!(!asked(&log, "install") && !asked(&log, "installQuiet")); // not while the app is on screen
         app.on_ipc(ABOUT, r#"{"cmd":"installUpdate"}"#);
         assert!(asked(&log, "install"));
+
+        // leaving the app installs by itself, but not with the switch off or a private tab open
+        app.on_ipc(ABOUT, r#"{"cmd":"setUpdateAuto","value":false}"#);
+        app.on_android(r#"{"ev":"hidden"}"#);
+        assert!(!asked(&log, "installQuiet"));
+        app.on_ipc(ABOUT, r#"{"cmd":"setUpdateAuto","value":true}"#);
+        let normal = app.tabs.active_id();
+        app.on_ipc(PAGE_OF_APP, &bar("newPrivateTab", ""));
+        app.on_android(r#"{"ev":"hidden"}"#);
+        assert!(!asked(&log, "installQuiet"));
+        let private = app.tabs.active_id();
+        app.on_ipc(PAGE_OF_APP, &bar("closeTab", &format!(",\"id\":{private}")));
+        assert_eq!(app.tabs.active_id(), normal);
+        app.on_android(r#"{"ev":"hidden"}"#);
+        assert!(asked(&log, "installQuiet"));
         let _ = std::fs::remove_file(file);
     }
 
