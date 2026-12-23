@@ -4,8 +4,10 @@
 //!
 //! Passwords are not part of the cloud backup: this file never leaves the computer.
 
+// Where the key comes from differs: `vault_key.rs` is the system keychain on computers, and the phone app has its own
+// (a key kept by the Android Keystore).
 use crate::passwords::{self, Row, NONCE_LEN};
-use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use crate::vault_key;
 use chacha20poly1305::{
     aead::{Aead, KeyInit},
     ChaCha20Poly1305, Key, Nonce,
@@ -111,43 +113,7 @@ pub fn reset() -> Result<(), String> {
     }
 }
 
-fn key_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("rm-browser", "vault-key").map_err(|e| e.to_string())
-}
-
-fn decode_key(s: &str) -> Result<[u8; 32], String> {
-    B64.decode(s.trim())
-        .ok()
-        .and_then(|v| <[u8; 32]>::try_from(v).ok())
-        .ok_or_else(|| "The key in the system keychain is not valid.".to_string())
-}
-
-/// The key from the keychain. With `create` a new one is made when there is none (only done when there is no file
-/// yet: a file without its key can never be opened again, so it is never replaced by a new key).
-fn load_key(create: bool) -> Result<[u8; 32], String> {
-    let e = key_entry()?;
-    match e.get_password() {
-        Ok(s) => decode_key(&s),
-        Err(keyring::Error::NoEntry) if create => {
-            let mut k = [0u8; 32];
-            rand::thread_rng().fill_bytes(&mut k);
-            e.set_password(&B64.encode(k))
-                .map_err(|err| format!("The system keychain would not keep the key: {err}"))?;
-            // Make sure it really was kept: a file made with a key that is lost cannot be opened again.
-            match e.get_password() {
-                Ok(s) if decode_key(&s).ok() == Some(k) => Ok(k),
-                _ => Err("The system keychain did not keep the key, so nothing can be saved safely.".to_string()),
-            }
-        }
-        Err(keyring::Error::NoEntry) => {
-            Err("The key for the saved passwords is not in the system keychain, so the file cannot be opened."
-                .to_string())
-        }
-        Err(err) => Err(format!("The system keychain did not answer: {err}")),
-    }
-}
-
-fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
+pub fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
     let mut nonce = [0u8; NONCE_LEN];
     rand::thread_rng().fill_bytes(&mut nonce);
@@ -156,21 +122,23 @@ fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     Ok(passwords::frame(&nonce, &sealed))
 }
 
-fn unseal(key: &[u8; 32], bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub fn unseal(key: &[u8; 32], bytes: &[u8]) -> Result<Vec<u8>, String> {
     let (nonce, sealed) = passwords::unframe(bytes)?;
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
-    cipher.decrypt(Nonce::from_slice(&nonce), sealed).map_err(|_| {
-        "The saved passwords could not be opened: the key in the system keychain does not fit the file.".to_string()
-    })
+    cipher.decrypt(Nonce::from_slice(&nonce), sealed).map_err(|_| vault_key::WRONG_KEY.to_string())
 }
 
 impl Vault {
     /// Opens the file (it needs the key from the keychain), or starts an empty one when there is no file yet.
     pub fn open() -> Result<Vault, String> {
-        let path = file_path();
+        Vault::open_at(file_path())
+    }
+
+    /// The same for a file at another place (the phone app keeps the place it started with).
+    pub fn open_at(path: PathBuf) -> Result<Vault, String> {
         match fs::read(&path) {
             Ok(bytes) => {
-                let key = load_key(false)?;
+                let key = vault_key::load(false)?;
                 let plain = unseal(&key, &bytes)?;
                 let mut data: Data =
                     serde_json::from_slice(&plain).map_err(|_| "The saved passwords file is damaged.".to_string())?;
@@ -180,7 +148,7 @@ impl Vault {
                 Ok(Vault { path, key, data })
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let key = load_key(true)?;
+                let key = vault_key::load(true)?;
                 Ok(Vault { path, key, data: Data::default() })
             }
             Err(e) => Err(format!("The saved passwords file could not be read: {e}")),

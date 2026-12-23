@@ -1,7 +1,8 @@
 //! Sign-in for OneDrive in a browser tab (OAuth 2.0 + PKCE, redirect back to a local port).
 //! The user only logs in to their Microsoft account. No extra password is involved.
-//! Refresh tokens live in the operating system keychain, never in state.json.
+//! Refresh tokens never go into state.json: computers keep them in the system keychain, the phone app in an encrypted file.
 
+use crate::token_store;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use rand::RngCore;
 use serde::Deserialize;
@@ -90,8 +91,9 @@ fn reply(req: tiny_http::Request, title: &str, detail: Option<&str>) {
     let html = format!(
         "<!doctype html><meta charset=utf-8><title>RM Browser</title>\
          <body style=\"font-family:system-ui,sans-serif;max-width:30rem;margin:4rem auto;padding:0 1rem\">\
-         <h2>{}</h2>{more}<p>You can close this tab and return to the browser.</p>",
-        crate::textutil::html_escape(title)
+         <h2>{}</h2>{more}<p>You can close this tab and return to the browser.</p>{}",
+        crate::textutil::html_escape(title),
+        token_store::AFTER_SIGN_IN
     );
     let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap();
     let _ = req.respond(tiny_http::Response::from_string(html).with_header(header));
@@ -192,27 +194,22 @@ pub fn access_token(p: Provider) -> Result<String, String> {
     Ok(tokens.access_token)
 }
 
-fn entry(p: Provider) -> Result<keyring::Entry, String> {
-    keyring::Entry::new("rm-browser", p.name()).map_err(|e| e.to_string())
-}
+// Where the refresh token is kept differs: `token_store.rs` is the system keychain on computers, and the phone app has
+// its own (an encrypted file).
 
 pub fn store_refresh(p: Provider, token: &str) -> Result<(), String> {
-    entry(p)?.set_password(token).map_err(|e| e.to_string())
+    token_store::save(p.name(), token)
 }
 
 pub fn load_refresh(p: Provider) -> Result<String, String> {
-    entry(p)?.get_password().map_err(|_| "You are signed out. Connect your account again.".to_string())
+    token_store::load(p.name()).ok_or_else(|| "You are signed out. Connect your account again.".to_string())
 }
 
 pub fn forget(p: Provider) {
-    if let Ok(e) = entry(p) {
-        let _ = e.delete_credential();
-    }
+    token_store::delete(p.name());
 }
 
 /// Google Drive backup was removed. If a computer was connected to it, the saved sign-in is removed from the keychain.
 pub fn forget_google() {
-    if let Ok(e) = keyring::Entry::new("rm-browser", "Google Drive") {
-        let _ = e.delete_credential();
-    }
+    token_store::delete("Google Drive");
 }

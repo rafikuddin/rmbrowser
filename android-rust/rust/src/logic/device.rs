@@ -54,6 +54,23 @@ impl<H: Host> App<H> {
                 self.default_browser = v["is"].as_bool().unwrap_or(false);
                 self.push_bar();
             }
+            "key" => self.vault_key(&v),
+            "device" => {
+                // the phone's model, so backups can be told apart
+                let name: String =
+                    v["name"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(60).collect();
+                if !name.trim().is_empty() && self.state.device_name == "This device" {
+                    self.state.device_name = name.trim().to_string();
+                    self.state.save();
+                }
+            }
+            "web" => self.web_message(&v),
+            "resume" => self.resumed(),
+            "netFree" => self.net_free(),
+            "installBlocked" => self.install_blocked(v["message"].as_str().unwrap_or("")),
+            "pick" => self.suggestion_picked(&v),
+            "suggestClosed" => self.hide_suggestions(),
+            "saveAnswer" => self.save_answer(&v),
             "toast" => self.toast(v["text"].as_str().unwrap_or("")),
             "download" => self.download_started(v["name"].as_str().unwrap_or("")),
             "downloadDone" => self.download_done(v["name"].as_str().unwrap_or(""), v["ok"].as_bool().unwrap_or(false)),

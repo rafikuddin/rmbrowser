@@ -52,6 +52,11 @@ class MainActivity : WryActivity() {
         bridge?.resume()
     }
 
+    override fun onPause() {
+        bridge?.pause()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         bridge?.close()
         super.onDestroy()

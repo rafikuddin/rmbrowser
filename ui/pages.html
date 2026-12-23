@@ -158,14 +158,6 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 .xm li{margin:4px 0}
 .xf{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:auto}
 .xf .btn{height:36px}
-.xw{margin-top:12px}
-.pxf{display:grid;grid-template-columns:150px minmax(0,1fr) 120px;gap:10px}
-.pxf label{display:grid;gap:4px;font-size:12px;color:var(--muted);min-width:0}
-.pxf .inp,.pxf .sel{width:100%;max-width:none}
-.pxr{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pxr .btn{height:36px}
-.pxs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--hover);font-size:13px}
-.pxs.warn{background:var(--tint)}
 .dlp{display:grid;grid-template-columns:220px minmax(0,1fr);gap:28px;align-items:start}
 .dls h1{margin:0 0 16px}
 .dls .sbox.flt{height:40px;margin-bottom:14px;padding:0 14px}
@@ -195,13 +187,6 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 @media (max-width:760px){.dlp{grid-template-columns:minmax(0,1fr);gap:16px}.dlcats{flex-direction:row;overflow-x:auto;gap:8px;padding-bottom:4px}.dlcat{width:auto;flex:none;height:36px;padding:0 14px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}.dlcat svg{display:none}.dlcat[aria-current=true]{border-color:transparent}}
 .vdiv{align-self:stretch;width:1px;margin:8px 0;background:var(--line);flex:none}
 .dlpath{overflow-wrap:anywhere}
-.pxd{padding:9px 12px;border-radius:10px;background:var(--hover);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
-.pxd.ok{background:var(--tint)}
-.pxd.bad{border:1px solid var(--danger)}
-#pxhelp summary{cursor:pointer;color:var(--accent);font-weight:600;font-size:13px}
-#pxhelp ul{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px}
-#pxhelp li{margin:5px 0}
-@media(max-width:560px){.pxf{grid-template-columns:minmax(0,1fr)}}
 #xlist{margin-bottom:10px}
 details.how summary{cursor:pointer;color:var(--accent);font-weight:600}
 details.how ol{margin:8px 0 8px 18px;padding:0}
@@ -902,7 +887,7 @@ function secLanguages() {
     }).join('') + `</div>`;
   if (L.header) {
     h += `<p class="note">Websites are told: <span class="lsent">${esc(L.sent || '')}</span>. A change is used after a restart.</p>`;
-    if (L.restart) h += `<div class="pwacts"><button class="btn pri" data-a="pxrestart">Restart now</button></div>`;
+    if (L.restart) h += `<div class="pwacts"><button class="btn pri" data-a="restartApp">Restart now</button></div>`;
   } else {
     h += `<p class="note">${isAndroid() ? 'Websites that ask in JavaScript see this list. The phone’s own language settings still decide what Android sends with each request.' : 'On this system websites are sent the languages of the operating system. Pages that ask in JavaScript see this list.'}</p>`;
   }
@@ -971,7 +956,6 @@ const XI = {
   pop: ico('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/><path d="M10 12.5l4 4M14 12.5l-4 4"/>'),
   cook: ico('<path d="M12 3a9 9 0 109 9 4 4 0 01-4-4 4 4 0 01-5-5z"/><circle cx="9" cy="11" r=".7"/><circle cx="14" cy="15" r=".7"/><circle cx="9.5" cy="15.5" r=".7"/>'),
   dark: ico('<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>'),
-  px: ico('<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/>'),
 };
 const ADDONS = [
   { key: 'block_ads', name: 'Ad blocker', icon: XI.ads, desc: 'Blocks ads and hides the empty boxes they leave on web pages. Also skips video ads on YouTube.',
@@ -995,8 +979,7 @@ const ADDONS = [
 function xcards() {
   const q = (F.xq || '').trim().toLowerCase();
   const list = ADDONS.filter(a => !q || (a.name + ' ' + a.desc).toLowerCase().includes(q));
-  const showPx = !q || PX_WORDS.includes(q) || q.split(/\s+/).some(w => w.length > 1 && PX_WORDS.includes(w));
-  if (!list.length && !showPx) return empty('No add-ons match', 'Try another word.');
+  if (!list.length) return empty('No add-ons match', 'Try another word.');
   F.xopen = F.xopen || {};
   return `<div class="xgrid">` + list.map(a => {
     const on = !!S.settings[a.key], open = !!F.xopen[a.key];
@@ -1005,79 +988,7 @@ function xcards() {
       (open ? `<ul class="xm">${a.more.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '') +
       `<div class="xf"><button class="btn" data-a="xdet" data-k="${a.key}" aria-expanded="${open}">${open ? 'Hide details' : 'Details'}</button>` +
       `<button class="sw" role="switch" aria-checked="${on}" aria-label="${esc(a.name)}" data-a="tog" data-k="${a.key}"><i></i></button></div></section>`;
-  }).join('') + `</div>` + (showPx && !S.rustPhone ? xproxy() : '');
-}
-
-// Unblock sites: send web pages through a proxy that the person already has (this is not a VPN service).
-const PX_WORDS = 'unblock sites blocked blocks proxy vpn cloudflare warp socks socks5 http banned censorship';
-// Cloudflare WARP's local proxy is the default address
-const PX_DEFAULT = { proxy_kind: 'socks5', proxy_host: '127.0.0.1', proxy_port: '40000' };
-const PX_DOCS = 'https://developers.cloudflare.com/warp-client/warp-modes/';
-// what is typed in the form, or else what is saved, or else the Cloudflare WARP default
-const pxv = (id, key) => (F[id] !== undefined ? F[id] : (S.settings[key] || PX_DEFAULT[key] || ''));
-const pxStrict = () => (F.pxs !== undefined ? F.pxs === 'stop' : !!S.settings.proxy_strict);
-const pxMsg = on => ({ cmd: 'proxySet', on, strict: pxStrict(), kind: pxv('pxk', 'proxy_kind'), host: pxv('pxh', 'proxy_host'), port: pxv('pxp', 'proxy_port') });
-
-function xproxy() {
-  const st = S.settings, px = S.proxy || {}, on = !!st.proxy_on, android = isAndroid();
-  const kind = pxv('pxk', 'proxy_kind') === 'http' ? 'http' : 'socks5';
-  const addr = `${esc(st.proxy_host)}:${esc(st.proxy_port)}`;
-  let status = '';
-  const diag = px.diag || null;
-  // waiting for the answer of Check or "Turn on Cloudflare proxy" (the desktop browser answers into the card)
-  if (F.pxbusy && (diag ? diag.n : 0) !== F.pxn) { F.pxbusy = ''; clearTimeout(F.pxt); } // the answer has come
-  const busy = android ? '' : F.pxbusy || '';
-  if (px.fellBack) {
-    if (android) {
-      status = `<div class="pxs warn" role="status"><span>RM Browser could not reach the proxy at ${addr} when it was switched on, so pages open directly and do not go through it. ` +
-        `Start Cloudflare WARP in Local proxy mode, then press Save.</span></div>`;
-    } else {
-      const answers = !!(diag && diag.ok);
-      status = `<div class="pxs warn" role="status"><span>Nothing answered at ${addr} when RM Browser started, so pages open directly and nothing is being unblocked. ` +
-        (answers ? 'It answers now, so a restart will use it.'
-          : 'Restarting will not change that until the proxy is running.' +
-            (px.warp ? '' : ' Cloudflare WARP does not seem to be installed on this computer: install it from one.one.one.one, open it once and switch it on.')) + `</span>` +
-        (answers ? '<button class="btn pri" data-a="pxrestart">Restart now</button>'
-          : (px.warp ? `<button class="btn pri" data-a="pxwarp"${busy ? ' disabled' : ''}>Turn on Cloudflare proxy</button>` : '') +
-            `<button class="btn" data-a="pxcheck"${busy ? ' disabled' : ''}>Check again</button>`) + `</div>`;
-    }
-  } else if (px.restart) {
-    status = `<div class="pxs warn" role="status"><span>Saved. Restart RM Browser to ${on ? 'start using' : 'stop using'} the proxy. Your tabs come back.</span><button class="btn pri" data-a="pxrestart">Restart now</button></div>`;
-  } else if (px.active) {
-    status = `<div class="pxs" role="status">On. Web pages go through the ${st.proxy_kind === 'http' ? 'HTTP' : 'SOCKS5'} proxy at ${addr}.</div>`;
-  }
-  const strict = pxStrict();
-  return `<section class="xc xw" aria-label="Unblock sites"><div class="xh"><span class="badge">${XI.px}</span><div class="tx">` +
-    `<div class="xn"><b>Unblock sites</b><span class="pill gray">Cloudflare WARP</span></div>` +
-    `<div class="sub">Opens sites that your network blocks, by sending web pages through Cloudflare WARP on ${android ? 'this phone' : 'this computer'}. ` +
-    `RM Browser is not a VPN and has no servers of its own.</div></div>` +
-    `<button class="sw" role="switch" aria-checked="${on}" aria-label="Unblock sites" data-a="pxtog"><i></i></button></div>` +
-    status +
-    `<div class="pxf"><label>Type<select class="sel" id="pxk" data-keep="1"><option value="socks5"${kind === 'socks5' ? ' selected' : ''}>SOCKS5</option><option value="http"${kind === 'http' ? ' selected' : ''}>HTTP</option></select></label>` +
-    `<label>Address<input class="inp" id="pxh" data-keep="1" placeholder="127.0.0.1" autocomplete="off" spellcheck="false" inputmode="url" value="${esc(pxv('pxh', 'proxy_host'))}"></label>` +
-    `<label>Port<input class="inp" id="pxp" data-keep="1" placeholder="40000" autocomplete="off" inputmode="numeric" value="${esc(pxv('pxp', 'proxy_port'))}"></label></div>` +
-    `<div class="pxf" style="grid-template-columns:minmax(0,1fr)"><label>If the proxy does not answer ${android ? 'when it is switched on' : 'when RM Browser starts'}` +
-    `<select class="sel" id="pxs" data-keep="1"><option value="direct"${strict ? '' : ' selected'}>Open pages directly (recommended)</option><option value="stop"${strict ? ' selected' : ''}>Stop loading pages</option></select></label></div>` +
-    `<div class="pxr"><button class="btn" data-a="pxpre">Reset to Cloudflare WARP</button>` +
-    (!android && px.warp ? `<button class="btn" data-a="pxwarp"${busy ? ' disabled' : ''}>Turn on Cloudflare proxy</button>` : '') +
-    `<button class="btn" data-a="pxcheck"${busy ? ' disabled' : ''}>Check</button><button class="btn pri" data-a="pxsave">Save</button></div>` +
-    (busy ? `<div class="pxd" role="status">${busy === 'warp' ? 'Turning on Cloudflare proxy. This can take up to 30 seconds.' : 'Checking.'}</div>`
-      : diag ? `<div class="pxd ${diag.ok ? 'ok' : 'bad'}" role="status">${esc(diag.msg)}</div>` : '') +
-    `<details id="pxhelp"${F.pxhelpOpen ? ' open' : ''}><summary>How do I set up Cloudflare WARP?</summary><ul>` +
-    (android
-      ? `<li>On Android the Cloudflare WARP app (1.1.1.1) is a VPN for the whole phone. Turn it on there and RM Browser uses it with no setup. This add-on is only for a proxy that runs on the phone.</li>`
-      : `<li><b>Easiest:</b> install the Cloudflare WARP app (one.one.one.one) and switch it on in its normal mode. Then your whole computer, RM Browser too, goes through it, and you do not need this add-on: turn <b>Unblock sites</b> off.</li>` +
-        `<li><b>To use this add-on instead:</b> in the WARP app click the cog, then <b>Preferences</b>, <b>Advanced</b>, <b>Configure Proxy</b>. Tick the box and keep port <b>40000</b>. A <b>Local proxy</b> choice appears in WARP's settings. Choose it and connect, then press <b>Check</b> here and restart RM Browser. ` +
-        `These are the steps in <a href="${PX_DOCS}" target="_blank" rel="noopener noreferrer">Cloudflare's guide</a>. Newer versions of the app may have moved them, and I could not try them on a real computer.</li>` +
-        `<li><b>Turn on Cloudflare proxy</b> (shown when the WARP app is found) runs WARP's own command-line tool: it sets WARP to proxy mode and connects. That changes WARP's mode, so WARP stops covering your whole computer until you switch it back in the WARP app. It asks for nothing else and does not accept WARP's terms for you: open the WARP app once first.</li>` +
-        `<li>Neither way helps if your network blocks WARP itself. Check cannot tell.</li>`) +
-    `<li>To use a different proxy, type its address and port above. It must be SOCKS5 or HTTP and must not ask for a user name and password: RM Browser cannot send one yet.</li>` +
-    `<li>Do not use free proxy lists from the internet. The person who runs a proxy can see which sites you open.</li>` +
-    `<li>If a site is blocked only by its name lookup, a secure DNS setting on your device may be enough: Private DNS on Android, DNS over HTTPS on Windows 11.</li>` +
-    `<li>Check only tells you that something answers at that address. It cannot tell that sites will open.</li>` +
-    `</ul></details>` +
-    `<p class="note" style="margin:0">${android ? 'The proxy is used by RM Browser right away.' : 'On computers the proxy is used after RM Browser is restarted. Every page and every private tab then goes through it.'} ` +
-    `${strict ? 'If it does not answer, pages stop loading: turn this off to go back.' : 'If it does not answer, pages open directly and this card says so.'}</p></section>`;
+  }).join('') + `</div>`;
 }
 
 function secExtensions() {
@@ -1231,14 +1142,14 @@ const sectionBody = sec => ({ appearance: secAppearance, search: secSearch, defa
 // opens that section under a header with a back arrow. Only sections the phone app really has are listed.
 function phoneRows() {
   const s = S.settings;
-  const n = ['block_ads', 'block_trackers', 'block_popups', 'hide_cookie_popups', 'dark_pages', 'proxy_on'].filter(k => s[k]).length;
+  const n = ['block_ads', 'block_trackers', 'block_popups', 'hide_cookie_popups', 'dark_pages'].filter(k => s[k]).length;
   return [
     ['Basics', [
       ['backup', 'Backup and Sync', connected() ? 'OneDrive · ' + (S.backup.account || 'connected') : 'Off', 'backup sync onedrive microsoft restore cloud account uninstall'],
       ['search', 'Search engine', s.engine || 'Google', 'google duckduckgo bing ecosia address bar default'],
       ['autofill', 'Autofill and passwords', 'Passwords and addresses', 'password passwords address addresses autofill fill save sign in login manager key contact'],
       ['privacy', 'Privacy and security', 'HTTPS only, trackers, browsing history', 'https tracker trackers history clear browsing data security private'],
-      ['extensions', 'Extensions', n + (n === 1 ? ' add-on is on' : ' add-ons are on'), 'add-on ad blocker tracker pop-up cookie dark pages unblock proxy cloudflare warp vpn'],
+      ['extensions', 'Extensions', n + (n === 1 ? ' add-on is on' : ' add-ons are on'), 'add-on ad blocker tracker pop-up cookie dark pages'],
     ]],
     ['Advanced', [
       ['notif', 'Notifications', 'In your phone’s settings', 'notification notifications alerts sound badge'],
@@ -1392,21 +1303,7 @@ function act(a, d) {
     case 'wifi': post({ cmd: 'setWifi', value: !S.backup.wifi_only }); break;
     case 'xdet': F.xopen = F.xopen || {}; F.xopen[d.k] = !F.xopen[d.k]; render(); break;
     case 'xon': post({ cmd: 'addonSite', host: d.h, off: false }); break;
-    case 'pxpre': F.pxk = PX_DEFAULT.proxy_kind; F.pxh = PX_DEFAULT.proxy_host; F.pxp = PX_DEFAULT.proxy_port; render(); break;
-    case 'pxtog': post(pxMsg(!S.settings.proxy_on)); break;
-    case 'pxsave': post(pxMsg(!!S.settings.proxy_on)); break;
-    case 'pxcheck': case 'pxwarp': {
-      if (!isAndroid()) {
-        F.pxbusy = a === 'pxwarp' ? 'warp' : 'check';
-        F.pxn = S.proxy && S.proxy.diag ? S.proxy.diag.n : 0;
-        clearTimeout(F.pxt);
-        F.pxt = setTimeout(() => { F.pxbusy = ''; render(); }, 45000); // never wait for ever
-        render();
-      }
-      post(Object.assign(pxMsg(false), { cmd: a === 'pxwarp' ? 'proxyWarp' : 'proxyCheck' }));
-      break;
-    }
-    case 'pxrestart': post({ cmd: 'proxyRestart' }); break;
+    case 'restartApp': post({ cmd: 'restartApp' }); break;
     case 'clearHist': post({ cmd: 'clearHistory' }); break;
     case 'rmBm': post({ cmd: 'removeBookmark', url: d.u }); break;
     case 'openDl': post({ cmd: 'openDownloads' }); break;
@@ -1549,7 +1446,6 @@ window.addEventListener('focus', () => {
   if (S && route === 'settings' && section() === 'default' && !isAndroid()) post({ cmd: 'defaultCheck' });
 });
 
-document.addEventListener('toggle', e => { if (e.target.id === 'pxhelp') F.pxhelpOpen = e.target.open; }, true);
 
 document.addEventListener('input', e => {
   if (e.target.dataset && e.target.dataset.adr && F.adr) F.adr[e.target.dataset.adr] = e.target.value;

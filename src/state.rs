@@ -1,6 +1,5 @@
 //! Everything the browser remembers, saved as JSON in the user's data folder.
 
-use crate::proxy;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
@@ -71,13 +70,6 @@ pub struct Settings {
     pub dark_pages: bool,
     /// Sites where every add-on is paused.
     pub addon_off_sites: Vec<String>,
-    /// Unblock sites: send web pages through this proxy. On computers it takes effect after a restart.
-    pub proxy_on: bool,
-    pub proxy_kind: String, // "socks5" | "http"
-    pub proxy_host: String,
-    pub proxy_port: String, // digits, as text
-    /// true: if the proxy does not answer when the browser starts, pages do not load. false: they open directly.
-    pub proxy_strict: bool,
     pub show_home: bool,  // Home button in the toolbar
     pub home_url: String, // "" means the new tab page
     pub show_sync_button: bool,
@@ -137,12 +129,6 @@ impl Default for Settings {
             hide_cookie_popups: false,
             dark_pages: false,
             addon_off_sites: vec![],
-            proxy_on: false,
-            proxy_kind: "socks5".into(),
-            // Cloudflare WARP's local proxy is the default address
-            proxy_host: "127.0.0.1".into(),
-            proxy_port: "40000".into(),
-            proxy_strict: false,
             show_home: true,
             home_url: String::new(),
             show_sync_button: true,
@@ -202,26 +188,12 @@ impl Settings {
         }
         seen.truncate(200);
         self.addon_off_sites = seen;
-        // The proxy ends up in the web view's start-up options, so it is checked the same way.
-        self.proxy_kind = proxy::clean_kind(&self.proxy_kind).to_string();
-        self.proxy_host = proxy::clean_host(&self.proxy_host).unwrap_or_default();
-        self.proxy_port = proxy::clean_port(&self.proxy_port).unwrap_or_default();
         self.download_dir = clean_download_dir(&self.download_dir);
         // The languages end up in the web view's start-up options and in a script: only codes of the list are kept.
         self.languages = crate::translate::clean_languages(&self.languages);
         self.translate_target = crate::translate::clean_code(&self.translate_target).unwrap_or_default();
         self.translate_always = crate::translate::clean_list(&self.translate_always);
         self.translate_never = crate::translate::clean_list(&self.translate_never);
-    }
-
-    /// The proxy to use right now: None when it is off or the address is not filled in properly.
-    pub fn proxy_endpoint(&self) -> Option<proxy::Choice> {
-        if !self.proxy_on {
-            return None;
-        }
-        let host = proxy::clean_host(&self.proxy_host)?;
-        let port = proxy::clean_port(&self.proxy_port)?;
-        Some((proxy::clean_kind(&self.proxy_kind).to_string(), host, port))
     }
 }
 
@@ -287,11 +259,13 @@ pub struct UpdateCfg {
     pub auto: bool,         // download new versions in the background
     pub idle_restart: bool, // restart by itself to finish an update while you are away
     pub last_check: Option<String>,
+    /// The phone app: when it last looked (seconds since 1970), so that it looks about every 6 hours.
+    pub checked_at: u64,
 }
 
 impl Default for UpdateCfg {
     fn default() -> Self {
-        Self { auto: true, idle_restart: false, last_check: None }
+        Self { auto: true, idle_restart: false, last_check: None, checked_at: 0 }
     }
 }
 

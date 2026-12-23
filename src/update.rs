@@ -5,6 +5,7 @@
 //! Windows: runs the installer silently (it replaces the files and starts the browser again).
 //! macOS: swaps the .app for the new one and opens it.
 //! Linux: cannot replace itself (installed by the system), so the page offers a download link.
+//! Android: the phone app uses the checking and downloading here; Android's own installer asks the person to confirm.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -32,6 +33,7 @@ pub fn platform() -> &'static str {
     match std::env::consts::OS {
         "windows" => "windows",
         "macos" => "macos",
+        "android" => "android",
         _ => "linux",
     }
 }
@@ -62,6 +64,9 @@ struct FileInfo {
     sha256: String,
     #[serde(default)]
     size: u64,
+    /// The phone app only: signed with GitHub's throw-away key, so no installed copy accepts it as an update.
+    #[serde(default)]
+    test_key: bool,
 }
 
 /// A newer build that is ready to download.
@@ -73,6 +78,8 @@ pub struct Found {
     pub url: String,
     pub sha256: String,
     pub size: u64,
+    #[allow(dead_code)] // the phone app reads it
+    pub test_key: bool,
 }
 
 /// What the About page shows.
@@ -82,10 +89,26 @@ pub enum Status {
     Idle,
     Checking,
     UpToDate,
-    Available { version: String, manual: bool },
-    Downloading { version: String, percent: u8 },
-    Ready { version: String },
-    Error { message: String },
+    Available {
+        version: String,
+        manual: bool,
+    },
+    Downloading {
+        version: String,
+        percent: u8,
+    },
+    Ready {
+        version: String,
+    },
+    /// The phone app only: there is a newer build but Android would refuse to install it.
+    #[allow(dead_code)]
+    Blocked {
+        version: String,
+        message: String,
+    },
+    Error {
+        message: String,
+    },
     Off,
 }
 
@@ -131,12 +154,48 @@ pub fn check() -> Result<Option<Found>, String> {
         url: format!("{base}/{}", f.name),
         sha256: f.sha256.to_lowercase(),
         size: f.size,
+        test_key: f.test_key,
     }))
+}
+
+fn sha256_of(path: &Path) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash).ok()?;
+    Some(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// True when this very file has been downloaded already.
+#[allow(dead_code)]
+pub fn kept(f: &Found) -> bool {
+    !f.sha256.is_empty()
+        && updates_dir().ok().and_then(|d| sha256_of(&d.join(&f.name))).as_deref() == Some(f.sha256.as_str())
+}
+
+/// True when a downloaded installer is lying there.
+#[allow(dead_code)]
+pub fn pending() -> bool {
+    let Ok(rd) = updates_dir().and_then(|d| fs::read_dir(d).map_err(|e| e.to_string())) else { return false };
+    rd.flatten().any(|e| e.path().extension().is_some_and(|x| x != "part"))
+}
+
+/// Removes downloaded installers: this program is the newest one now.
+#[allow(dead_code)]
+pub fn clean() {
+    if let Ok(rd) = updates_dir().and_then(|d| fs::read_dir(d).map_err(|e| e.to_string())) {
+        for e in rd.flatten() {
+            let _ = fs::remove_file(e.path());
+        }
+    }
 }
 
 /// Downloads the file, reports progress every 5 percent, and checks the SHA-256.
 pub fn download(f: &Found, mut progress: impl FnMut(u8)) -> Result<PathBuf, String> {
     let dir = updates_dir()?;
+    // downloaded before and still the same file: nothing to fetch
+    if kept(f) {
+        return Ok(dir.join(&f.name));
+    }
     // Older downloads are not needed any more.
     if let Ok(rd) = fs::read_dir(&dir) {
         for e in rd.flatten() {

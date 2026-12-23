@@ -38,14 +38,6 @@ compile errors on the first `cargo build` (see "Unverified" below). Paste them b
   default; cookie pop-ups and dark pages are off. The menu shows how many ads and trackers were blocked on the page and has
   **Pause add-ons on this site** (and the same page in Settings lists paused sites, where you can also add one by name).
   See "Add-ons" below for how they work and what they cannot do.
-- **Unblock sites** (a card on the same page). Sends web pages through a proxy or VPN program you already have, to open
-  sites your network blocks. It is **not a VPN service**: there are no servers behind it. It comes filled in for
-  **Cloudflare WARP** (127.0.0.1, port 40000), which is the only ready-made choice; the type, address and port can still be
-  changed. **Check** tells you whether anything answers there. When the browser starts it
-  looks at the proxy, and if nothing answers it **opens pages directly** and says so, instead of leaving you offline; a
-  setting makes it stop loading pages instead. On Windows, macOS and Linux a change is used after a restart (there is a
-  **Restart now** button and your tabs come back). The menu says "Proxy on", or
-  "Proxy down" when it fell back to direct.
 - Settings: also HTTPS-only for typed addresses
 - **Default browser, passwords and autofill**: a Default browser section (computers), a password manager that saves and fills
   logins from an encrypted file, and saved addresses (computers). See "Default browser, passwords and autofill" below.
@@ -63,14 +55,15 @@ The phone app is the Rust one in `android-rust/` (see "Android in Rust" below). 
 **removed**. The GitHub build makes `RM-Browser-android-rust-test.apk` (or `RM-Browser-android-rust.apk` if you set the signing key).
 
 **If the Java app is still on your phone:** it stays there and works, but gets no more updates. The Rust app installs next to
-it and starts empty. Bookmarks, history, saved passwords and addresses do **not** move over, and the Rust app cannot restore
-an OneDrive backup yet, so keep the old app until you no longer need what is in it. Passwords are never part of a backup.
+it and starts empty. Saved passwords and addresses do **not** move over. Bookmarks and history can: back up to OneDrive in the
+old app, then restore in the Rust one. Passwords are never part of a backup.
 
 **Signing:** without your own key, GitHub signs each build with a throw-away key, so a newer build cannot be installed over
 the old one (remove it first, which deletes its data). To install over it, make a key once and add four repository secrets
 (Settings, Secrets and variables, Actions): `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
 `ANDROID_KEY_PASSWORD`. Never put the key file in the repo (`.gitignore` already skips `*.jks`). Keep the key and its
-passwords safe: if you lose them you cannot ship an update over the installed app. The Rust app does not update itself yet.
+passwords safe: if you lose them you cannot ship an update over the installed app. Without your own key the app's own
+updating cannot work either (it says so under Settings, About RM Browser).
 
 ## Android in Rust
 
@@ -90,7 +83,7 @@ android-rust/rust/src/app.rs     the window, the web view, the event loop and th
 android-rust/ui/phone-bar.js     the address bar, tab list and menu, drawn into every page
 android-rust/app/                the Gradle project: manifest, theme, MainActivity.kt, icons
 android-rust/smoke.sh            starts the app on an emulator in the GitHub build and reads its log
-src/state.rs, proxy.rs, translate.rs   the desktop files, used as they are (saved data, languages)
+src/state.rs, translate.rs             the desktop files, used as they are (saved data, languages)
 ui/pages.html                    the same new tab, settings, history and bookmarks pages as the other versions
 ```
 
@@ -113,11 +106,10 @@ and the switches for these show as off):
 - the page is loaded again when you switch tabs, so form text is lost (the scroll position is remembered and put back once the
   page has loaded, retrying for about three seconds or until you touch the page); tab pictures in the tab list. A switch
   without a reload cannot be done with one web view at all (private tabs are half-done, see below);
-- saved passwords, autofill; OneDrive backup and restore; self-updating; address suggestions from the search engine (it has
-  recent searches and your own history and bookmarks only); links that open a new window; Add to Home screen.
+- address suggestions from the search engine (it has recent searches and your own history and bookmarks only); links that
+  open a new window; Add to Home screen.
 
-**Phone features added next (new).** *Unblock sites* is not in the phone app (removed on request; the computer versions
-keep it). wry does not offer these Android calls, so a thin layer of Java does them (`app/src/main/java/.../Bridge.java` and
+**Phone features added next (new).** wry does not offer these Android calls, so a thin layer of Java does them (`app/src/main/java/.../Bridge.java` and
 `Sites.java`) and Rust decides what happens (`logic/device.rs`). Web pages cannot talk to that layer.
 - **Links from other apps, default browser.** The app can open `http` and `https` links, and the menu has *Make RM Browser
   default* while it is not. A link opens in a new tab (or in the empty new tab you are on).
@@ -128,6 +120,27 @@ keep it). wry does not offer these Android calls, so a thin layer of Java does t
 - **Notifications and more settings.** The Notifications row opens Android's settings for this app; third-party cookies
   (block, private tabs, allow) and *Desktop site by default* work. Sites cannot send notifications: the web view has no web
   notifications.
+
+**Passwords and autofill on the phone (new).** Settings, Autofill and passwords, as on the computers. After a sign-in the
+app asks *Save password?* (or *Update password?*); when you press a sign-in or address field, a strip at the bottom of the
+screen lists what is saved for that site, and nothing is filled until you press one. Top page only, not inside frames. They
+are kept encrypted on the phone; the key is random and locked by the Android Keystore (`DataKey.java`). A page gets one
+narrow channel that carries only these messages, and the app checks which site sent them. Removing the app, or clearing its
+data, removes the saved passwords for good: they are never backed up. If the phone's web view lacks the needed feature,
+nothing is offered.
+
+**OneDrive backup on the phone (new).** Settings, Backup and Sync, **Connect**: the Microsoft sign-in opens in your web
+browser (another browser than RM Browser, if RM Browser is your default), and ends on a page with a link back. Back up now,
+the list of backups, restore and delete work as on the computers. Restoring a computer's backup keeps the phone's own site
+permissions, cookie and desktop-site settings; at most 10 tabs are opened. Nothing schedules backups. If Android stops RM
+Browser while you are signing in, press Connect again.
+
+**Self-update on the phone (new).** A build made on GitHub looks in the release **latest** about every 6 hours when you open
+it (and when you press **Check for updates**). With **Update automatically** on, a newer build is downloaded when the
+connection is not metered, its SHA-256 is checked, and you are told; on mobile data there is a **Download** button. You then
+press **Install** and Android asks you to confirm (the first time it also asks you to allow RM Browser to install apps). It
+needs your own signing key: a build signed with the throw-away key is refused by Android, and the app says so instead of
+downloading it. So the first build with your key has to be installed by hand.
 
 **The menu in the Rust app (new).** The three-dot menu has the rows the Java app's menu had, in the same order: the round
 buttons (Back, Forward, bookmark star, Reload or Stop), New tab, New Incognito tab, Add tab to new group / Add tab to group /
@@ -283,7 +296,7 @@ src/main.rs      window and event loop
 src/browser.rs   tabs, layout, menu, IPC between the pages and Rust
 src/state.rs     saved data (JSON)
 src/oauth.rs     sign-in (PKCE, loopback), token refresh
-src/launch.rs    reads a web link given on the command line (standard library only)
+src/launch.rs    a web link given on the command line, and starting again after a quit (standard library only)
 src/files.rs     the Downloads page's file checks and Open containing folder (standard library only)
 src/update.rs    looks for a newer build on GitHub, downloads and checks it, starts the install
 src/cloud.rs     upload, list, download, delete backups (OneDrive)
@@ -293,7 +306,6 @@ ui/menu.html     the menu popup
 ui/pages.html    new tab, settings (including Extensions), history, bookmarks, downloads, help, welcome
 ui/addons.js     the add-ons: runs at the start of every web page
 android-rust/    the phone app in Rust (see "Android in Rust")
-src/proxy.rs     Unblock sites: address checks, the Check button, restarting (standard library only)
 src/dialogs.rs   Downloads: the folder window (Change) and the Save As window, file name clean-up (standard library only)
 src/passwords.rs password manager rules: which sites hold logins, matching, cleaning, the vault file layout (standard library only)
 src/vault.rs     the encrypted file of passwords and addresses, and its key in the system keychain
@@ -333,8 +345,8 @@ menu to close, which can send exactly `{"cmd":"dismissMenu"}` and nothing else.
 
 ## Default browser, passwords and autofill
 
-Settings has two new sections on computers, laid out like Chrome's: **Default browser** and **Autofill and passwords**. The phone app
-has neither yet.
+Settings has two sections, laid out like Chrome's: **Default browser** and **Autofill and passwords**. What differs on the phone
+is under "Android in Rust".
 
 ### Default browser
 
@@ -374,7 +386,7 @@ has neither yet.
   settings show why, with **Try again** and **Start over** (deletes the file after a second click). The file is never
   replaced by a new key on its own.
 - **Not done:** import and export, password strength or leak checks, passkeys, checking for the same password on many
-  sites, filling into iframes (only the top page), and the phone app.
+  sites, filling into iframes (only the top page).
 
 ### Addresses
 
@@ -477,8 +489,7 @@ picked and puts text in the box (`on_omni`, `omni_move`, `omni_escape`, `on_sugg
   Bing `api.bing.com`, Ecosia `ac.ecosia.org`), 150 ms after the last key, over https only, no cookies, no redirects, 3 seconds at most, at most 64 KB, and an answer for older text
   is thrown away. **Nothing is sent** from a private tab, for anything that looks like a web address, for `about:`, `javascript:`, `file:` and similar text, for text
   with `@`, for text over 100 characters or with 12 or more digits. The sites from your bookmarks and history are listed whatever the switch says and never leave the computer.
-  **Settings, Search engine, Address bar, Show search suggestions** (on by default, as in Chrome) turns the engine's part off. The request does not go through the
-  Unblock sites proxy: if your network blocks the engine, there are simply no engine suggestions.
+  **Settings, Search engine, Address bar, Show search suggestions** (on by default, as in Chrome) turns the engine's part off.
 - Tested here: the rules (`suggest-test.rs`, 205 checks: all of the Java app's `SuggestTest` and `SuggestSourceTest` cases plus the JSON reader), the list code of
   `browser.rs` compiled and run against stand-ins for wry, tao and serde_json (`omni-harness/run.sh`, 80 checks: typing, completion, arrows, Enter, Esc, clicks, other boxes open, late answers,
   private tabs, switch off, nothing sent for addresses), the toolbar's address field and the list page in Chromium (`omnibox-test.js`), and the Settings page (`pages-test.js`).
@@ -556,65 +567,6 @@ entries. Nothing is blocked by a whole-site rule such as `google.com` or `youtub
 - Skipping YouTube ads is best effort. YouTube changes its page often, so it may stop working until the script is updated.
 - Dark pages is a colour trick (invert, then flip the hues back, with pictures and video turned the right way again).
   It is fine for text pages and looks odd on some sites. Turn it off for those with Pause, or switch the add-on off.
-
-### Unblock sites (proxy)
-
-This is the answer to "an add-on that works like a VPN". Be clear about what it is: **RM Browser cannot be a VPN by itself.**
-A VPN needs servers in other places, they cost money to run, and nothing in a browser's code can replace them. What the
-browser can do is send its pages through a proxy that something else provides. Where that something comes from:
-
-- **Cloudflare WARP** (the default, address 127.0.0.1, port 40000). Nothing is listening there until you switch WARP's
-  local proxy on, which is why the card warns that pages open directly. Cloudflare's guide for the desktop WARP app
-  (<https://developers.cloudflare.com/warp-client/warp-modes/>) says to click the cog, then *Preferences*, *Advanced*,
-  *Configure Proxy*, tick the box and choose a port (40000 is Cloudflare's usual one); a *Local proxy* choice then
-  appears in WARP's settings. The guide covers the Windows, macOS and Linux apps. **I could not try these steps on a real
-  computer**, the guide is a saved copy that may be out of date, and newer versions of the app may have moved the
-  setting. (The same mode is also a Cloudflare One device-profile setting.)
-- **The easier way, no proxy needed:** switch the WARP app on in its normal mode. Then the whole computer, RM Browser
-  included, goes through WARP, and Unblock sites can stay off. On a phone the 1.1.1.1 app with WARP works the same way.
-- **Turn on Cloudflare proxy** (computers only, shown when the WARP app is found): runs WARP's own command-line tool,
-  `warp-cli`, with `mode proxy` (older versions: `set-mode proxy`) and then `connect`, and waits up to 8 seconds for the
-  proxy to answer. It looks for the tool in the usual install folder (Windows: `C:\Program Files\Cloudflare\Cloudflare
-  WARP\warp-cli.exe`). It changes WARP's mode, so WARP then stops covering the whole computer until you switch it back in
-  the WARP app, and it does **not** accept WARP's terms for you: the WARP app has to have been opened and switched on once.
-  If a command fails, the card shows the first line the tool printed. **This was only tested against fake tools**, never
-  against a real WARP.
-- The answer of **Check** and of that button now stays in the card (before, it was a message that disappeared). When the
-  proxy did not answer at start-up, the card offers *Restart now* only after a check shows that it answers, because a
-  restart with nothing listening just shows the same warning again.
-- **Neither way works if the network blocks WARP itself**, and nothing in RM Browser can tell that in advance. Whether a
-  Grameenphone block can be got round this way has not been tested.
-- **Any other proxy** you type in, if it is SOCKS5 or HTTP **and needs no login**.
-- **Not** free proxy lists from the internet: whoever runs a proxy sees which sites you open.
-
-On a phone the same job is often done by running a VPN app, which covers every app including this one. This add-on is for a
-proxy you want only RM Browser to use.
-
-How it works:
-
-- **Computers:** the address is passed to the web view when it is created (`with_proxy_config`: HTTP CONNECT or SOCKS5).
-  Every web view of one run (the toolbar, the menu, every tab, private tabs too) is made with the same address, because
-  on Windows they share one engine that refuses to start with different options. That is why a change needs a restart.
-  *Restart now* quits and starts the program again after it has exited (PowerShell on Windows, `sh` elsewhere), and the
-  tabs come back. **New window** passes the proxy of the running window on to the new one (`RM_PROXY`).
-- **macOS** needs version 14 or newer, and the `mac-proxy` switch in `Cargo.toml` (it is set for macOS builds only).
-- **Phone:** Unblock sites is not in the phone app (removed).
-- **A proxy that needs a user name and password does not work yet.** Neither the SOCKS5 setting of the web view nor this
-  page can send one. *Check* says so when the proxy asks for a login.
-- **If the proxy is not there.** By default the browser looks at the proxy when it starts (computers; waits up to 1.5
-  seconds). If nothing answers, or it is not a SOCKS5 proxy without a login, pages open
-  **directly**, the card shows a warning, and the menu says "Proxy down". Start the proxy and restart to use it. The other choice, **Stop loading pages**, keeps the proxy on whatever happens, so pages fail with
-  "proxy connection failed" until it is back; use it only if going direct would be unsafe for you. The proxy is looked at
-  only at that moment: if it stops answering later in the same run, pages fail until the next restart.
-  The browser's own pages (new tab, settings) are served from inside the program, so they should still open and let you
-  turn it off (not yet tried in the real window).
-- A backup restored from another computer does **not** switch the proxy on or off here.
-- **What Check proves:** that something answers at that address, and for SOCKS5 that it speaks SOCKS5 without a login. It
-  cannot prove that sites will open.
-- It will not beat every block. A proxy hides *where you connect to* from your network. It does not hide what you do from
-  the proxy's owner, and sites can still block known proxy addresses. If a site is blocked only by its name lookup (DNS), a
-  secure DNS setting on the device may be enough (Private DNS on Android, DNS over HTTPS on Windows 11). RM Browser does
-  not change DNS by itself.
 
 ## Logo and icons
 
@@ -701,7 +653,8 @@ Things to know:
 - **The repository must be public.** The browser downloads without signing in, so a private repository gives
   "No published build was found".
 - To turn updates off for a build, build it without `RM_UPDATE_REPO` (that is what happens with a plain `cargo build`).
-- The phone app does not update itself yet. Install the new `.apk` from Releases (see "Android").
+- The phone app updates itself too, but Android asks you to confirm each install, and it needs your own signing key (see
+  "Android in Rust").
 - The macOS swap and the Windows silent install have not been run on a real computer yet.
 
 ### iPhone
@@ -712,8 +665,7 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 ## Known limits
 
 - Not compiled or run yet (see below)
-- The phone app (`android-rust/`) is a first version with no self-update, saved passwords or OneDrive backup: see "Android
-  in Rust"
+- The phone app (`android-rust/`) is a first version: see "Android in Rust" for what it lacks
 - Chrome options that are not here: font size and custom fonts, side panels, split view, tab groups, tab preview
   pictures and memory use on the hover card, and choosing a colour theme from a store
 - Updates are one channel (the newest build), with no "stable" and "beta" choice and no way to go back to an older build
@@ -734,10 +686,15 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 build computer with stand-ins for the phone; the Java was only compiled against hand-written stand-ins for Android's classes.
 None of it has run on a phone.
 
+**Passwords, OneDrive backup and self-update on the phone (new):** the same: Rust logic tested here, Java only compiled
+against stand-ins, nothing run on a phone. What I am least sure of: whether Android's web view runs the autofill script and
+its channel on real sites; the Keystore key; whether the sign-in still reaches the app while your web browser is in front;
+and Android's install question (some phones, Xiaomi among them, add their own warning or block it until allowed).
+
 **Android in Rust (new):** this is the least tested part of the project. `rules.rs` (about 385 checks) and the page-side bar
 (`phone-bar.js`, 106 + 139 checks in a desktop browser at phone width, including the secret and look-alike-page cases) ran here.
-`logic.rs` (38 tests: who may send which message, tabs, history, bookmarks, settings, restart, links, downloads,
-permissions) runs here with the real serde, chrono, dirs and rand, and stand-ins for tao and wry. `app.rs` can only be
+`logic.rs` (54 tests: who may send which message, tabs, history, bookmarks, settings, restart, links, downloads,
+permissions, passwords, backup, updates) runs here with the real serde, chrono, dirs and rand, and stand-ins for tao and wry. `app.rs` can only be
 type-checked here against stand-ins for tao and wry, so the GitHub build is the first real compile of any change to it or
 to the Java. One GitHub build has been seen: the Rust library built and the Kotlin step failed (since fixed). Nothing has
 been run on a phone. If the build fails, open the red step of **Android (Rust)** and send the error text. What I am least sure of:
@@ -805,16 +762,8 @@ shape depends on the `wry` / `tao` version:
   switch to it, so check that the page reloads, the right tab ends up shown, and the address bar keeps its text. Also check
   that the blocked count in the menu goes up on a page with ads, and that **Pause add-ons on this site** reloads the page
   with ads back. The script was tested in a desktop browser against test pages, not inside the real window
-- Unblock sites (new), computers: that the free Cloudflare WARP app's *Configure Proxy* steps (see above) work as Cloudflare's guide says, and whether Cloudflare WARP works at all on your network, whether
-  `with_proxy_config` takes effect for every web view on WebView2 (it is passed as a
-  start-up option), whether the browser's own pages and the update check still work with a proxy on, that the start-up
-  look and the fall back to direct work in the real window, that *Turn on Cloudflare proxy* finds `warp-cli` and that its
-  commands (`mode proxy` or `set-mode proxy`, `connect`) do what is expected on a real WARP install (the Rust is tested only
-  against fake scripts; the Windows window-hiding flag is not compiled here) (the look itself is tested on its own), that *Restart now*
-  really restarts (PowerShell waits for this program to exit, then starts it; check it on a path with spaces), that **New
-  window** opens with the same proxy, and that nothing is shown on screen while the helper runs. The Rust is
-  not compiled; the checks of addresses, the Check button and the `RM_PROXY` text are tested on their own. The macOS build
-  with `mac-proxy` has never been built
+- **Restart now** (Languages): never run on a real computer. It waits for this program to exit and starts it again (Windows
+  uses PowerShell; check it on a path with spaces).
 - Sign-in and the default-browser entries (new): that **Connect** opens the system browser and the sign-in completes (it did
   on the computer that reported the problem, in the build before the tab was added). The tab sign-in is known to fail
   there with `server_error`. If it fails the same way in the default browser, the dialog now shows Microsoft's full
@@ -852,7 +801,7 @@ shape depends on the `wry` / `tao` version:
   box that never appears, or appears after a failed login
 - Languages, spell check and Google Translate. **The Rust is not compiled.** In `browser.rs`, the Windows-only
   `with_lang_args` uses `wry::WebViewBuilderExtWindows::with_additional_browser_args` (the trait path and the method name
-  came from `wry`'s documentation and were never compiled here); every web view is built through `with_proxy`, so all of them
+  came from `wry`'s documentation and were never compiled here); every web view is built through `with_lang_args`, so all of them
   get the same options, which WebView2 requires. Never run: whether WebView2 accepts `--lang=` and `--accept-lang=` (if the
   Accept-Language header does not change after a restart, that is the first thing to look at; `navigator.languages` is set by
   a script either way); whether its spell checker works at all in text fields and honours `spellcheck="false"` set on focus;

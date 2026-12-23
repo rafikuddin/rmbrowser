@@ -14,7 +14,8 @@
   // The browser's own pages (http://app.localhost on Windows) have no logins.
   if (!secure || h === 'app.localhost') return;
 
-  var ipc = window.ipc;
+  // The phone app lends the script its own channel (`__rmChannel`); the computer versions have window.ipc.
+  var ipc = (typeof __rmChannel === 'object' && __rmChannel) || window.ipc;
   var rawPost = ipc && ipc.postMessage ? ipc.postMessage.bind(ipc) : null;
   var send = function (o) { try { if (rawPost) rawPost('rmpw:' + JSON.stringify(o)); } catch (e) {} };
   // The page's own scripts run later. What is needed from the page is taken now, so they cannot change it.

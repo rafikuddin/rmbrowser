@@ -12,13 +12,14 @@ mod files;
 mod launch;
 mod oauth;
 mod passwords;
-mod proxy;
 mod state;
 mod suggest;
 mod textutil;
+mod token_store;
 mod translate;
 mod update;
 mod vault;
+mod vault_key;
 
 use tao::{
     dpi::LogicalSize,

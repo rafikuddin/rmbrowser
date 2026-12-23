@@ -7,6 +7,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -19,6 +21,7 @@ import android.webkit.WebView;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -39,8 +42,10 @@ final class Bridge {
     private final Activity act;
     private final Host host;
     private final Sites sites;
+    private final Fill fill;
     private WebView web;
     private boolean ready;
+    private boolean onScreen;
     private final List<String> waiting = new ArrayList<>();
     private BroadcastReceiver downloads;
 
@@ -48,10 +53,14 @@ final class Bridge {
         this.act = act;
         this.host = host;
         this.sites = new Sites(act, host, this);
+        this.fill = new Fill(act, this);
     }
 
     /** Implemented in Rust (app.rs). The library is loaded by wry before anything here calls it. */
     static native void event(String json);
+
+    /** Implemented in Rust (app.rs): the script of saved passwords and addresses, for the start of every web page. */
+    static native String autofillScript();
 
     /** Tells the browser something. Kept back until the browser has said that it listens. */
     void send(JSONObject o) {
@@ -81,6 +90,7 @@ final class Bridge {
     /** The web view exists. wry sets up its own handlers after this call returns, so ours are added a moment later. */
     void attach(WebView view) {
         web = view;
+        fill.install(view); // at once: the first page must have it
         view.post(() -> {
             sites.attach(view);
             view.setDownloadListener((url, userAgent, contentDisposition, mimeType, length) ->
@@ -108,8 +118,12 @@ final class Bridge {
         switch (o.optString("do")) {
             case "ready":
                 ready = true;
+                String key = DataKey.hex(act);
+                event((key != null ? msg("key", "hex", key) : msg("key")).toString());
+                event(msg("device", "name", Build.MODEL).toString());
                 for (String s : waiting) event(s);
                 waiting.clear();
+                event(msg("resume").toString());
                 watchDownloads();
                 reportDownloads();
                 reportDefault();
@@ -136,13 +150,43 @@ final class Bridge {
             case "permResult":
                 sites.result(o.optLong("id"), o.optBoolean("allow"));
                 break;
+            case "openSignIn":
+                openSignIn(o.optString("url"));
+                break;
+            case "suggest":
+                fill.suggest(o.optString("host"), o.optBoolean("addr"), o.optJSONArray("items"), o.optString("theme"));
+                break;
+            case "netAsk":
+                if (!Updater.metered(act)) send(msg("netFree"));
+                break;
+            case "updateReady":
+                updateReady(new File(o.optString("path")), o.optString("version"));
+                break;
+            case "install":
+                install(new File(o.optString("path")));
+                break;
+            case "suggestHide":
+                fill.hide();
+                break;
+            case "askSave":
+                fill.askSave(o.optString("host"), o.optString("user"), o.optBoolean("update"));
+                break;
             default:
                 break;
         }
     }
 
     void resume() {
-        if (ready) reportDefault();
+        onScreen = true;
+        Updater.clearNotification(act);
+        if (ready) {
+            reportDefault();
+            send(msg("resume"));
+        }
+    }
+
+    void pause() {
+        onScreen = false;
     }
 
     void close() {
@@ -155,6 +199,7 @@ final class Bridge {
             downloads = null;
         }
         sites.close();
+        fill.close();
         ready = false;
     }
 
@@ -175,6 +220,67 @@ final class Bridge {
         } else {
             page.run();
         }
+    }
+
+    /**
+     * Shows the Microsoft sign-in page in the phone's web browser. When RM Browser is the default browser the link would
+     * come back to RM Browser (a way Microsoft has refused), so another browser is chosen when there is one.
+     */
+    private void openSignIn(String url) {
+        if (!url.startsWith("https://login.microsoftonline.com/")) return;
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        try {
+            PackageManager pm = act.getPackageManager();
+            ResolveInfo def = pm.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
+            if (def != null && def.activityInfo != null && act.getPackageName().equals(def.activityInfo.packageName)) {
+                Intent any = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/"));
+                for (ResolveInfo r : pm.queryIntentActivities(any, PackageManager.MATCH_ALL)) {
+                    if (r.activityInfo != null && !act.getPackageName().equals(r.activityInfo.packageName)) {
+                        i.setPackage(r.activityInfo.packageName);
+                        break;
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // the plain request then
+        }
+        open(i, "No web browser could be opened for the sign-in.");
+    }
+
+    // ------------------------------------------------------------ updating the app
+
+    /** A new version has been downloaded: is it one Android will take? */
+    private void updateReady(File apk, String version) {
+        new Thread(() -> {
+            String why = Updater.problem(act, apk); // reads the whole file: not on the main thread
+            act.runOnUiThread(() -> {
+                if (why != null) {
+                    send(msg("installBlocked", "message", why));
+                } else if (onScreen) {
+                    toast("Update ready. Open Settings, About RM Browser to install it.");
+                } else {
+                    Updater.notifyReady(act, version);
+                }
+            });
+        }, "update-check-file").start();
+    }
+
+    /** The person pressed Install. */
+    private void install(File apk) {
+        if (!act.getPackageManager().canRequestPackageInstalls()) {
+            toast("Allow RM Browser to install apps, then press Install again.");
+            open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + act.getPackageName())),
+                    "Open your phone's Settings and allow RM Browser to install apps.");
+            return;
+        }
+        toast("Android will ask you to confirm. RM Browser closes while it updates, then open it again.");
+        new Thread(() -> {
+            try {
+                Updater.install(act, apk);
+            } catch (Exception e) {
+                act.runOnUiThread(() -> toast("Could not start the install."));
+            }
+        }, "update-install").start();
     }
 
     // ------------------------------------------------------------ default browser

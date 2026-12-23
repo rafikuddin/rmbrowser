@@ -17,6 +17,8 @@ pub trait Host {
     fn load(&self, url: &str);
     /// Asks something of the phone (`Bridge.java`): a line of JSON with what to do.
     fn android(&self, json: &str);
+    /// Runs network work on a thread of its own; what it reports comes to `App::on_done`.
+    fn spawn(&self, job: backup::Job);
 }
 
 /// The messages of the bar. Only these are accepted from a web page, and only with the secret of this run.
@@ -46,7 +48,7 @@ const BAR_CMDS: [&str; 22] = [
 ];
 
 /// Messages of the browser's own pages that the page sends by itself (nobody pressed anything), so they get no answer.
-const QUIET: [&str; 4] = ["vaultOpen", "defaultCheck", "listBackups", "proxyCheck"];
+const QUIET: [&str; 1] = ["defaultCheck"];
 
 /// The sign-in pages of Microsoft. The add-ons never run on them (the same list as the other versions): a blocker must not
 /// be able to break a sign-in or hide its consent screen.
@@ -54,15 +56,7 @@ const AUTH_HOSTS: [&str; 4] =
     ["login.microsoftonline.com", "login.live.com", "account.live.com", "login.microsoft.com"];
 
 /// Settings that this version does not do anything with yet. They are not saved, and the pages show them switched off.
-const NOT_YET: [&str; 7] = [
-    "use_translate",
-    "offer_save_passwords",
-    "autofill_passwords",
-    "autofill_addresses",
-    "ask_download_location",
-    "show_downloads_done",
-    "suggest_search",
-];
+const NOT_YET: [&str; 4] = ["use_translate", "ask_download_location", "show_downloads_done", "suggest_search"];
 
 const NOT_YET_MSG: &str = "That is not in the Rust version of RM Browser yet.";
 
@@ -87,9 +81,18 @@ pub struct App<H: Host> {
     ask: Option<device::Ask>,
     /// The third-party cookie switch as last sent to the web view.
     cookies_sent: Option<bool>,
+    /// Saved passwords and addresses.
+    auto: autofill::Auto,
+    /// Counts the presses of "sign in": an answer to an old one is dropped.
+    sign_in_seq: u32,
+    /// Where updating the app stands.
+    upd: update::Upd,
 }
 
+pub mod autofill;
+pub mod backup;
 mod device;
+mod update;
 
 /// A web address (the browser's own pages are http://app.localhost, so `loadable` alone would take them for one).
 fn web(url: &str) -> bool {
@@ -134,6 +137,9 @@ impl<H: Host> App<H> {
             default_browser: true,
             ask: None,
             cookies_sent: None,
+            auto: autofill::Auto::new(),
+            sign_in_seq: 0,
+            upd: update::Upd::new(),
         }
     }
 
@@ -164,6 +170,7 @@ impl<H: Host> App<H> {
     pub fn on_page_load(&mut self, started: bool, url: &str) {
         if started {
             self.awaiting = false;
+            self.hide_suggestions(); // they were about the page that is going away
         } else if self.awaiting {
             if url == self.old_url && url != self.target {
                 return; // the page that was left finished late
@@ -564,6 +571,7 @@ impl<H: Host> App<H> {
         self.loading = true;
         self.target = url.to_string();
         self.ask = None; // the page that asked is going away
+        self.hide_suggestions();
         self.sync_cookies();
         self.host.load(url);
         self.push_bar();
@@ -687,10 +695,6 @@ impl<H: Host> App<H> {
             let s = &mut st.settings;
             s.use_translate = false;
             s.suggest_search = false;
-            s.offer_save_passwords = false;
-            s.autofill_passwords = false;
-            s.autofill_addresses = false;
-            s.proxy_on = false;
         }
         let base = serde_json::to_string(&st).unwrap_or_else(|_| "{}".to_string());
         let head = base.trim_end().strip_suffix('}').unwrap_or("{").to_string();
@@ -698,24 +702,20 @@ impl<H: Host> App<H> {
         let mut out = head;
         out.push_str(sep);
         out.push_str("\"rustPhone\":true,");
-        out.push_str("\"proxy\":{\"active\":false,\"fellBack\":false,\"restart\":false},");
-        out.push_str("\"pw\":{\"ready\":false,\"err\":");
-        out.push_str(&rules::json_string("Saved passwords are not in the Rust version of RM Browser yet."));
-        out.push_str(",\"logins\":[],\"never\":[],\"addresses\":[]}}");
+        out.push_str("\"pw\":");
+        out.push_str(&self.auto.state().to_string());
+        out.push('}');
         out
     }
 
     fn push_state(&self) {
-        let update = format!(
-            "{{\"version\":{},\"build\":{},\"arch\":{},\"enabled\":false,\"self\":false,\"info\":{{}}}}",
-            rules::json_string(env!("CARGO_PKG_VERSION")),
-            // the number of the GitHub build, when it was built there
-            option_env!("RM_BUILD").and_then(|b| b.trim().parse::<u32>().ok()).unwrap_or(0),
-            rules::json_string(std::env::consts::ARCH)
+        let msg = format!(
+            "{{\"type\":\"state\",\"state\":{},\"os\":\"android\",\"update\":{}}}",
+            self.state_json(),
+            self.update_json()
         );
-        let msg =
-            format!("{{\"type\":\"state\",\"state\":{},\"os\":\"android\",\"update\":{}}}", self.state_json(), update);
-        self.host.eval(&format!("window.__recv&&window.__recv({msg})"));
+        // never into a web page: this holds the history, the bookmarks and the names of the saved logins
+        self.to_page(&msg);
     }
 
     // ------------------------------------------------------------ the browser's own pages
@@ -774,6 +774,11 @@ impl<H: Host> App<H> {
                 self.toast("Browsing history cleared");
             }
             "sitePerm" | "siteReset" | "siteResetAll" => self.site_command(cmd, v),
+            "vaultOpen" | "vaultRetry" | "vaultReset" | "pwAdd" | "pwEdit" | "pwDelete" | "pwNeverRemove"
+            | "pwReveal" | "addrSave" | "addrDelete" => self.vault_command(cmd, v),
+            "setItem" | "setFrequency" | "setWifi" | "connect" | "signInCancel" | "disconnect" | "backupNow"
+            | "listBackups" | "restore" | "deleteBackup" => self.backup_command(cmd, v),
+            "checkUpdate" | "downloadUpdate" | "installUpdate" | "setUpdateAuto" => self.update_command(cmd, v),
             "openDownloads" | "notifSettings" | "appSettings" => self.phone(serde_json::json!({ "do": cmd })),
             "downloadsClear" => {
                 self.state.downloads.clear();
@@ -845,6 +850,9 @@ impl<H: Host> App<H> {
                 "perm_microphone" if ["ask", "block"].contains(&text.as_str()) => st.perm_microphone = text,
                 "cookies_3p" if ["allow", "incognito", "block"].contains(&text.as_str()) => st.cookies_3p = text,
                 "desktop_default" => st.desktop_default = flag,
+                "offer_save_passwords" => st.offer_save_passwords = flag,
+                "autofill_passwords" => st.autofill_passwords = flag,
+                "autofill_addresses" => st.autofill_addresses = flag,
                 _ => {}
             }
         }
@@ -866,6 +874,8 @@ pub(super) mod tests {
         pub evals: Rc<RefCell<Vec<String>>>,
         pub loads: Rc<RefCell<Vec<String>>>,
         pub asks: Rc<RefCell<Vec<String>>>,
+        /// Network work that was asked for. It is never run here.
+        pub jobs: Rc<RefCell<Vec<backup::Job>>>,
     }
 
     impl Host for Log {
@@ -877,6 +887,9 @@ pub(super) mod tests {
         }
         fn android(&self, json: &str) {
             self.asks.borrow_mut().push(json.to_string());
+        }
+        fn spawn(&self, job: backup::Job) {
+            self.jobs.borrow_mut().push(job);
         }
     }
 
@@ -890,7 +903,11 @@ pub(super) mod tests {
         static N: AtomicU32 = AtomicU32::new(0);
         let dir =
             std::env::temp_dir().join(format!("rmphone-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
+        // held until the app has noted where its files are: the tests run side by side
+        static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("XDG_DATA_HOME", &dir);
         let log = Log::default();
         let app = App::new(log.clone(), State::default(), TOKEN);
@@ -1111,10 +1128,12 @@ pub(super) mod tests {
         let (mut app, log) = app();
         app.on_ipc(PAGE, "{\"cmd\":\"getState\"}");
         let e = last_eval(&log);
-        assert!(e.starts_with("window.__recv&&window.__recv({\"type\":\"state\",\"state\":"));
+        // only the browser's own pages can receive it
+        assert!(e.starts_with(
+            "if(location.origin===\"http://app.localhost\"){window.__recv&&window.__recv({\"type\":\"state\",\"state\":"
+        ));
         assert!(e.contains("\"os\":\"android\""));
-        assert!(e.contains("\"proxy\":{\"active\":false"));
-        assert!(e.contains("\"pw\":{\"ready\":false,\"err\":\"Saved passwords are not in the Rust version"));
+        assert!(e.contains("\"pw\":{\"addresses\":[],\"err\":null,\"logins\":[],\"never\":[],\"ready\":true}"), "{e}");
         assert!(e.contains("\"enabled\":false"));
         // what is not done is shown as off, even though the saved settings say on
         app.state.settings.use_translate = true;
@@ -1348,7 +1367,7 @@ pub(super) mod tests {
     #[test]
     fn what_this_version_cannot_do_is_said_and_nothing_is_started() {
         let (mut app, log) = app();
-        for c in ["backupNow", "pwAdd", "checkUpdate", "defaultMake", "sitePerm", "downloadDirChange", "proxySet"] {
+        for c in ["restartUpdate", "defaultMake", "downloadDirChange", "restartApp"] {
             let n = evals(&log);
             app.on_ipc(PAGE, &format!("{{\"cmd\":\"{c}\"}}"));
             assert_eq!(evals(&log), n + 1, "{c}");
@@ -1356,7 +1375,6 @@ pub(super) mod tests {
         }
         // the page asks by itself: no message
         let n = evals(&log);
-        app.on_ipc(PAGE, "{\"cmd\":\"vaultOpen\"}");
         app.on_ipc(PAGE, "{\"cmd\":\"defaultCheck\"}");
         assert_eq!(evals(&log), n);
         assert!(log.loads.borrow().is_empty());

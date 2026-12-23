@@ -1,10 +1,14 @@
 //! The Android side: the window, the web view and the event loop. What the pages and the bar mean is in `logic`.
 
-use crate::logic::{App, Host};
+use crate::logic::{
+    backup::{Done, Job},
+    App, Host,
+};
 use crate::rules;
 use crate::state::State;
 use jni::{
     objects::{JClass, JString},
+    sys::jstring,
     JNIEnv,
 };
 use std::{borrow::Cow, cell::RefCell, ffi::CString, os::raw::c_char, rc::Rc, sync::Mutex};
@@ -42,12 +46,23 @@ enum Ev {
     Title(String),
     /// Something `Bridge.java` tells the browser.
     Android(String),
+    /// Network work has something to report.
+    Done(Done),
 }
 
 /// The way from Java into the event loop.
 static PROXY: Mutex<Option<EventLoopProxy<Ev>>> = Mutex::new(None);
 
-/// `Bridge.event(String)`: the only call from the Java side into this program.
+/// `Bridge.autofillScript()`: the script Java puts at the start of every web page.
+#[no_mangle]
+pub extern "system" fn Java_app_rmbrowser_phone_Bridge_autofillScript(env: JNIEnv, _class: JClass) -> jstring {
+    match env.new_string(crate::logic::autofill::page_script()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// `Bridge.event(String)`: what the Java side tells the program.
 #[no_mangle]
 pub extern "system" fn Java_app_rmbrowser_phone_Bridge_event(mut env: JNIEnv, _class: JClass, json: JString) {
     let text: String = match env.get_string(&json) {
@@ -102,6 +117,15 @@ impl Host for WebHost {
                 log(6, &format!("load_url failed: {e}"));
             }
         }
+    }
+
+    fn spawn(&self, job: Job) {
+        let Some(proxy) = PROXY.lock().ok().and_then(|g| g.clone()) else { return };
+        std::thread::spawn(move || {
+            job(&|done| {
+                let _ = proxy.send_event(Ev::Done(done));
+            })
+        });
     }
 
     fn android(&self, json: &str) {
@@ -185,6 +209,7 @@ fn run() {
                 }
                 Ev::Title(t) => app.on_title(&t),
                 Ev::Android(json) => app.on_android(&json),
+                Ev::Done(done) => app.on_done(done),
             }
         }
     });

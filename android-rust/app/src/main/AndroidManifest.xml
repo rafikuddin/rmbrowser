@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- to see whether the connection is metered (mobile data), so updates download by themselves only when it is free -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- lets the app hand a newer RM Browser file to Android's installer. Android still asks the person each time. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- only used when a website asks and the person says yes (Settings, Site settings): Android asks again at that moment -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -15,6 +19,15 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
+    <!-- lets the app see which browsers are installed, so the OneDrive sign-in can avoid opening in RM Browser itself -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -45,6 +58,19 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
             </intent-filter>
+
+            <!-- "Open RM Browser" on the page the OneDrive sign-in ends on: it only brings the app forward -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="rmbrowser" android:host="done" />
+            </intent-filter>
         </activity>
+
+        <!-- Android's answer to the install of an update -->
+        <receiver
+            android:name=".UpdateResult"
+            android:exported="false" />
     </application>
 </manifest>

@@ -9,19 +9,32 @@
 //! * `logic`: what happens when a page or the bar sends a message (no Android in it: it is tested on a computer)
 //! * `app`: the window, the web view and the event loop (Android only)
 //!
-//! `state`, `proxy` and `translate` are the files of the desktop program, used as they are.
+//! `state`, `translate`, `passwords`, `vault`, `oauth`, `cloud`, `update` and `textutil` are the files of the desktop program, used as they are.
 
 #![allow(dead_code)]
 
 mod logic;
 mod rules;
 
-#[path = "../../../src/proxy.rs"]
-mod proxy;
+#[path = "../../../src/cloud.rs"]
+mod cloud;
+#[path = "../../../src/oauth.rs"]
+mod oauth;
+#[path = "../../../src/passwords.rs"]
+mod passwords;
 #[path = "../../../src/state.rs"]
 mod state;
+#[path = "../../../src/textutil.rs"]
+mod textutil;
+mod token_store;
 #[path = "../../../src/translate.rs"]
 mod translate;
+#[path = "../../../src/update.rs"]
+mod update;
+
+#[path = "../../../src/vault.rs"]
+mod vault;
+mod vault_key;
 
 #[cfg(target_os = "android")]
 mod app;

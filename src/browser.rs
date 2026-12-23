@@ -4,7 +4,7 @@ use crate::{
     cloud::{self, Payload},
     defaultbrowser, dialogs, files, launch,
     oauth::{self, Provider},
-    passwords, proxy,
+    passwords,
     state::{now_human, now_iso, DownloadItem, Settings, State},
     suggest, translate,
     update::{self, Status},
@@ -27,7 +27,7 @@ use tao::{
 use wry::{
     dpi::{LogicalPosition, LogicalSize},
     http::{Request, Response},
-    NewWindowResponse, PageLoadEvent, ProxyConfig, ProxyEndpoint, Rect, WebView, WebViewBuilder,
+    NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder,
 };
 
 const CHROME_HTML: &str = include_str!("../ui/chrome.html");
@@ -158,12 +158,6 @@ pub enum CloudMsg {
     Failed {
         page: u32,
         error: String,
-    },
-    /// What the last look at the proxy found ("Check" and "Turn on Cloudflare proxy"): shown in the settings card.
-    ProxyDiag {
-        page: u32,
-        ok: bool,
-        msg: String,
     },
     /// Signing in failed or was cancelled (the sign-in tab is closed and the page that asked is told).
     SignInFailed {
@@ -301,15 +295,6 @@ fn attach(builder: WebViewBuilder, window: &Window, _surface: &Surface) -> WebVi
     builder.build_as_child(window).expect("could not create a web view")
 }
 
-/// Every web view of the program (the toolbar, the menu and each tab) has to be made with the same proxy:
-/// they share one web view engine, and on Windows it refuses to start a second one with other options.
-fn with_proxy(builder: WebViewBuilder, choice: Option<proxy::Choice>) -> WebViewBuilder {
-    let builder = with_lang_args(builder);
-    let Some((kind, host, port)) = choice else { return builder };
-    let endpoint = ProxyEndpoint { host, port };
-    builder.with_proxy_config(if kind == "http" { ProxyConfig::Http(endpoint) } else { ProxyConfig::Socks5(endpoint) })
-}
-
 /// The start-up options for the preferred languages, decided once when the program starts (None: the default list).
 static LANG_ARGS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
@@ -444,13 +429,6 @@ pub struct Browser {
     was_max: bool,
     /// Goes up whenever an add-on setting changes. A tab made with an older number is made again before it is used.
     addons_gen: u32,
-    /// The proxy this run started with. It cannot change until the browser is started again.
-    proxy_boot: Option<proxy::Choice>,
-    /// The saved proxy did not answer when the browser started, so this run opens pages directly.
-    proxy_fell_back: bool,
-    /// The answer of the last "Check" or "Turn on Cloudflare proxy", and how many answers there have been.
-    proxy_diag: Option<(bool, String)>,
-    proxy_diag_n: u32,
     /// Download folder and "ask where to save", as the tabs' download handlers see them (see sync_dl_prefs).
     dl_prefs: Arc<Mutex<DlPrefs>>,
     /// The tab showing the sign-in page of the backup account, while a sign-in is going on.
@@ -495,27 +473,12 @@ impl Browser {
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         // Every tab and layout() sets the real size right after the first tab exists.
         let ch = top_height(&state.settings, true);
-        // A browser started by "New window" uses the proxy of the one that started it (see proxy::to_env).
         // Every web view is made with the same start-up options, so they are decided once, before the first one.
         let lang_boot = translate::browser_args(&state.settings.languages);
         let _ = LANG_ARGS.set(lang_boot.clone());
-        let mut proxy_fell_back = false;
-        let proxy_boot = match std::env::var("RM_PROXY").ok().and_then(|v| proxy::from_env(&v)) {
-            Some(choice) => choice,
-            None => match state.settings.proxy_endpoint() {
-                // A proxy that is not there would leave every page failing. Unless the person asked for that
-                // ("strict"), look first and open pages directly when nothing answers.
-                Some(c) if !state.settings.proxy_strict && !proxy::answers(&c) => {
-                    proxy_fell_back = true;
-                    None
-                }
-                other => other,
-            },
-        };
-
         let p = proxy.clone();
         let chrome = attach(
-            with_proxy(WebViewBuilder::new(), proxy_boot.clone())
+            with_lang_args(WebViewBuilder::new())
                 .with_bounds(rect(0.0, 0.0, size.width, ch))
                 .with_url(internal("chrome"))
                 .with_custom_protocol("app".into(), |_, req| serve(&req))
@@ -562,10 +525,6 @@ impl Browser {
             quit: false,
             was_max: false,
             addons_gen: 0,
-            proxy_boot,
-            proxy_fell_back,
-            proxy_diag: None,
-            proxy_diag_n: 0,
             dl_prefs: Arc::new(Mutex::new(DlPrefs { dir: String::new(), ask: false })),
             signin_tab: None,
             vault: None,
@@ -742,7 +701,7 @@ impl Browser {
                 let can_tr = self.state.settings.use_translate
                     && self.active_tab().map(|t| translate::can_translate(&t.url)).unwrap_or(false);
                 let url = format!(
-                    "{}#zoom={}&sync={}&theme={}&upd={}&site={}&paused={}&blocked={}&tr={}&proxy={}",
+                    "{}#zoom={}&sync={}&theme={}&upd={}&site={}&paused={}&blocked={}&tr={}",
                     internal("menu"),
                     zoom,
                     self.state.backup.provider.is_some() as u8,
@@ -751,15 +710,7 @@ impl Browser {
                     site.unwrap_or_default(),
                     paused as u8,
                     blocked,
-                    can_tr as u8,
-                    // 1: pages go through the proxy, 2: it did not answer at start-up so they go direct
-                    if self.proxy_boot.is_some() {
-                        1
-                    } else if self.proxy_fell_back && self.state.settings.proxy_on {
-                        2
-                    } else {
-                        0
-                    }
+                    can_tr as u8
                 );
                 (url, String::new())
             }
@@ -770,7 +721,7 @@ impl Browser {
             MenuKind::Fill | MenuKind::SavePw | MenuKind::Translate | MenuKind::Omni => return,
         };
         let p = self.proxy.clone();
-        let mut builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
+        let mut builder = with_lang_args(WebViewBuilder::new())
             .with_bounds(self.menu_rect())
             .with_url(url)
             .with_custom_protocol("app".into(), |_, req| serve(&req))
@@ -908,7 +859,7 @@ impl Browser {
         let dl_prefs = self.dl_prefs.clone();
         let addons = self.addon_script();
         let lang = self.lang_script();
-        let builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
+        let builder = with_lang_args(WebViewBuilder::new())
             .with_bounds(bounds)
             .with_url(url)
             .with_incognito(private)
@@ -1242,15 +1193,6 @@ impl Browser {
     /// The state the pages see.
     fn state_json(&self) -> Value {
         let mut v = serde_json::to_value(&self.state).unwrap_or(Value::Null);
-        // A proxy change is used only after a restart: the page shows a button for it.
-        v["proxy"] = json!({
-            "active": self.proxy_boot.is_some(),
-            "restart": self.state.settings.proxy_endpoint() != self.proxy_boot,
-            "fellBack": self.proxy_fell_back && self.state.settings.proxy_on,
-            // Is the Cloudflare WARP tool here (then the page can offer to switch its proxy on), and what the last look found.
-            "warp": proxy::warp_cli().is_some(),
-            "diag": self.proxy_diag.as_ref().map(|(ok, msg)| json!({ "ok": ok, "msg": msg, "n": self.proxy_diag_n })),
-        });
         // Languages: only Windows can tell websites the list (after a restart); the others send the system's languages.
         v["lang"] = json!({
             "header": cfg!(target_os = "windows"),
@@ -1506,7 +1448,7 @@ impl Browser {
         let init = format!("window.__OMNI={};", self.omni_json());
         let p = self.proxy.clone();
         // Like the list of saved logins, it does not take the keyboard: the person keeps typing in the address bar.
-        let builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
+        let builder = with_lang_args(WebViewBuilder::new())
             .with_bounds(self.menu_rect())
             .with_focused(false)
             .with_url(url)
@@ -1889,10 +1831,7 @@ impl Browser {
                     }
                     "newWindow" => {
                         if let Ok(exe) = std::env::current_exe() {
-                            // the new window must use the proxy this one uses, not one saved since
-                            let _ = std::process::Command::new(exe)
-                                .env("RM_PROXY", proxy::to_env(&self.proxy_boot))
-                                .spawn();
+                            let _ = std::process::Command::new(exe).spawn();
                         }
                     }
                     "bookmarks" => self.open_internal("bookmarks"),
@@ -2626,7 +2565,7 @@ impl Browser {
         let take_focus =
             kind == MenuKind::SavePw || (kind == MenuKind::Translate && data["focus"].as_bool() == Some(true));
         let p = self.proxy.clone();
-        let builder = with_proxy(WebViewBuilder::new(), self.proxy_boot.clone())
+        let builder = with_lang_args(WebViewBuilder::new())
             .with_bounds(self.menu_rect())
             .with_focused(take_focus)
             .with_url(url)
@@ -2984,69 +2923,13 @@ impl Browser {
                 self.state.save();
                 self.push_all_pages();
             }
-            // Unblock sites: save the proxy. On computers it is used after the next start.
-            "proxySet" => {
-                let on = v["on"].as_bool().unwrap_or(false);
-                let kind = proxy::clean_kind(&s("kind"));
-                let host = proxy::clean_host(&s("host"));
-                let port = proxy::clean_port(&s("port"));
-                if on && (host.is_none() || port.is_none()) {
-                    self.toast(id, "Type the proxy address and port first, for example 127.0.0.1 and 40000.");
-                    return;
-                }
-                let st = &mut self.state.settings;
-                st.proxy_on = on;
-                st.proxy_strict = v["strict"].as_bool().unwrap_or(false);
-                st.proxy_kind = kind.to_string();
-                match host {
-                    Some(h) => st.proxy_host = h,
-                    None if s("host").trim().is_empty() => st.proxy_host.clear(),
-                    None => {}
-                }
-                match port {
-                    Some(p) => st.proxy_port = p,
-                    None if s("port").trim().is_empty() => st.proxy_port.clear(),
-                    None => {}
-                }
-                self.proxy_diag = None; // it was about the old address
-                self.state.save();
-                self.push_all_pages();
-            }
-            // "Check the proxy": look at it on a worker thread, then answer with a message.
-            "proxyCheck" => {
-                let (kind, host, port) = (s("kind"), s("host"), s("port"));
-                let px = self.proxy.clone();
-                std::thread::spawn(move || {
-                    let (ok, msg) = proxy::probe(&kind, &host, &port, 4000);
-                    let _ = px.send_event(UserEvent::Cloud(CloudMsg::ProxyDiag { page: id, ok, msg }));
-                });
-            }
-            // "Turn on Cloudflare proxy": WARP's own command-line tool switches it to proxy mode and connects. It can take
-            // many seconds, so it runs on a worker thread; the answer comes back like the one of "Check".
-            "proxyWarp" => {
-                let (kind, host, port) = (s("kind"), s("host"), s("port"));
-                let px = self.proxy.clone();
-                std::thread::spawn(move || {
-                    let (ok, msg) = match (proxy::warp_cli(), proxy::clean_host(&host), proxy::clean_port(&port)) {
-                        (None, _, _) => (
-                            false,
-                            "Cloudflare WARP does not seem to be installed here. Install it from one.one.one.one, open it once and switch it on."
-                                .to_string(),
-                        ),
-                        (Some(cli), Some(h), Some(p)) => {
-                            proxy::warp_setup(&cli, &(proxy::clean_kind(&kind).to_string(), h, p), 10_000, 8_000)
-                        }
-                        _ => (false, "Type the address and the port of the proxy first.".to_string()),
-                    };
-                    let _ = px.send_event(UserEvent::Cloud(CloudMsg::ProxyDiag { page: id, ok, msg }));
-                });
-            }
-            // Quit and start again so that the saved proxy is used. The tabs come back, like after an update.
-            "proxyRestart" => {
+            // Quit and start again so that new start-up options (the languages) are used. The tabs come back, like after
+            // an update.
+            "restartApp" => {
                 self.state.restore_tabs =
                     self.tabs.iter().filter(|t| !t.private && !is_internal(&t.url)).map(|t| t.url.clone()).collect();
                 self.state.save();
-                proxy::relaunch_after_exit();
+                launch::relaunch_after_exit();
                 self.quit = true;
             }
             // Pause the add-ons on a site (or turn them back on), from the Extensions section.
@@ -3317,15 +3200,9 @@ impl Browser {
                     self.state.history.truncate(500);
                 }
                 if let Some(s) = payload.settings {
-                    // The proxy belongs to this computer: a backup from another one must not switch it on or off.
+                    // The download folder belongs to this computer (a path on another one means nothing here).
                     let local = self.state.settings.clone();
                     self.state.settings = s;
-                    self.state.settings.proxy_on = local.proxy_on;
-                    self.state.settings.proxy_kind = local.proxy_kind;
-                    self.state.settings.proxy_host = local.proxy_host;
-                    self.state.settings.proxy_port = local.proxy_port;
-                    self.state.settings.proxy_strict = local.proxy_strict;
-                    // So does the download folder (a path on another computer means nothing here).
                     self.state.settings.download_dir = local.download_dir;
                     self.state.settings.migrate();
                     self.addons_gen += 1;
@@ -3358,11 +3235,6 @@ impl Browser {
             }
             CloudMsg::Failed { page, error } => {
                 self.send_page(page, json!({ "type": "error", "msg": error }));
-            }
-            CloudMsg::ProxyDiag { page: _, ok, msg } => {
-                self.proxy_diag_n += 1;
-                self.proxy_diag = Some((ok, msg));
-                self.push_all_pages();
             }
             CloudMsg::DefaultBrowser { page: _, status, msg } => {
                 self.default_checking = false;
