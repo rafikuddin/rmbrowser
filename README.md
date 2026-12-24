@@ -129,11 +129,18 @@ narrow channel that carries only these messages, and the app checks which site s
 data, removes the saved passwords for good: they are never backed up. If the phone's web view lacks the needed feature,
 nothing is offered.
 
-**OneDrive backup on the phone (new).** Settings, Backup and Sync, **Connect**: the Microsoft sign-in opens in your web
-browser (another browser than RM Browser, if RM Browser is your default), and ends on a page with a link back. Back up now,
-the list of backups, restore and delete work as on the computers. Restoring a computer's backup keeps the phone's own site
-permissions, cookie and desktop-site settings; at most 10 tabs are opened. Nothing schedules backups. If Android stops RM
-Browser while you are signing in, press Connect again.
+**OneDrive backup on the phone (new).** Settings, Backup and Sync, **Connect**: the Microsoft sign-in page opens in RM
+Browser itself, in the tab you are on, and the tab goes back to Backup and Sync when you are done. The back button or
+another address ends the sign-in; it waits 10 minutes. Back up now, the list of backups, restore and delete work as on the
+computers. Restoring a computer's backup keeps the phone's own site permissions, cookie and desktop-site settings; at most
+10 tabs are opened. Nothing schedules backups. If Android stops RM Browser while you are signing in, press Connect again.
+
+- **Use your phone's web browser** (a link on the same screen) is the other way: the page opens in another browser and ends
+  with a link back. Use it if Microsoft refuses the sign-in inside RM Browser. **The inside way has not been tried with a
+  real Microsoft account yet**, and on one Windows computer Microsoft answered `server_error` to a sign-in shown inside RM
+  Browser. Passkeys may also not work in a page shown inside an app.
+- Signing in inside RM Browser can leave you signed in to Microsoft's websites here, until you sign out on one of them
+  (**Clear browsing history** does not do it). Disconnect removes the backup's access, not that website sign-in.
 
 **Self-update on the phone (new).** A build made on GitHub looks in the release **latest** about every 6 hours when you open
 it (and when you press **Check for updates**). With **Update automatically** on, a newer build is downloaded when the
@@ -146,8 +153,11 @@ automatically** off to stop all of this. Some phones always ask, and Android 17 
 needs your own signing key: a build signed with the throw-away key is refused by Android, and the app says so instead of
 downloading it. So the first build with your key has to be installed by hand.
 
+**Home in the Rust app (new).** A house button left of the address box, and **Home** in the menu. Both open the start page,
+or the address set under Settings, Appearance. **Show home button** there hides the button; the menu row stays.
+
 **The menu in the Rust app (new).** The three-dot menu has the rows the Java app's menu had, in the same order: the round
-buttons (Back, Forward, bookmark star, Reload or Stop), New tab, New Incognito tab, Add tab to new group / Add tab to group /
+buttons (Back, Forward, bookmark star, Reload or Stop), **Home**, New tab, New Incognito tab, Add tab to new group / Add tab to group /
 Remove tab from group, History, Bookmarks, Downloads, and for web pages Share, Find in page, Translate / Show original, Listen to
 this page, Show Reading mode, Add to Home screen and Desktop site, then Extensions, Pause add-ons on this site, Delete browsing
 data, Settings, Help and About. The menu scrolls when the screen is short. What each row really does:

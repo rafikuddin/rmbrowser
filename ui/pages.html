@@ -316,9 +316,14 @@ window.__recv = m => {
       F.adr = null; render();
       break;
     case 'signedIn':
+      // "back": the sign-in was shown in the app, so this page has only just been loaded again
+      if (m.back) { W.step = 'wait'; W.flow = m.restore ? 'restore' : 'connect'; }
       if (W.step === 'wait' && W.flow === 'restore') { W.step = 'load'; post({ cmd: 'listBackups' }); }
       else if (W.step === 'wait') { W.step = null; toast('Connected'); }
       render();
+      break;
+    case 'signInFailed':
+      W.err = m.msg; W.step = 'fail'; render();
       break;
     case 'backups':
       W.list = m.list || [];
@@ -1023,7 +1028,8 @@ function secBackup() {
     `<div class="sub">${on ? esc(b.provider) + ' · ' + esc(b.account || '') + '<br>' + (b.last_backup ? 'Last backup ' + esc(b.last_backup) : 'No backup made yet') : 'Sign in to keep your data after an uninstall.'}</div></div>` +
     (on ? `<button class="btn pri" data-a="backup"${W.busy ? ' disabled' : ''}>${W.busy ? 'Backing up…' : 'Back up now'}</button>` : '') + `</div>`;
   h += `<div class="gl">Account</div><div class="grp">${provRow('OneDrive', 'Not connected')}</div>` +
-    `<p class="note">Signing in opens ${isAndroid() ? "your phone's web browser" : 'your web browser'}, where you choose your Microsoft account.${isAndroid() ? ' When it says you can go back, tap “Open RM Browser”.' : ''} Sign-in is all it takes to get a backup back later. There is no passphrase.</p>` +
+    `<p class="note">${isAndroid() ? 'Signing in opens the Microsoft page here in RM Browser' : 'Signing in opens your web browser'}, where you choose your Microsoft account. Sign-in is all it takes to get a backup back later. There is no passphrase.</p>` +
+    (!on && isAndroid() ? `<p class="note">Sign-in not working here? <button class="lnk" data-a="connect" data-p="OneDrive" data-flow="connect" data-ext="1">Use your phone's web browser</button></p>` : '') +
     (on || isAndroid() ? '' : `<p class="note">If your computer asks which app should open the sign-in link, choose your browser. You can also <button class="lnk" data-a="connectTab" data-p="OneDrive">sign in inside RM Browser</button> (Microsoft refused this on one computer, so it may not work).</p>`);
   h += `<div class="gl">What to back up</div><div class="grp">` +
     toggle('item', 'bookmarks', it.bookmarks, 'Bookmarks') +
@@ -1241,9 +1247,10 @@ function dialogBody() {
   switch (W.step) {
     case 'provider':
       return `<h2 id="dt">${welcome ? 'Bring your data back' : 'Sign in to restore'}</h2>` +
-        `<p class="mut">Sign in to the Microsoft account that holds your backup. That is all it takes. There is no passphrase.</p>${provButtons(welcome)}`;
+        `<p class="mut">Sign in to the Microsoft account that holds your backup. That is all it takes. There is no passphrase.</p>${provButtons(welcome)}` +
+        (isAndroid() ? `<p class="mut">Sign-in not working here? <button class="lnk" data-a="connect" data-p="OneDrive" data-ext="1">Use your phone's web browser</button></p>` : '');
     case 'wait':
-      return `<h2 id="dt">Finish signing in</h2><p class="mut">${W.tab ? 'A sign-in tab opened next to this one. Choose your account in it. The tab closes by itself when you are done.' : (isAndroid() ? 'A sign-in page opened in your phone\'s web browser. Choose your account there, tap “Open RM Browser” when it appears, or just switch back to this app.' : 'A sign-in page opened in your web browser. Choose your account there, then come back here.')}</p>` +
+      return `<h2 id="dt">Finish signing in</h2><p class="mut">${W.tab ? 'A sign-in tab opened next to this one. Choose your account in it. The tab closes by itself when you are done.' : (isAndroid() ? (W.external ? 'A sign-in page opened in your phone\'s web browser. Choose your account there, tap “Open RM Browser” when it appears, or just switch back to this app.' : 'Opening the Microsoft sign-in page…') : 'A sign-in page opened in your web browser. Choose your account there, then come back here.')}</p>` +
         `<span class="prog" role="progressbar" aria-label="Waiting for sign-in"><i></i></span><div class="acts"><button class="btn txt" data-a="cancel">Cancel</button></div>`;
     case 'load':
       return `<h2 id="dt">Looking for your backups</h2><p class="mut">Checking ${esc(prov)}${acct ? ' (' + esc(acct) + ')' : ''}…</p><span class="prog" role="progressbar" aria-label="Loading backups"><i></i></span>`;
@@ -1406,8 +1413,10 @@ function act(a, d) {
     case 'connect': case 'connectTab':
       if (d.flow) W.flow = d.flow;
       W.tab = a === 'connectTab';
+      W.external = d.ext === '1';
       W.step = 'wait'; render();
-      post({ cmd: a, provider: d.p }); break;
+      // the phone shows the sign-in page here, then comes back to the address in "back"
+      post(isAndroid() ? { cmd: a, provider: d.p, external: W.external, back: location.pathname + location.hash, restore: W.flow === 'restore' } : { cmd: a, provider: d.p }); break;
     case 'cancel': if (W.step === 'wait') post({ cmd: 'signInCancel' }); closeDialog(); break;
     case 'close': W.step = null; render(); break;
     case 'disconnect': post({ cmd: 'disconnect' }); break;

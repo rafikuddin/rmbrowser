@@ -167,6 +167,9 @@ final class Bridge {
             case "openSignIn":
                 openSignIn(o.optString("url"));
                 break;
+            case "signInStarted": // shown in our own web view; an update must not restart the app in the middle of it
+                signInAt = SystemClock.elapsedRealtime();
+                break;
             case "suggest":
                 fill.suggest(o.optString("host"), o.optBoolean("addr"), o.optJSONArray("items"), o.optString("theme"));
                 break;

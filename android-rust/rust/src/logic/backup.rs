@@ -33,6 +33,17 @@ pub enum Done {
     Update(crate::update::Msg),
 }
 
+/// A sign-in that is shown in the app's own page.
+#[derive(Clone)]
+pub(super) struct InPage {
+    /// The tab it is shown in.
+    pub(super) tab: u32,
+    /// The page Connect was pressed on; the sign-in ends there.
+    back: String,
+    /// Connect was pressed on the way to restoring a backup, so that goes on afterwards.
+    restore: bool,
+}
+
 /// Work that waits for the network. It is given the way to report back.
 pub type Job = Box<dyn FnOnce(&dyn Fn(Done)) + Send>;
 
@@ -107,17 +118,24 @@ impl<H: Host> App<H> {
             "setWifi" => self.state.backup.wifi_only = flag,
             "connect" => {
                 let Some(p) = v["provider"].as_str().and_then(Provider::parse) else { return };
-                return self.sign_in(p);
+                // In the app's own page, unless the person asked for the phone's web browser.
+                let in_page = (v["external"].as_bool() != Some(true)).then(|| InPage {
+                    tab: self.tabs.active_id(),
+                    // `internal` only ever makes an address of the browser's own pages
+                    back: rules::internal(v["back"].as_str().unwrap_or("settings#backup")),
+                    restore: v["restore"].as_bool() == Some(true),
+                });
+                return self.sign_in(p, in_page);
             }
             "signInCancel" => {
-                self.sign_in_seq += 1; // whatever still arrives for the old one is dropped
+                self.drop_sign_in();
                 return;
             }
             "disconnect" => {
                 if let Some(p) = self.provider() {
                     oauth::forget(p);
                 }
-                self.sign_in_seq += 1;
+                self.drop_sign_in();
                 self.state.backup.provider = None;
                 self.state.backup.account = None;
                 self.toast("Disconnected. Your backups stay in the account.");
@@ -157,16 +175,43 @@ impl<H: Host> App<H> {
         self.push_state();
     }
 
-    fn sign_in(&mut self, p: Provider) {
+    /// Whatever still arrives for a sign-in that was under way is ignored.
+    pub(super) fn drop_sign_in(&mut self) {
         self.sign_in_seq += 1;
+        self.sign_in_page = None;
+    }
+
+    /// Is the sign-in shown in the app still what the person is looking at?
+    fn at_sign_in(&self, s: &InPage) -> bool {
+        self.tabs.active_id() == s.tab && !rules::is_internal(&self.shown)
+    }
+
+    /// Goes back from the sign-in page to where Connect was pressed, and tells that page how it went.
+    fn leave_sign_in(&mut self, back: &str, msg: Value) {
+        self.after_load = Some(msg.to_string());
+        let id = self.tabs.active_id();
+        self.tabs.set_url(id, back);
+        self.begin_load(back);
+    }
+
+    fn sign_in(&mut self, p: Provider, in_page: Option<InPage>) {
+        self.drop_sign_in();
         let seq = self.sign_in_seq;
-        self.toast("Finish signing in in your browser");
+        // A code from a text message or another app can take longer to fetch when the page is in the app.
+        let (ending, wait) = if in_page.is_some() {
+            ("<p>Going back to RM Browser\u{2026}</p>".to_string(), 600)
+        } else {
+            self.toast("Finish signing in in your browser");
+            let close = "<p>You can close this tab and return to RM Browser.</p>";
+            (format!("{close}{}", crate::token_store::AFTER_SIGN_IN), 180)
+        };
+        self.sign_in_page = in_page;
         self.host.spawn(Box::new(move |report: &dyn Fn(Done)| {
             let show = |url: String| -> Result<(), String> {
                 report(Done::SignInPage { seq, url });
                 Ok(())
             };
-            report(match oauth::sign_in(p, show) {
+            report(match oauth::sign_in_ending(p, &ending, std::time::Duration::from_secs(wait), show) {
                 Ok(login) => match login.tokens.refresh_token {
                     Some(refresh) => Done::SignedIn { seq, account: login.account, refresh },
                     None => Done::SignInFailed { seq, error: "The account did not allow offline access".into() },
@@ -185,7 +230,18 @@ impl<H: Host> App<H> {
         match done {
             Done::SignInPage { seq, url } => {
                 if seq == self.sign_in_seq && url.starts_with("https://login.microsoftonline.com/") {
-                    self.phone(json!({"do": "openSignIn", "url": url}));
+                    match self.sign_in_page.clone() {
+                        None => self.phone(json!({"do": "openSignIn", "url": url})),
+                        // still on the page where Connect was pressed: show Microsoft's page there
+                        Some(s)
+                            if self.tabs.active_id() == s.tab && rules::route(&self.shown) == rules::route(&s.back) =>
+                        {
+                            self.phone(json!({"do": "signInStarted"}));
+                            self.tabs.set_url(s.tab, &url);
+                            self.begin_load(&url);
+                        }
+                        Some(_) => self.drop_sign_in(), // the person has gone elsewhere already
+                    }
                 }
                 return;
             }
@@ -193,20 +249,54 @@ impl<H: Host> App<H> {
                 if seq != self.sign_in_seq {
                     return;
                 }
+                let in_page = self.sign_in_page.take();
                 if let Err(e) = oauth::store_refresh(Provider::OneDrive, &refresh) {
-                    self.error_box(&e);
+                    match in_page {
+                        Some(s) if self.at_sign_in(&s) => {
+                            self.leave_sign_in(&s.back, json!({"type": "signInFailed", "msg": e}))
+                        }
+                        Some(s) => {
+                            self.tabs.set_url(s.tab, &s.back);
+                            self.error_box(&e);
+                        }
+                        None => self.error_box(&e),
+                    }
                     return;
                 }
                 self.state.backup.provider = Some(Provider::OneDrive.name().to_string());
                 self.state.backup.account = Some(account);
                 self.state.save();
-                self.push_state();
-                self.to_page(r#"{"type":"signedIn"}"#);
+                match in_page {
+                    Some(s) if self.at_sign_in(&s) => {
+                        self.leave_sign_in(&s.back, json!({"type": "signedIn", "restore": s.restore, "back": true}))
+                    }
+                    // another tab is in front: the sign-in's tab shows Backup again when it is next opened
+                    Some(s) => {
+                        self.tabs.set_url(s.tab, &s.back);
+                        self.push_bar();
+                        self.persist();
+                        self.toast("Connected to OneDrive");
+                    }
+                    None => {
+                        self.push_state();
+                        self.to_page(r#"{"type":"signedIn"}"#);
+                    }
+                }
                 return;
             }
             Done::SignInFailed { seq, error } => {
                 if seq == self.sign_in_seq {
-                    self.error_box(&error);
+                    match self.sign_in_page.take() {
+                        Some(s) if self.at_sign_in(&s) => {
+                            self.leave_sign_in(&s.back, json!({"type": "signInFailed", "msg": error}))
+                        }
+                        Some(s) => {
+                            self.tabs.set_url(s.tab, &s.back);
+                            self.persist();
+                            self.toast("The OneDrive sign-in did not work. Press Connect to try again.");
+                        }
+                        None => self.error_box(&error),
+                    }
                 }
                 return;
             }
@@ -312,7 +402,7 @@ mod tests {
     #[test]
     fn only_microsoft_is_opened_and_a_cancelled_sign_in_is_dropped() {
         let (mut app, log) = app();
-        page(&mut app, json!({"cmd": "connect", "provider": "OneDrive"}));
+        page(&mut app, json!({"cmd": "connect", "provider": "OneDrive", "external": true}));
         let seq = app.sign_in_seq;
         app.on_done(Done::SignInPage { seq, url: "https://evil.example/".into() });
         assert!(log.asks.borrow().is_empty());
@@ -322,6 +412,102 @@ mod tests {
         page(&mut app, json!({"cmd": "signInCancel"}));
         app.on_done(Done::SignedIn { seq, account: "late".into(), refresh: "t".into() });
         assert_eq!(app.state.backup.provider, None);
+    }
+
+    const MS: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?x=1";
+    const BACKUP: &str = "http://app.localhost/settings#backup";
+
+    fn loaded(app: &mut App<Log>, url: &str) {
+        app.on_page_load(true, url);
+        app.on_page_load(false, url);
+    }
+
+    /// Connect pressed on the Backup page, and Microsoft's page shown in its place.
+    fn signing_in(restore: bool) -> (App<Log>, Log, u32) {
+        let (mut app, log) = app();
+        app.navigate(BACKUP);
+        loaded(&mut app, BACKUP);
+        page(
+            &mut app,
+            json!({"cmd": "connect", "provider": "OneDrive", "back": "settings#backup", "restore": restore}),
+        );
+        let seq = app.sign_in_seq;
+        app.on_done(Done::SignInPage { seq, url: MS.into() });
+        assert_eq!(log.loads.borrow().last().unwrap(), MS);
+        loaded(&mut app, MS);
+        (app, log, seq)
+    }
+
+    #[test]
+    fn the_sign_in_page_opens_in_the_app_and_comes_back_to_backup() {
+        let (mut app, log, seq) = signing_in(true);
+        assert!(log.asks.borrow().iter().any(|a| a.contains("signInStarted")));
+        assert!(!log.asks.borrow().iter().any(|a| a.contains("openSignIn")));
+        assert!(app.state.history.iter().all(|h| !h.url.contains("microsoftonline")));
+        loaded(&mut app, "http://localhost:5000/?code=abc&state=x");
+        assert!(app.state.history.iter().all(|h| !h.url.contains("code=")));
+        // the store for the sign-in needs Android's key, which the tests do not have: either way the app goes back
+        app.on_done(Done::SignedIn { seq, account: "me@example.com".into(), refresh: "t".into() });
+        assert_eq!(log.loads.borrow().last().unwrap(), BACKUP);
+        assert!(app.sign_in_page.is_none());
+        loaded(&mut app, BACKUP);
+        log.evals.borrow_mut().clear();
+        page(&mut app, json!({"cmd": "getState"}));
+        assert!(evals(&log).contains("signedIn") || evals(&log).contains("signInFailed"), "{}", evals(&log));
+        log.evals.borrow_mut().clear();
+        page(&mut app, json!({"cmd": "getState"}));
+        assert!(!evals(&log).contains("signedIn") && !evals(&log).contains("signInFailed"));
+    }
+
+    #[test]
+    fn a_failed_sign_in_is_told_on_the_backup_page() {
+        let (mut app, log, seq) = signing_in(false);
+        app.on_done(Done::SignInFailed { seq, error: "server_error".into() });
+        assert_eq!(log.loads.borrow().last().unwrap(), BACKUP);
+        loaded(&mut app, BACKUP);
+        log.evals.borrow_mut().clear();
+        page(&mut app, json!({"cmd": "getState"}));
+        assert!(evals(&log).contains("signInFailed") && evals(&log).contains("server_error"));
+    }
+
+    #[test]
+    fn leaving_the_sign_in_page_ends_it() {
+        // the back button: one of the browser's own pages starts to load in that tab
+        let (mut app, _log, seq) = signing_in(false);
+        app.on_page_load(true, BACKUP);
+        assert!(app.sign_in_page.is_none());
+        app.on_done(Done::SignedIn { seq, account: "late".into(), refresh: "t".into() });
+        assert_eq!(app.state.backup.provider, None);
+        // another address typed in the address bar
+        let (mut app, _log, seq) = signing_in(false);
+        app.navigate("https://example.com/");
+        app.on_done(Done::SignedIn { seq, account: "late".into(), refresh: "t".into() });
+        assert_eq!(app.state.backup.provider, None);
+    }
+
+    #[test]
+    fn a_sign_in_page_is_not_pushed_on_someone_who_has_moved_on() {
+        let (mut app, log) = app();
+        app.navigate(BACKUP);
+        loaded(&mut app, BACKUP);
+        page(&mut app, json!({"cmd": "connect", "provider": "OneDrive"}));
+        let seq = app.sign_in_seq;
+        app.navigate("https://example.com/");
+        app.on_done(Done::SignInPage { seq, url: MS.into() });
+        assert_eq!(log.loads.borrow().last().unwrap(), "https://example.com/");
+    }
+
+    #[test]
+    fn a_result_for_another_tab_does_not_take_over_the_one_in_front() {
+        let (mut app, log, seq) = signing_in(false);
+        app.on_bar("newTab", &json!({}));
+        let loads = log.loads.borrow().len();
+        app.on_done(Done::SignInFailed { seq, error: "server_error".into() });
+        assert_eq!(log.loads.borrow().len(), loads);
+        // and that tab does not go on showing Microsoft's page
+        assert!(app.sign_in_page.is_none());
+        app.on_bar("closeTab", &json!({"id": app.tabs.active_id()}));
+        assert_eq!(log.loads.borrow().last().unwrap(), BACKUP);
     }
 
     #[test]

@@ -192,6 +192,7 @@
     play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
     trash: '<svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>',
     groups: '<svg viewBox="0 0 24 24"><path d="M13 13v8h8v-8h-8zM3 21h8v-8H3v8zM3 3v8h8V3H3zm13.66-1.31L11 7.34 16.66 13l5.66-5.66-5.66-5.65z"/></svg>',
+    house: '<svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>',
     home: '<svg viewBox="0 0 24 24"><path d="M18 1.01 8 1c-1.1 0-2 .9-2 2v3h2V5h10v14H8v-1H6v3c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM10 15h2V8H5v2h3.59L3 15.59 4.41 17 10 11.41z"/></svg>',
     check: '<svg viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>',
     incognito: '<svg viewBox="0 0 24 24" fill-rule="evenodd"><path d="M8,3h8l2,6h4v2H2V9h4z M3.9,17a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z M5.7,17a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z M12.9,17a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z M14.7,17a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z M11.1,16h1.8v1.6h-1.8z"/></svg>',
@@ -319,6 +320,7 @@
       bar.append(iconBtn(ICON.up, 'Previous match', () => findStep(-1)), iconBtn(ICON.down, 'Next match', () => findStep(1)));
     } else {
       const pill = el('button', { class: 'pill', 'aria-label': 'Address bar', on: { click: () => openEditor() } });
+      if (S.home) bar.append(iconBtn(ICON.house, 'Home', () => { panel = ''; send('home'); draw(); }));
       pill.append(el('span', { html: S.priv ? ICON.incognito : insecure ? ICON.warn : secure ? ICON.lock : ICON.search }), addressText());
       bar.append(pill);
       bar.append(iconBtn(ICON.reload, S.loading ? 'Stop' : 'Reload', () => (S.loading ? window.stop() : window.location.reload())));
@@ -1026,6 +1028,7 @@
       for (const x of r) m.append(x);
     };
     section(
+      menuRow(ICON.house, 'Home', () => send('home')),
       menuRow(ICON.plus, 'New tab', () => send('newTab')),
       menuRow(ICON.incognito, 'New Incognito tab', () => send('newPrivateTab')),
       S.priv ? null : groupRow(),
@@ -1112,6 +1115,7 @@
         S.bookmarked = !!m.bookmarked;
         if (typeof m.theme === 'string') S.theme = m.theme;
         S.priv = !!m.private;
+        S.home = !!m.home; // the Home button of the toolbar (Settings, Appearance)
         S.site = typeof m.site === 'string' ? m.site : null;
         S.paused = !!m.paused;
         S.desktop = !!m.desktop;

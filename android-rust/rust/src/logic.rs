@@ -22,10 +22,11 @@ pub trait Host {
 }
 
 /// The messages of the bar. Only these are accepted from a web page, and only with the secret of this run.
-const BAR_CMDS: [&str; 22] = [
+const BAR_CMDS: [&str; 23] = [
     "barInit",
     "editor",
     "go",
+    "home",
     "newTab",
     "newPrivateTab",
     "tab",
@@ -85,6 +86,10 @@ pub struct App<H: Host> {
     auto: autofill::Auto,
     /// Counts the presses of "sign in": an answer to an old one is dropped.
     sign_in_seq: u32,
+    /// Set while the sign-in page is shown in the app itself (not in the phone's web browser).
+    sign_in_page: Option<backup::InPage>,
+    /// A message for the browser's own page, given to it when it has loaded again.
+    after_load: Option<String>,
     /// Where updating the app stands.
     upd: update::Upd,
 }
@@ -138,6 +143,8 @@ impl<H: Host> App<H> {
             ask: None,
             cookies_sent: None,
             auto: autofill::Auto::new(),
+            sign_in_page: None,
+            after_load: None,
             sign_in_seq: 0,
             upd: update::Upd::new(),
         }
@@ -178,6 +185,10 @@ impl<H: Host> App<H> {
             self.awaiting = false;
         }
         let id = self.tabs.active_id();
+        // Back on one of the browser's own pages in the sign-in's tab: the person left the sign-in.
+        if started && rules::is_internal(url) && self.sign_in_page.as_ref().is_some_and(|s| s.tab == id) {
+            self.drop_sign_in();
+        }
         self.shown = url.to_string();
         if rules::loadable(url) || rules::is_internal(url) {
             self.tabs.set_url(id, url);
@@ -261,6 +272,7 @@ impl<H: Host> App<H> {
                     self.navigate(&u);
                 }
             }
+            "home" => self.go_home(),
             "newTab" => {
                 self.remember_scroll(v);
                 self.new_tab();
@@ -378,6 +390,15 @@ impl<H: Host> App<H> {
             let id = self.tabs.active_id();
             self.tabs.set_scroll(id, y as u32);
         }
+    }
+
+    /// Home: the address chosen under Settings, Appearance, or else the start page of this kind of tab.
+    fn go_home(&mut self) {
+        let st = &self.state.settings;
+        let chosen = rules::resolve(&st.home_url, &st.engine, st.https_only);
+        let start = rules::internal(if self.tabs.active().private { "private" } else { "newtab" });
+        let url = chosen.filter(|u| rules::route(u) != "newtab").unwrap_or(start);
+        self.navigate(&url);
     }
 
     fn new_tab(&mut self) {
@@ -556,6 +577,10 @@ impl<H: Host> App<H> {
             return;
         }
         let id = self.tabs.active_id();
+        // another address was asked for in the sign-in's tab: the person left it
+        if self.sign_in_page.as_ref().is_some_and(|s| s.tab == id) {
+            self.drop_sign_in();
+        }
         self.tabs.set_url(id, url);
         self.begin_load(url);
     }
@@ -580,6 +605,10 @@ impl<H: Host> App<H> {
 
     fn record_history(&mut self, url: &str) {
         if !web(url) {
+            return;
+        }
+        // the steps of a sign-in are not places to go back to (and their addresses carry one-time codes)
+        if self.sign_in_page.as_ref().is_some_and(|s| s.tab == self.tabs.active_id()) {
             return;
         }
         let tab = self.tabs.active();
@@ -634,7 +663,7 @@ impl<H: Host> App<H> {
         let site_json = site.as_deref().map(rules::json_string).unwrap_or_else(|| "null".to_string());
         let msg = format!(
             "{{\"type\":\"bar\",\"url\":{},\"display\":{},\"title\":{},\"loading\":{},\"bookmarked\":{},\"theme\":{},\
-             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"tabs\":{}}}",
+             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"home\":{},\"tabs\":{}}}",
             rules::json_string(&t.url),
             rules::json_string(&rules::display(&t.url)),
             rules::json_string(&t.title),
@@ -648,6 +677,7 @@ impl<H: Host> App<H> {
             t.private,
             t.desktop && web(&t.url),
             rules::original_of(&t.url).is_some(),
+            self.state.settings.show_home,
             self.tabs.json()
         );
         self.send_bar(&msg);
@@ -723,7 +753,12 @@ impl<H: Host> App<H> {
     fn on_page(&mut self, cmd: &str, v: &Value) {
         match cmd {
             "" => {}
-            "getState" => self.push_state(),
+            "getState" => {
+                self.push_state();
+                if let Some(msg) = self.after_load.take() {
+                    self.to_page(&msg);
+                }
+            }
             "focusBar" => self.push_editor(true),
             "search" | "openUrl" => {
                 let text = str_of(v, "text");
@@ -995,6 +1030,29 @@ pub(super) mod tests {
         assert_eq!(log.loads.borrow().len(), n + 1);
         app.on_ipc(WEB, &bar("go", ",\"text\":\"about:settings\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/settings");
+    }
+
+    #[test]
+    fn home_goes_to_the_chosen_page_or_the_start_page() {
+        let (mut app, log) = app();
+        let press = |app: &mut App<Log>| {
+            app.on_ipc(WEB, &bar("home", ""));
+            log.loads.borrow().last().unwrap().clone()
+        };
+        app.navigate(WEB);
+        assert_eq!(press(&mut app), rules::internal("newtab"));
+        app.state.settings.home_url = "example.org".into();
+        assert_eq!(press(&mut app), "https://example.org");
+        app.state.settings.home_url = "about:newtab".into();
+        app.on_ipc(WEB, &bar("newPrivateTab", ""));
+        app.navigate(WEB);
+        assert_eq!(press(&mut app), rules::internal("private"));
+        // the bar is told whether to draw the button, and a web page cannot press it without the secret
+        assert!(log.evals.borrow().iter().any(|e| e.contains("\\\"home\\\":true") || e.contains("\"home\":true")));
+        app.navigate(WEB);
+        let loads = log.loads.borrow().len();
+        app.on_ipc(WEB, r#"{"cmd":"home"}"#);
+        assert_eq!(log.loads.borrow().len(), loads);
     }
 
     #[test]
