@@ -22,9 +22,10 @@ pub trait Host {
 }
 
 /// The messages of the bar. Only these are accepted from a web page, and only with the secret of this run.
-const BAR_CMDS: [&str; 23] = [
+const BAR_CMDS: [&str; 24] = [
     "barInit",
     "editor",
+    "typed",
     "go",
     "home",
     "newTab",
@@ -57,7 +58,7 @@ const AUTH_HOSTS: [&str; 4] =
     ["login.microsoftonline.com", "login.live.com", "account.live.com", "login.microsoft.com"];
 
 /// Settings that this version does not do anything with yet. They are not saved, and the pages show them switched off.
-const NOT_YET: [&str; 4] = ["use_translate", "ask_download_location", "show_downloads_done", "suggest_search"];
+const NOT_YET: [&str; 3] = ["use_translate", "ask_download_location", "show_downloads_done"];
 
 const NOT_YET_MSG: &str = "That is not in the Rust version of RM Browser yet.";
 
@@ -86,6 +87,8 @@ pub struct App<H: Host> {
     auto: autofill::Auto,
     /// Counts the presses of "sign in": an answer to an old one is dropped.
     sign_in_seq: u32,
+    /// Counts what is typed into the address bar, so that a late answer is not shown.
+    suggest_seq: u32,
     /// Set while the sign-in page is shown in the app itself (not in the phone's web browser).
     sign_in_page: Option<backup::InPage>,
     /// A message for the browser's own page, given to it when it has loaded again.
@@ -97,6 +100,7 @@ pub struct App<H: Host> {
 pub mod autofill;
 pub mod backup;
 mod device;
+mod search;
 mod update;
 
 /// A web address (the browser's own pages are http://app.localhost, so `loadable` alone would take them for one).
@@ -144,6 +148,7 @@ impl<H: Host> App<H> {
             cookies_sent: None,
             auto: autofill::Auto::new(),
             sign_in_page: None,
+            suggest_seq: 0,
             after_load: None,
             sign_in_seq: 0,
             upd: update::Upd::new(),
@@ -260,6 +265,7 @@ impl<H: Host> App<H> {
                 }
             }
             "editor" => self.push_editor(false),
+            "typed" => self.typed(&str_of(v, "text")),
             "go" => {
                 let text = str_of(v, "text");
                 let engine = self.state.settings.engine.clone();
@@ -724,7 +730,6 @@ impl<H: Host> App<H> {
         {
             let s = &mut st.settings;
             s.use_translate = false;
-            s.suggest_search = false;
         }
         let base = serde_json::to_string(&st).unwrap_or_else(|_| "{}".to_string());
         let head = base.trim_end().strip_suffix('}').unwrap_or("{").to_string();
@@ -874,6 +879,7 @@ impl<H: Host> App<H> {
                 "dark_pages" => st.dark_pages = flag,
                 "page_zoom" => st.page_zoom = text.trim().parse::<u32>().unwrap_or(100).clamp(25, 300),
                 "show_home" => st.show_home = flag,
+                "suggest_search" => st.suggest_search = flag,
                 "home_url" => st.home_url = text.trim().to_string(),
                 "show_sync_button" => st.show_sync_button = flag,
                 "show_tab_search" => st.show_tab_search = flag,
@@ -1193,16 +1199,17 @@ pub(super) mod tests {
         ));
         assert!(e.contains("\"os\":\"android\""));
         assert!(e.contains("\"pw\":{\"addresses\":[],\"err\":null,\"logins\":[],\"never\":[],\"ready\":true}"), "{e}");
-        assert!(e.contains("\"enabled\":false"));
+        // GitHub's build has auto update switched on (RM_UPDATE_REPO), a build made by hand does not
+        assert!(e.contains(&format!("\"enabled\":{}", crate::update::repo().is_some())));
         // what is not done is shown as off, even though the saved settings say on
         app.state.settings.use_translate = true;
         let shown = app.state_json();
         assert!(shown.ends_with("}}"));
         assert!(shown.contains("use_translate\":false") || shown.contains("use_translate: false"));
-        // the list of search suggestions is not in this app yet either, whatever the saved setting says
+        // the switch for search suggestions is shown as it is
         app.state.settings.suggest_search = true;
         let shown = app.state_json();
-        assert!(shown.contains("suggest_search\":false") || shown.contains("suggest_search: false"));
+        assert!(shown.contains("suggest_search\":true") || shown.contains("suggest_search: true"));
         // what is done is shown as it is
         app.state.settings.block_ads = false;
         let shown = app.state_json();
@@ -1229,21 +1236,15 @@ pub(super) mod tests {
         app.on_ipc(WEB, &bar("go", ",\"text\":\"cats\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "https://www.bing.com/search?q=cats");
         // not done yet: not saved, and the person is told
-        for key in [
-            "use_translate",
-            "offer_save_passwords",
-            "autofill_passwords",
-            "cookies_3p",
-            "show_downloads_done",
-            "suggest_search",
-        ] {
+        for key in ["use_translate", "offer_save_passwords", "autofill_passwords", "cookies_3p", "show_downloads_done"]
+        {
             let before = app.state.settings.use_translate;
             app.on_ipc(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{key}\",\"value\":false}}"));
             assert_eq!(app.state.settings.use_translate, before, "{key}");
         }
         app.state.settings.suggest_search = true;
         app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"suggest_search\",\"value\":false}");
-        assert!(app.state.settings.suggest_search, "the suggestions switch is not saved by the Rust phone app yet");
+        assert!(!app.state.settings.suggest_search);
         app.state.settings.use_translate = true;
         app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"use_translate\",\"value\":false}");
         assert!(app.state.settings.use_translate);

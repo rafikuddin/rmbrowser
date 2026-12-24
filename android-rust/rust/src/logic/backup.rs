@@ -10,6 +10,12 @@ use serde_json::{json, Value};
 
 /// What a job tells the browser.
 pub enum Done {
+    /// The search engine's suggestions for what was in the address bar (`seq` says after which keystroke).
+    Suggest {
+        seq: u32,
+        typed: String,
+        list: Vec<String>,
+    },
     /// The sign-in page to show (`seq` says which press of the button it belongs to).
     SignInPage {
         seq: u32,
@@ -228,6 +234,10 @@ impl<H: Host> App<H> {
     /// A job has something to say.
     pub fn on_done(&mut self, done: Done) {
         match done {
+            Done::Suggest { seq, typed, list } => {
+                self.on_suggest(seq, &typed, &list);
+                return;
+            }
             Done::SignInPage { seq, url } => {
                 if seq == self.sign_in_seq && url.starts_with("https://login.microsoftonline.com/") {
                     match self.sign_in_page.clone() {

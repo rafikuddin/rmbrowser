@@ -58,6 +58,7 @@
     tabs: { active: 0, tabs: [], groups: [] },
     recents: [],
     pages: [],
+    sug: { q: '', list: [] }, // the search engine's suggestions, and what they were asked for
     priv: false, // the tab in front is a private tab
     site: null, // the site the add-ons can be paused on (a web page), else null
     paused: false,
@@ -280,6 +281,7 @@
       input.addEventListener('input', () => {
         editorText = input.value;
         drawEditorList();
+        askSuggestions();
       });
       input.addEventListener('keydown', e => {
         if (e.key === 'Enter') {
@@ -291,7 +293,7 @@
       });
       editorInput = input;
       bar.append(el('div', { class: 'pill' }, el('span', { html: ICON.search }), input));
-      if (editorText) bar.append(iconBtn(ICON.close, 'Clear', () => { editorText = ''; input.value = ''; drawEditorList(); input.focus(); }));
+      if (editorText) bar.append(iconBtn(ICON.close, 'Clear', () => { editorText = ''; input.value = ''; drawEditorList(); askSuggestions(); input.focus(); }));
     } else if (F.on) {
       bar.append(iconBtn(ICON.close, 'Close find in page', () => findClose()));
       const input = el('input', {
@@ -376,7 +378,7 @@
     if (fillText !== undefined) {
       r.append(el('button', {
         class: 'ib', 'aria-label': 'Put ' + fillText + ' in the address bar', html: ICON.arrow,
-        on: { click: e => { e.stopPropagation(); editorText = fillText; draw(); } },
+        on: { click: e => { e.stopPropagation(); editorText = fillText; draw(); askSuggestions(); } },
       }));
     }
     return r;
@@ -402,6 +404,27 @@
     return scored.slice(0, 4).map(x => x.p);
   };
 
+  /** Tells the app what is in the address bar, once the typing pauses. The app decides whether anything is asked. */
+  let askTimer = 0;
+  const askSuggestions = () => {
+    clearTimeout(askTimer);
+    askTimer = setTimeout(() => { if (panel === 'editor') send('typed', { text: editorText }); }, 150);
+  };
+
+  /** The suggestions that still belong to what is typed: while an answer is on its way, the last one is narrowed down. */
+  const suggestionsFor = q => {
+    const now = q.toLowerCase();
+    const asked = S.sug.q.toLowerCase();
+    if (S.priv || !asked || !now.startsWith(asked)) return [];
+    const seen = new Set([now]);
+    return S.sug.list.filter(s => {
+      const l = s.toLowerCase();
+      if (seen.has(l) || (asked !== now && !l.startsWith(now))) return false;
+      seen.add(l);
+      return true;
+    }).slice(0, 6);
+  };
+
   function drawEditorList() {
     if (!editorList) return;
     editorList.textContent = '';
@@ -420,6 +443,9 @@
     for (const p of sitesFor(q)) {
       editorList.append(rowButton(p.b ? ICON.star : ICON.globe, p.t || shorten(p.u), shorten(p.u), () => go(p.u), shorten(p.u)));
     }
+    for (const s of suggestionsFor(q)) {
+      editorList.append(rowButton(ICON.search, s, '', () => go(s, true), s));
+    }
   }
 
   const looksLikeSite = q => /^[a-z][a-z0-9+.-]*:/i.test(q) || (!/\s/.test(q) && q.includes('.') && !q.endsWith('.'));
@@ -434,6 +460,7 @@
 
   function openEditor() {
     panel = 'editor';
+    S.sug = { q: '', list: [] };
     editorText = S.display && !/^about:/i.test(S.display) ? S.display : '';
     send('editor');
     draw();
@@ -1145,6 +1172,14 @@
           : [];
         if (m.open && panel !== 'editor') openEditor();
         else drawEditorList();
+        break;
+      }
+      case 'suggest': {
+        S.sug = {
+          q: typeof m.q === 'string' ? m.q : '',
+          list: Array.isArray(m.list) ? m.list.filter(x => typeof x === 'string' && x).slice(0, 8) : [],
+        };
+        if (panel === 'editor') drawEditorList();
         break;
       }
       case 'langs': {

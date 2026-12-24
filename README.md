@@ -106,8 +106,12 @@ and the switches for these show as off):
 - the page is loaded again when you switch tabs, so form text is lost (the scroll position is remembered and put back once the
   page has loaded, retrying for about three seconds or until you touch the page); tab pictures in the tab list. A switch
   without a reload cannot be done with one web view at all (private tabs are half-done, see below);
-- address suggestions from the search engine (it has recent searches and your own history and bookmarks only); links that
-  open a new window; Add to Home screen.
+- links that open a new window; Add to Home screen.
+
+**Search suggestions on the phone (new).** When the typing in the address bar pauses, the words are sent to the search
+engine chosen in Settings, and up to six of its suggestions are listed under your own sites. Nothing is sent from private
+tabs, for web addresses, or with **Show search suggestions** (Settings, Search engine) off. It is on by default, as on the
+computers. It has not been tried on a phone.
 
 **Phone features added next (new).** wry does not offer these Android calls, so a thin layer of Java does them (`app/src/main/java/.../Bridge.java` and
 `Sites.java`) and Rust decides what happens (`logic/device.rs`). Web pages cannot talk to that layer.

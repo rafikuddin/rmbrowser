@@ -340,11 +340,15 @@ mod tests {
     #[test]
     fn a_build_made_by_hand_has_no_updates_and_a_web_page_cannot_ask_for_one() {
         let (mut app, log) = app();
-        // the tests are built without RM_UPDATE_REPO
-        app.on_android(r#"{"ev":"resume"}"#);
-        app.on_ipc(ABOUT, r#"{"cmd":"checkUpdate"}"#);
-        assert_eq!(status(&app)["status"], "off");
+        app.on_ipc("https://example.com/", r#"{"cmd":"checkUpdate"}"#);
         app.on_ipc("https://example.com/", r#"{"cmd":"installUpdate"}"#);
         assert!(log.jobs.borrow().is_empty() && !asked(&log, "install"));
+        // The rest is about a build made by hand. GitHub's build sets RM_UPDATE_REPO, for the tests too.
+        if update::repo().is_none() {
+            app.on_android(r#"{"ev":"resume"}"#);
+            app.on_ipc(ABOUT, r#"{"cmd":"checkUpdate"}"#);
+            assert_eq!(status(&app)["status"], "off");
+            assert!(log.jobs.borrow().is_empty());
+        }
     }
 }

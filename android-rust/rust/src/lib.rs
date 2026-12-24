@@ -9,7 +9,7 @@
 //! * `logic`: what happens when a page or the bar sends a message (no Android in it: it is tested on a computer)
 //! * `app`: the window, the web view and the event loop (Android only)
 //!
-//! `state`, `translate`, `passwords`, `vault`, `oauth`, `cloud`, `update` and `textutil` are the files of the desktop program, used as they are.
+//! `state`, `translate`, `passwords`, `vault`, `oauth`, `cloud`, `update`, `suggest` and `textutil` are the files of the desktop program, used as they are.
 
 #![allow(dead_code)]
 
@@ -24,6 +24,9 @@ mod oauth;
 mod passwords;
 #[path = "../../../src/state.rs"]
 mod state;
+// the list of search suggestions under the address bar: what may be asked, and how the answers are read
+#[path = "../../../src/suggest.rs"]
+mod suggest;
 #[path = "../../../src/textutil.rs"]
 mod textutil;
 mod token_store;
