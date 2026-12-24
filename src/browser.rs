@@ -33,6 +33,7 @@ use wry::{
 const CHROME_HTML: &str = include_str!("../ui/chrome.html");
 const MENU_HTML: &str = include_str!("../ui/menu.html");
 const TABSEARCH_HTML: &str = include_str!("../ui/tabsearch.html");
+const BUBBLE_HTML: &str = include_str!("../ui/bubble.html");
 const PAGES_HTML: &str = include_str!("../ui/pages.html");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
 /// The built-in add-ons (ad blocker and the others) run inside every web page. See ui/addons.js.
@@ -65,6 +66,14 @@ const PAGE_JS: &str = r#"window.addEventListener('pointerdown',function(){try{wi
 const TAB_H: f64 = 40.0;
 const BAR_H: f64 = 48.0;
 const BM_H: f64 = 32.0;
+/// Entries in the panel under the download button, at most.
+const BUBBLE_DOWNLOADS: usize = 6;
+/// A web view that never says the page has finished must not leave Stop and the spinner there for good.
+const LOADING_LIMIT: Duration = Duration::from_secs(60);
+
+fn is_loading(since: Option<Instant>) -> bool {
+    since.map(|t| t.elapsed() < LOADING_LIMIT).unwrap_or(false)
+}
 const MENU_W: f64 = 300.0;
 const MENU_H: f64 = 650.0;
 const TABS_W: f64 = 380.0;
@@ -87,6 +96,10 @@ enum MenuKind {
     Translate,
     /// The list of suggestions under the address bar while something is typed in it.
     Omni,
+    /// The recent downloads, under the toolbar's download button.
+    Downloads,
+    /// The add-ons with their switches, under the puzzle button.
+    Addons,
 }
 
 /// A login the person typed on a page, waiting for the answer to "save this password?".
@@ -364,6 +377,7 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/chrome" => ("text/html; charset=utf-8", CHROME_HTML.as_bytes()),
         "/menu" => ("text/html; charset=utf-8", MENU_HTML.as_bytes()),
         "/tabsearch" => ("text/html; charset=utf-8", TABSEARCH_HTML.as_bytes()),
+        "/bubble" => ("text/html; charset=utf-8", BUBBLE_HTML.as_bytes()),
         "/pwpopup" => ("text/html; charset=utf-8", PWPOPUP_HTML.as_bytes()),
         "/omnibox" => ("text/html; charset=utf-8", OMNIBOX_HTML.as_bytes()),
         "/logo.png" => ("image/png", LOGO_PNG),
@@ -416,6 +430,8 @@ struct Tab {
     blocked: u32,
     /// The language of the page and whether it is translated (see translate::TabTr).
     tr: translate::TabTr,
+    /// Since when a page has been on its way: the toolbar shows Stop and the tab a spinner (see is_loading).
+    loading: Option<Instant>,
 }
 
 // Fields drop in this order: web views first, then the window they live in.
@@ -425,6 +441,12 @@ pub struct Browser {
     /// Only exists while the menu (or the tab search list) is open (see open_popup).
     menu: Option<WebView>,
     menu_kind: MenuKind,
+    /// Downloads started since the browser was opened: the toolbar's button shows once there is one.
+    dl_seq: u32,
+    /// A download ended and its list has not been looked at yet.
+    dl_unseen: bool,
+    /// An add-on switch was changed in the open panel: the page is made again when the panel has closed.
+    addons_dirty: bool,
     omni: Omni,
     /// Tabs, most recently used first.
     recent: Vec<u32>,
@@ -525,6 +547,9 @@ impl Browser {
             chrome,
             menu: None,
             menu_kind: MenuKind::Main,
+            dl_seq: 0,
+            dl_unseen: false,
+            addons_dirty: false,
             omni: Omni::default(),
             recent: vec![],
             window,
@@ -664,6 +689,17 @@ impl Browser {
                 rect(w - mw - 8.0, top, mw, mh)
             }
             MenuKind::Tabs => rect(8.0, TAB_H, TABS_W.min(w - 16.0), TABS_H.min(h - TAB_H - 8.0)),
+            MenuKind::Downloads | MenuKind::Addons => {
+                let top = if self.state.settings.vertical_tabs { BAR_H } else { TAB_H + BAR_H };
+                let mw = 340.0_f64.min(w - 16.0);
+                // the heading and the last line, and a row for each entry
+                let rows = if self.menu_kind == MenuKind::Addons {
+                    5 + self.site_of_active().is_some() as usize
+                } else {
+                    self.state.downloads.len().clamp(1, BUBBLE_DOWNLOADS)
+                };
+                rect(w - mw - 8.0, top, mw, (92.0 + rows as f64 * 52.0).min(h - top - 8.0))
+            }
             MenuKind::Fill => {
                 let (x, y, bw, bh) = self.fill_box;
                 rect(x, y, bw.min(w - 16.0), bh.min((h - y - 8.0).max(60.0)))
@@ -694,7 +730,8 @@ impl Browser {
                     json!({
                         "id": t.id, "title": t.title, "url": display(&t.url),
                         "private": t.private, "active": t.id == self.active,
-                        "tr": t.tr.button()
+                        "tr": t.tr.button(),
+                        "loading": is_loading(t.loading)
                     })
                 })
                 .collect(),
@@ -736,6 +773,9 @@ impl Browser {
             }
             MenuKind::Tabs => {
                 (format!("{}#theme={}", internal("tabsearch"), theme), format!("window.__TABS={};", self.tabs_json()))
+            }
+            MenuKind::Downloads | MenuKind::Addons => {
+                (format!("{}#theme={}", internal("bubble"), theme), format!("window.__B={};", self.bubble_json(kind)))
             }
             // These are opened by open_pw_popup.
             MenuKind::Fill | MenuKind::SavePw | MenuKind::Translate | MenuKind::Omni => return,
@@ -805,6 +845,7 @@ impl Browser {
             baked,
             blocked: 0,
             tr: translate::TabTr::default(),
+            loading: None,
         });
         self.select(id);
         id
@@ -828,6 +869,7 @@ impl Browser {
             baked,
             blocked: 0,
             tr: translate::TabTr::default(),
+            loading: None,
         });
         // layout() hides every tab that is not the active one.
         self.layout();
@@ -935,8 +977,10 @@ impl Browser {
                 .with_document_title_changed_handler(move |t| {
                     let _ = p_title.send_event(UserEvent::Title(id, t));
                 })
-                .with_on_page_load_handler(move |_event: PageLoadEvent, u: String| {
+                .with_on_page_load_handler(move |event: PageLoadEvent, u: String| {
                     *shown.lock().unwrap_or_else(|e| e.into_inner()) = u.clone();
+                    let started = matches!(event, PageLoadEvent::Started);
+                    let _ = p_url.send_event(UserEvent::Loading(id, started && !is_internal(&u)));
                     let _ = p_url.send_event(UserEvent::Url(id, u));
                 })
                 // target=_blank links and window.open open a new tab.
@@ -977,6 +1021,15 @@ impl Browser {
                 .with_download_completed_handler(move |_u: String, p: Option<PathBuf>, ok: bool| {
                     let _ = p_done.send_event(UserEvent::DownloadDone(p.map(|p| p.to_string_lossy().to_string()), ok));
                 });
+        // Windows says "started" only once the answer arrives; this says it as soon as the address is asked for.
+        #[cfg(windows)]
+        let builder = {
+            let p_nav = self.proxy.clone();
+            builder.with_navigation_handler(move |u: String| {
+                let _ = p_nav.send_event(UserEvent::Loading(id, !is_internal(&u)));
+                true
+            })
+        };
         let view = attach(builder, &self.window, &self.surface);
         permissions::after_build(&view, self.site_rules.clone(), private, self.proxy.clone());
         if (zoom - 1.0).abs() > 0.001 {
@@ -1173,7 +1226,10 @@ impl Browser {
     fn navigate(&mut self, text: &str) {
         if let Some(url) = self.resolve(text) {
             let id = self.active;
+            // not every system says "started" before the answer comes, so the address bar says it itself
+            let web = !is_internal(&url);
             self.load_in(id, url);
+            self.set_loading(id, web);
             self.push_chrome();
         }
     }
@@ -1206,6 +1262,12 @@ impl Browser {
             "engine": st.engine,
             "theme": st.theme,
             "update": matches!(self.update, Status::Ready { .. }),
+            "dl": {
+                "seq": self.dl_seq,
+                "busy": self.dl_seq > 0 && self.state.downloads.iter().any(|d| d.status == "downloading"),
+                "unseen": self.dl_unseen,
+            },
+            "blocked": active.map(|t| t.blocked).unwrap_or(0),
         });
         let _ = self.chrome.evaluate_script(&format!("window.__state({v})"));
     }
@@ -1308,6 +1370,7 @@ impl Browser {
                 self.state.save();
                 self.push_all_pages();
             }
+            UserEvent::Loading(id, on) => self.set_loading(id, on),
             UserEvent::Url(id, url) => {
                 let mut record = None;
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
@@ -1374,6 +1437,13 @@ impl Browser {
                 self.state.downloads.truncate(500);
                 self.state.save();
                 self.push_all_pages();
+                // a link that turns out to be a file leaves the page where it was: nothing is loading any more
+                let id = self.active;
+                self.set_loading(id, false);
+                self.dl_seq += 1;
+                self.dl_unseen = false;
+                self.push_chrome();
+                self.refresh_bubble();
             }
             UserEvent::DownloadDone(path, ok) => {
                 // Which entry ended? The one with this file's name and folder, else the oldest one still running.
@@ -1396,6 +1466,9 @@ impl Browser {
                     self.new_background_tab(internal("downloads"));
                 }
                 self.push_all_pages();
+                self.dl_unseen = !(self.menu.is_some() && self.menu_kind == MenuKind::Downloads);
+                self.push_chrome();
+                self.refresh_bubble();
             }
             UserEvent::CloseMenu => self.dismiss_menu(),
             UserEvent::Suggest(seq, typed, list) => self.on_suggest(seq, &typed, list),
@@ -1408,10 +1481,23 @@ impl Browser {
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                     t.blocked = n;
                 }
+                if id == self.active {
+                    self.run_chrome(&format!("window.__blocked&&window.__blocked({n})"));
+                }
             }
             UserEvent::Cloud(m) => self.on_cloud(m),
             UserEvent::Update(m) => self.on_update(m),
             UserEvent::Tick => self.on_tick(),
+        }
+        // add-on switches were changed and their panel has closed: the page in front is made again with them
+        if self.addons_dirty && !(self.menu.is_some() && self.menu_kind == MenuKind::Addons) {
+            self.addons_dirty = false;
+            let id = self.active;
+            if self.stale(id) && self.active_tab().map(|t| !is_internal(&t.url)).unwrap_or(false) {
+                self.rebuild_tab(id, None);
+                self.layout();
+                self.push_chrome();
+            }
         }
     }
 
@@ -1688,6 +1774,17 @@ impl Browser {
             "back" => self.run_js("history.back()"),
             "forward" => self.run_js("history.forward()"),
             "reload" => self.run_js("location.reload()"),
+            "stop" => {
+                self.run_js("window.stop()");
+                let id = self.active;
+                self.set_loading(id, false);
+            }
+            "downloads" => {
+                self.dl_unseen = false;
+                self.toggle_popup(MenuKind::Downloads);
+                self.push_chrome();
+            }
+            "addons" => self.toggle_popup(MenuKind::Addons),
             "star" => self.toggle_star(),
             "translate" => {
                 // The press that came just before this click already closed the box; do not open it again.
@@ -1808,6 +1905,52 @@ impl Browser {
     fn on_menu(&mut self, v: &Value) {
         match v["cmd"].as_str().unwrap_or("") {
             "closeMenu" => self.dismiss_menu(),
+            "dlOpen" => self.bubble_open(v),
+            "dlShow" => {
+                if let Some(d) = self.find_download(v).map(|i| self.state.downloads[i].clone()) {
+                    match files::file_path(&d.folder, &d.name).filter(|p| !d.removed && p.exists()) {
+                        Some(path) => {
+                            if !files::reveal(&path) {
+                                if let Some(dir) = path.parent() {
+                                    let _ = open::that(dir);
+                                }
+                            }
+                            self.menu = None;
+                        }
+                        None => self.download_gone(v),
+                    }
+                }
+            }
+            "dlAll" => {
+                self.menu = None;
+                self.open_internal("downloads");
+            }
+            "addonSet" => {
+                let on = v["value"].as_bool() == Some(true);
+                let st = &mut self.state.settings;
+                match v["key"].as_str().unwrap_or("") {
+                    "block_ads" => st.block_ads = on,
+                    "block_trackers" => st.block_trackers = on,
+                    "block_popups" => st.block_popups = on,
+                    "hide_cookie_popups" => st.hide_cookie_popups = on,
+                    "dark_pages" => st.dark_pages = on,
+                    _ => return,
+                }
+                self.addons_gen += 1;
+                self.addons_dirty = true;
+                self.state.save();
+                self.push_all_pages();
+            }
+            "addonSite" => {
+                // the page is made again, which would cover the panel: it closes first
+                self.menu = None;
+                self.addons_dirty = false;
+                self.toggle_site_addons();
+            }
+            "addonManage" => {
+                self.menu = None;
+                self.open_internal("settings#extensions");
+            }
             "omniReady" => self.omni_push(),
             "omniPick" => {
                 let n = v["n"].as_u64().unwrap_or(u64::MAX) as usize;
@@ -1900,6 +2043,83 @@ impl Browser {
                 }
             }
             _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------ the downloads and add-ons panels
+
+    fn set_loading(&mut self, id: u32, on: bool) {
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            if t.loading.is_some() != on {
+                t.loading = on.then(Instant::now);
+                self.push_chrome();
+            }
+        }
+    }
+
+    fn bubble_json(&self, kind: MenuKind) -> Value {
+        if kind == MenuKind::Addons {
+            let s = &self.state.settings;
+            let site = self.site_of_active();
+            let paused = site.as_deref().map(|h| self.paused_at(h).is_some()).unwrap_or(false);
+            return json!({
+                "kind": "addons",
+                "on": {
+                    "block_ads": s.block_ads, "block_trackers": s.block_trackers, "block_popups": s.block_popups,
+                    "hide_cookie_popups": s.hide_cookie_popups, "dark_pages": s.dark_pages,
+                },
+                "site": site, "paused": paused,
+                "blocked": self.active_tab().map(|t| t.blocked).unwrap_or(0),
+            });
+        }
+        let items: Vec<Value> = self
+            .state
+            .downloads
+            .iter()
+            .take(BUBBLE_DOWNLOADS)
+            .map(|d| {
+                json!({
+                    "name": d.name, "folder": d.folder, "time": d.time, "status": d.status, "removed": d.removed,
+                    "risky": files::can_run(&d.name),
+                })
+            })
+            .collect();
+        json!({ "kind": "downloads", "items": items })
+    }
+
+    fn refresh_bubble(&self) {
+        if self.menu_kind == MenuKind::Downloads {
+            if let Some(m) = &self.menu {
+                let _ = m.set_bounds(self.menu_rect());
+                let _ = m.evaluate_script(&format!("window.__set&&window.__set({})", self.bubble_json(self.menu_kind)));
+            }
+        }
+    }
+
+    /// "Open" in the downloads panel. A file that could run a program was asked about there first.
+    fn bubble_open(&mut self, v: &Value) {
+        let Some(i) = self.find_download(v) else { return };
+        let d = self.state.downloads[i].clone();
+        if d.status == "downloading" || d.status == "failed" || (files::can_run(&d.name) && v["run"] != true) {
+            return;
+        }
+        match files::file_path(&d.folder, &d.name).filter(|p| !d.removed && p.is_file()) {
+            Some(path) => {
+                if open::that_detached(&path).is_ok() {
+                    self.menu = None;
+                }
+            }
+            None => self.download_gone(v),
+        }
+    }
+
+    /// The file is not where it was saved any more: the lists say so.
+    fn download_gone(&mut self, v: &Value) {
+        if let Some(i) = self.find_download(v) {
+            self.state.downloads[i].removed = true;
+            self.state.save();
+            self.push_all_pages();
+            self.refresh_bubble();
         }
     }
 

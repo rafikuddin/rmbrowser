@@ -37,6 +37,8 @@ pub enum UserEvent {
         msg: String,
     },
     Url(u32, String),
+    /// A tab started (true) or finished loading a page.
+    Loading(u32, bool),
     Title(u32, String),
     OpenTab(String),
     /// The sign-in page of the backup account: opens in a tab that closes itself when the sign-in is over.

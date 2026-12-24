@@ -514,6 +514,21 @@ picked and puts text in the box (`on_omni`, `omni_move`, `omni_escape`, `on_sugg
   `browser.rs` compiled and run against stand-ins for wry, tao and serde_json (`omni-harness/run.sh`, 80 checks: typing, completion, arrows, Enter, Esc, clicks, other boxes open, late answers,
   private tabs, switch off, nothing sent for addresses), the toolbar's address field and the list page in Chromium (`omnibox-test.js`), and the Settings page (`pages-test.js`).
 
+## Toolbar buttons (computers)
+
+As in Chrome. The Android bar is not changed.
+
+- **Reload** spins when pressed. While a page is loading it turns into **Stop** (a cross) and the tab shows a spinner. On
+  Linux and macOS the page engine only reports a load once the answer arrives, so a load started by a link shows from then
+  on; one typed in the address bar shows at once. If the engine never reports the end, both stop after a minute.
+- **Downloads** appears after the first download since the browser started. It drops in, shows a turning ring and a moving
+  arrow while a file is coming, then a full ring and a blue dot. Click it for the six latest files (**Open**, **Folder**) and
+  **Show all downloads**. There is no percentage: the web view does not report how much has arrived.
+- **Add-ons** (the puzzle piece) switches the built-in add-ons on and off, pauses them on the current site and opens Settings.
+  The red number is how much was blocked on this page. Changed switches apply when the panel closes (the page reloads).
+- In a narrow window the sync button leaves the bar (it is still in the menu). In a very narrow one with tabs on the side,
+  Home leaves too until the window is wider.
+
 ## Downloads
 
 Settings, Downloads looks like Chrome's:
@@ -730,6 +745,8 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
   Camera, microphone and notifications were not tried on Linux. The Windows code was type-checked but never run, and the
   macOS part was never compiled on a Mac.
 - **Open file** has not been tried on a real computer or phone.
+- **The new toolbar buttons** were run here on Linux on a virtual screen (stop a slow page, one download, a switch in the
+  add-ons panel). The Windows code was type-checked but never run, and nothing was run on macOS.
 
 **Links, default browser, downloads and website permissions on the phone (new):** the Rust decisions are tested on the
 build computer with stand-ins for the phone; the Java was only compiled against hand-written stand-ins for Android's classes.

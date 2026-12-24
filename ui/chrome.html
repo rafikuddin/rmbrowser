@@ -24,6 +24,27 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .x{width:24px;height:24px;flex:none}
 .x:hover,.ib:hover:not(:disabled){background:var(--hover)}
 .lbl{display:none}
+/* Reload turns into Stop while the page loads, and back again, with a quarter turn */
+#reload svg{position:absolute;transition:transform .22s ease,opacity .16s ease}
+#reload .st{opacity:0;transform:rotate(-90deg) scale(.5)}
+#reload.busy .st{opacity:1;transform:none}
+#reload.busy .re{opacity:0;transform:rotate(90deg) scale(.5)}
+#reload.spin .re{animation:spin .5s ease}
+@keyframes spin{to{transform:rotate(360deg)}}
+.f.load{background:transparent!important;border:2px solid var(--line);border-top-color:var(--accent);font-size:0;animation:spin .7s linear infinite}
+/* Downloads: a ring turns while something is coming in, the arrow drops when it starts, a dot says "new" at the end */
+#dl svg{position:absolute}
+#dl .ring{width:32px;height:32px;stroke-width:2.500;stroke:var(--accent);opacity:0;stroke-dasharray:94.200;stroke-dashoffset:70}
+#dl.busy .ring{opacity:1;animation:spin .9s linear infinite}
+#dl.busy .ar{color:var(--accent);width:14px;height:14px;animation:drop .9s ease-in infinite}
+#dl.pop{animation:pop .45s ease}
+#dl.fin .ring{animation:full .8s ease forwards}
+#dl.new::after{content:"";position:absolute;top:4px;right:4px;width:9px;height:9px;border-radius:50%;background:#1a73e8;border:2px solid var(--surface)}
+@keyframes drop{0%{transform:translateY(-4px);opacity:0}35%{opacity:1}100%{transform:translateY(3px);opacity:0}}
+@keyframes pop{0%{transform:scale(.3)}60%{transform:scale(1.25)}100%{transform:scale(1)}}
+@keyframes full{0%{opacity:1;stroke-dashoffset:70}60%{opacity:1;stroke-dashoffset:0}100%{opacity:0;stroke-dashoffset:0}}
+.n{position:absolute;right:0;bottom:2px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:#5f6368;color:#fff;font-size:10px;font-weight:700;line-height:15px;text-align:center}
+@media (prefers-reduced-motion:reduce){#reload svg{transition:none}#reload.spin .re,.f.load,#dl.pop,#dl.busy .ar,#dl.busy .ring,#dl.fin .ring{animation:none}}
 .top{flex:none}
 .bar{display:flex;align-items:center;gap:4px;height:48px;padding:0 8px;background:var(--surface)}
 .ib{width:36px;height:36px;flex:none;position:relative}
@@ -71,6 +92,24 @@ body.mx .tabs .caps{margin-top:-6px}
 body.mx .tabs .caps .cap{height:40px}
 .bar .drag{flex:0 0 32px;height:36px}
 #capsV{display:contents}
+/* a narrow window: the buttons close up and the ones the menu also has make room for the address bar */
+@media (max-width:640px){
+body:not(.vt) .bar{gap:1px;padding:0 4px}
+body:not(.vt) .bar .ib{width:32px}
+body:not(.vt) .addr{margin:0 2px}
+body:not(.vt) .addr .ib{width:28px}
+body:not(.vt) #sync{display:none}
+}
+@media (max-width:872px){
+body.vt .bar{gap:1px;padding:0 4px}
+body.vt .bar .ib{width:32px}
+body.vt .addr{margin:0 2px}
+body.vt .addr .ib{width:28px}
+body.vt #sync{display:none}
+}
+@media (max-width:759px){
+body.vt #home{display:none}
+}
 body.fl:not(.mx):not(.vt) #root{padding:0 var(--edge)}
 body.fl:not(.mx).vt #root{padding-right:var(--edge)}
 .rz{display:none;position:fixed;z-index:50}
@@ -94,7 +133,7 @@ body.fl:not(.mx) .rz{display:block}
     <div class="bar">
       <button class="ib" data-c="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <button class="ib" data-c="forward" aria-label="Forward"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
-      <button class="ib" data-c="reload" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.3-5.7M20 4v5h-5"/></svg></button>
+      <button class="ib" data-c="reload" id="reload" aria-label="Reload" title="Reload"><svg class="re" viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.3-5.7M20 4v5h-5"/></svg><svg class="st" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       <button class="ib" data-c="home" id="home" aria-label="Home" title="Home" hidden><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 01-1 1h-4v-6H9v6H5a1 1 0 01-1-1z"/></svg></button>
       <form class="addr" id="form" autocomplete="off">
         <svg viewBox="0 0 24 24" id="lock"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
@@ -102,6 +141,8 @@ body.fl:not(.mx) .rz{display:block}
         <button type="button" class="ib" data-c="translate" id="trBtn" aria-label="Translate this page" title="Translate this page" hidden><svg viewBox="0 0 24 24"><path d="M3.5 6h9M8 4v2M5 6c.6 3 2.7 5.4 5.8 6.8M11.5 6c-.6 3-2.7 5.4-5.8 6.8M12.5 20l4-10 4 10M13.8 17h5.4"/></svg></button>
         <button type="button" class="ib" data-c="star" id="star" aria-label="Bookmark this page"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg></button>
       </form>
+      <button class="ib" data-c="downloads" id="dl" aria-label="Downloads" title="Downloads" aria-haspopup="dialog" hidden><svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15"/></svg><svg class="ar" viewBox="0 0 24 24"><path d="M12 4v10M7.5 10l4.500 4.500L16.500 10M5 20h14"/></svg></button>
+      <button class="ib" data-c="addons" id="addons" aria-label="Add-ons" title="Add-ons" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M9.5 5.500a2 2 0 014 0V7H18v4.500h-1.500a2 2 0 000 4H18V20h-4.500v-1.500a2 2 0 00-4 0V20H5v-4.500h1.500a2 2 0 000-4H5V7h4.500z"/></svg><span class="n" id="blocked" hidden></span></button>
       <button class="ib" data-c="sync" id="sync" aria-label="Backup and Sync"><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.2A4.5 4.5 0 0117 18z"/><path id="syncOk" d="M9.5 13l2 2 3.5-3.5"/></svg></button>
       <button class="ib" data-c="menu" id="menuBtn" aria-label="Menu" aria-haspopup="menu"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg></button>
       <span id="capsV"></span>
@@ -147,13 +188,16 @@ window.__state = s => {
     (s.tabSearch ? `<button class="ib ts" data-c="tabSearch" aria-label="Search tabs" title="Search tabs"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><span class="lbl">Search tabs</span></button>` : '') +
     s.tabs.map(t =>
       `<div class="tab${t.active ? ' on' : ''}${t.private ? ' pv' : ''}" role="tab" aria-selected="${t.active}" data-sel="${t.id}">` +
-      `<span class="f">${t.private ? 'P' : esc(name(t)[0].toUpperCase())}</span><span class="tt">${esc(t.private ? 'Private: ' + name(t) : name(t))}</span>` +
+      `<span class="f${t.loading ? ' load' : ''}">${t.private ? 'P' : esc(name(t)[0].toUpperCase())}</span><span class="tt">${esc(t.private ? 'Private: ' + name(t) : name(t))}</span>` +
       `<button class="x" data-close="${t.id}" aria-label="Close tab">${X}</button></div>`).join('') +
     `<button class="ib plus" data-c="new" aria-label="New tab" title="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New tab</span></button>` +
     (s.frameless && !s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : '');
   $('#capsV').innerHTML = s.frameless && s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : '';
   window.__tabs = s.tabs;
 
+  setLoading(!!act.loading);
+  setDownloads(s.dl || {});
+  setBlocked(s.blocked || 0);
   $('#home').hidden = !s.home;
   $('#sync').hidden = !s.syncBtn;
   $('#addr').placeholder = 'Search ' + (s.engine || 'the web') + ' or type a URL';
@@ -173,6 +217,47 @@ window.__state = s => {
   $('#bm').innerHTML = s.bookmarks.map(b =>
     `<button data-go="${esc(b.url)}"><span class="f">${esc((b.title || b.url)[0].toUpperCase())}</span>${esc(b.title || b.url)}</button>`).join('');
 };
+
+// ---- reload / stop, downloads and the add-ons count
+let loadTimer;
+function setLoading(on) {
+  const b = $('#reload');
+  clearTimeout(loadTimer);
+  b.classList.toggle('busy', on);
+  b.dataset.c = on ? 'stop' : 'reload';
+  b.title = on ? 'Stop loading' : 'Reload';
+  b.setAttribute('aria-label', b.title);
+  // a web view that never says the page has finished must not leave the button on Stop for good
+  if (on) loadTimer = setTimeout(() => {
+    setLoading(false);
+    document.querySelectorAll('.tab.on .f.load').forEach(f => f.classList.remove('load'));
+  }, 60000);
+}
+let dlSeq = 0, dlBusy = false;
+function replay(el, cls, ms) {
+  el.classList.remove(cls);
+  void el.offsetWidth; // start the animation again
+  el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), ms);
+}
+function setDownloads(d) {
+  const b = $('#dl'), seq = d.seq || 0, busy = !!d.busy;
+  b.hidden = !seq;
+  b.classList.toggle('busy', busy);
+  b.classList.toggle('new', !busy && !!d.unseen);
+  if (seq > dlSeq) replay(b, 'pop', 450);
+  if (dlBusy && !busy) replay(b, 'fin', 800);
+  b.title = busy ? 'Downloading…' : 'Downloads';
+  dlSeq = seq;
+  dlBusy = busy;
+}
+function setBlocked(n) {
+  const el = $('#blocked');
+  el.hidden = !n;
+  el.textContent = n > 99 ? '99+' : n;
+}
+window.__blocked = setBlocked;
+$('#reload').addEventListener('click', () => { if ($('#reload').dataset.c === 'reload') replay($('#reload'), 'spin', 500); });
 
 // ---- hover card
 let cardTimer;
