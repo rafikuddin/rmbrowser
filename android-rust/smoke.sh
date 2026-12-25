@@ -24,7 +24,16 @@ cat smoke-log.txt
 echo "----- checks"
 
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
-if [ -n "$PID" ]; then echo "ok: the app is running"; else echo "FAIL: the app is not running"; fail=1; fi
+if [ -n "$PID" ]; then
+  echo "ok: the app is running"
+else
+  echo "FAIL: the app is not running"
+  fail=1
+  # Android's own lines about why the process went away (a kill or an exit leaves no crash report).
+  echo "----- what Android said about it"
+  grep -E "$PKG|lowmemorykiller|WIN DEATH|system_server" full-log.txt | tail -40
+  adb shell dumpsys activity exit-info "$PKG" | tr -d '\r' | head -30
+fi
 if grep -q "Process: $PKG" full-log.txt; then echo "FAIL: the app crashed (see the log above)"; fail=1; else echo "ok: no crash report"; fi
 if grep -q "RMBrowser.*web view created" smoke-log.txt; then echo "ok: the web view was created"; else echo "FAIL: the web view was not created"; fail=1; fi
 if grep -q "RMBrowser.*page finished http://app.localhost/newtab" smoke-log.txt; then echo "ok: the new tab page loaded"; else echo "FAIL: the new tab page did not load"; fail=1; fi
