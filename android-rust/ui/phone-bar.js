@@ -96,6 +96,14 @@
     .count { width: 26px; height: 26px; border: 2px solid currentColor; border-radius: 6px; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
     .prog { position: absolute; left: 0; bottom: -1px; height: 2px; width: 100%; background: var(--accent); transform-origin: left; animation: go 2.5s ease-out forwards; }
     @keyframes go { from { transform: scaleX(0.05); } to { transform: scaleX(0.9); } }
+    .rl { position: relative; }
+    .rl span { position: absolute; transition: transform .22s ease, opacity .16s ease; }
+    .rl .st { opacity: 0; transform: rotate(-90deg) scale(.5); }
+    .rl.busy .st { opacity: 1; transform: none; }
+    .rl.busy .re { opacity: 0; transform: rotate(90deg) scale(.5); }
+    .rl.spin .re { animation: turn .5s ease; }
+    @keyframes turn { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .rl span { transition: none; } .rl.spin .re { animation: none; } }
     .panel { position: fixed; left: 0; right: 0; top: ${HEIGHT}px; bottom: 0; background: var(--bg); overflow-y: auto; -webkit-overflow-scrolling: touch; }
     .row { display: flex; align-items: center; min-height: 52px; padding: 0 4px 0 16px; gap: 14px; width: 100%; text-align: left; }
     .row:active { background: var(--soft); }
@@ -221,6 +229,44 @@
   };
   const iconBtn = (icon, label, fn, cls) => el('button', { class: 'ib' + (cls ? ' ' + cls : ''), 'aria-label': label, html: icon, on: { click: fn } });
 
+  // ---------------------------------------------------------------- Reload, like Chrome
+  // The arrow turns once when it is tapped, then is a cross (Stop) for as long as the page is loading. The bar is drawn
+  // again while that goes on, so there is one button that is moved into each new bar.
+  const TURN = 500;
+  let spunAt = 0;
+  let spinTimer = 0;
+  let loadingSince = 0;
+  let loadTimer = 0;
+  const arrow = el('span', { class: 're', html: ICON.reload });
+  const reload = iconBtn('', 'Reload', () => reloadOrStop(), 'rl');
+  reload.append(arrow, el('span', { class: 'st', html: ICON.close }));
+  const showReload = () => {
+    const t = Date.now() - spunAt;
+    const spinning = t < TURN;
+    reload.classList.toggle('spin', spinning);
+    arrow.style.animationDelay = spinning ? -t + 'ms' : ''; // carries on where it was
+    reload.classList.toggle('busy', S.loading && !spinning);
+    reload.setAttribute('aria-label', S.loading ? 'Stop' : 'Reload');
+    clearTimeout(spinTimer);
+    if (spinning) spinTimer = setTimeout(showReload, TURN - t);
+  };
+  const setLoading = on => {
+    if (on === S.loading) return;
+    S.loading = on;
+    clearTimeout(loadTimer);
+    if (!on) return;
+    loadingSince = Date.now();
+    // a web view that never says the page has finished must not leave the cross there for good
+    loadTimer = setTimeout(() => { S.loading = false; draw(); }, 60000);
+  };
+  // this page is the result of a reload: the new button turns too
+  try {
+    const nav = window.performance.getEntriesByType('navigation')[0];
+    if (nav && nav.type === 'reload') spunAt = Date.now();
+  } catch (e) {
+    /* an old web view: no turn on the new page */
+  }
+
   const hostOf = u => {
     const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(u);
     return m ? m[1].toLowerCase().replace(/^www\./, '') : '';
@@ -344,7 +390,7 @@
       if (S.home) bar.append(iconBtn(ICON.house, 'Home', () => { panel = ''; send('home'); draw(); }));
       pill.append(el('span', { html: S.priv ? ICON.incognito : insecure ? ICON.warn : secure ? ICON.lock : ICON.search }), addressText());
       bar.append(pill);
-      bar.append(iconBtn(ICON.reload, S.loading ? 'Stop' : 'Reload', () => (S.loading ? window.stop() : window.location.reload())));
+      bar.append(reload);
       bar.append(iconBtn('<div class="count"></div>', 'Tabs', () => setPanel(panel === 'tabs' ? '' : 'tabs')));
       bar.append(iconBtn(ICON.more, 'Menu', () => setPanel(panel === 'menu' ? '' : 'menu')));
       const c = bar.querySelector('.count');
@@ -352,8 +398,16 @@
       const n = S.tabs.tabs.filter(t => !!t.p === S.priv).length;
       if (c) c.textContent = n > 99 ? ':D' : String(n || 1);
     }
-    if (S.loading && !editing) bar.append(el('div', { class: 'prog' }));
+    if (S.loading && !editing) {
+      const prog = el('div', { class: 'prog' });
+      prog.style.animationDelay = loadingSince - Date.now() + 'ms'; // not from the start again each time the bar is drawn
+      bar.append(prog);
+    }
     wrap.append(bar);
+    if (reload.parentNode === bar) {
+      void reload.offsetWidth; // so that the change of picture is seen as a change
+      showReload();
+    }
     if (L.on && (panel === '' || panel === 'menu') && !editing) wrap.append(listenStrip());
 
     if (panel === 'editor') {
@@ -1055,7 +1109,19 @@
     }
     return true;
   };
-  const reloadOrStop = () => (S.loading ? window.stop() : window.location.reload());
+  const reloadOrStop = () => {
+    if (S.loading) {
+      window.stop();
+      setLoading(false);
+      draw();
+      return;
+    }
+    spunAt = Date.now();
+    reload.classList.remove('spin');
+    void reload.offsetWidth; // a second tap starts the turn again
+    showReload();
+    window.location.reload();
+  };
 
   const menuPanel = () => {
     const m = el('div', { class: 'menu', role: 'menu' });
@@ -1161,7 +1227,7 @@
         if (typeof m.url === 'string') S.url = m.url;
         if (typeof m.display === 'string') S.display = m.display;
         if (typeof m.title === 'string') S.title = m.title;
-        S.loading = !!m.loading;
+        setLoading(!!m.loading);
         S.bookmarked = !!m.bookmarked;
         if (typeof m.theme === 'string') S.theme = m.theme;
         S.priv = !!m.private;
