@@ -19,6 +19,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.webkit.CookieManager;
+import android.webkit.WebSettings;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
 
@@ -109,6 +110,32 @@ final class Bridge {
         });
     }
 
+    /** What the web view was like before "Desktop site" was first turned on. */
+    private String phoneAgent;
+    private boolean phoneWide, phoneOverview;
+
+    /**
+     * "Desktop site": sites are asked for as a computer asks, and the web view follows the page's own width (it ignores
+     * that otherwise) and starts zoomed out to it. Comes before the page is loaded.
+     */
+    private void desktopSite(boolean on) {
+        if (web == null) return;
+        WebSettings s = web.getSettings();
+        if (phoneAgent == null) {
+            phoneAgent = s.getUserAgentString();
+            phoneWide = s.getUseWideViewPort();
+            phoneOverview = s.getLoadWithOverviewMode();
+        }
+        String desktop = phoneAgent.replaceFirst("\\(Linux; Android[^)]*\\)", "(X11; Linux x86_64)")
+                .replace("Version/4.0 ", "").replace(" Mobile Safari", " Safari");
+        s.setUserAgentString(on ? desktop : phoneAgent);
+        s.setUseWideViewPort(on || phoneWide);
+        s.setLoadWithOverviewMode(on || phoneOverview);
+        s.setSupportZoom(true);
+        s.setBuiltInZoomControls(true); // a wide page is read by pinching
+        s.setDisplayZoomControls(false);
+    }
+
     /** The app was opened, or brought forward, with a web link. */
     void intent(Intent i) {
         if (i == null || !Intent.ACTION_VIEW.equals(i.getAction())) return;
@@ -163,6 +190,9 @@ final class Bridge {
                 break;
             case "permResult":
                 sites.result(o.optLong("id"), o.optBoolean("allow"));
+                break;
+            case "desktop":
+                desktopSite(o.optBoolean("on"));
                 break;
             case "openSignIn":
                 openSignIn(o.optString("url"));

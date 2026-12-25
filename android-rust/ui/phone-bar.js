@@ -111,7 +111,7 @@
     .card .top .ti { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .card .top .ib { width: 36px; height: 36px; }
     .card .body { padding: 6px 12px 14px; font-size: 12px; color: var(--muted); height: 74px; overflow: hidden; word-break: break-all; }
-    .menu { position: fixed; top: ${HEIGHT - 6}px; right: 6px; width: 280px; max-width: calc(100vw - 12px); max-height: calc(100vh - ${HEIGHT + 6}px); overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--bg); border-radius: 12px; box-shadow: var(--shadow); padding: 6px 0; border: 1px solid var(--line); }
+    .menu { position: fixed; top: ${HEIGHT - 6}px; right: 6px; width: 280px; max-width: calc(var(--rm-vw, 100vw) - 12px); max-height: calc(var(--rm-vh, 100vh) - ${HEIGHT + 6}px); overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--bg); border-radius: 12px; box-shadow: var(--shadow); padding: 6px 0; border: 1px solid var(--line); }
     .menu .row { min-height: 48px; padding-right: 16px; }
     .menu .row .col { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .menu .row.dim .col, .menu .row.dim svg { opacity: .55; }
@@ -149,7 +149,7 @@
     .note { color: var(--muted); font-size: 13px; padding: 4px 16px 10px; margin: 0; }
     .ok { color: var(--accent); }
     .scrim { position: fixed; inset: ${HEIGHT}px 0 0 0; }
-    .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #323232; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; max-width: 85vw; }
+    .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #323232; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; max-width: calc(var(--rm-vw, 100vw) * 0.85); }
     .empty { color: var(--muted); padding: 24px 16px; text-align: center; }
     .acts { display: flex; gap: 8px; padding: 10px 12px 0; }
     .btn { border: 1px solid var(--line); border-radius: 18px; padding: 8px 14px; font-size: 14px; }
@@ -234,11 +234,30 @@
   const dark = () => S.priv || S.theme === 'Dark' || (S.theme !== 'Light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
 
   // ---------------------------------------------------------------- the page makes room for the bar
-  let applied = false;
+  // With "Desktop site" the page is shown zoomed out, and the bar with it: the bar is drawn that much bigger.
+  const barScale = () => {
+    if (!S.desktop || !isWeb()) return 1;
+    const wide = window.screen && window.screen.width;
+    const k = wide ? window.innerWidth / wide : 1;
+    return k > 1.05 ? Math.min(k, 5) : 1;
+  };
+  // Screen-sized limits: "vw" and "vh" are not divided by the zoom, so they are given to the bar in its own pixels.
+  const sizeBar = () => {
+    const k = barScale();
+    if (k === 1) {
+      for (const p of ['zoom', '--rm-vw', '--rm-vh']) host.style.removeProperty(p);
+      return;
+    }
+    host.style.setProperty('zoom', String(k));
+    host.style.setProperty('--rm-vw', window.innerWidth / k + 'px');
+    host.style.setProperty('--rm-vh', window.innerHeight / k + 'px');
+  };
+  let applied = 0;
   const makeRoom = on => {
-    if (!root || on === applied) return;
-    applied = on;
-    if (on) root.style.setProperty('margin-top', HEIGHT + 'px', 'important');
+    const px = on ? Math.round(HEIGHT * barScale()) : 0;
+    if (!root || px === applied) return;
+    applied = px;
+    if (px) root.style.setProperty('margin-top', px + 'px', 'important');
     else root.style.removeProperty('margin-top');
   };
 
@@ -361,6 +380,8 @@
     }
     host.style.setProperty('bottom', panel && panel !== 'menu' ? '0' : 'auto');
     host.style.setProperty('pointer-events', 'auto');
+    sizeBar();
+    makeRoom(!doc.fullscreenElement);
     if (toastText) wrap.append(el('div', { class: 'toast', text: toastText }));
   };
 
@@ -603,7 +624,7 @@
   const translatePanel = () => {
     const p = el('div', { class: 'panel' });
     p.append(el('div', { class: 'head' }, el('span', { text: 'Translate this page to' })));
-    p.append(el('p', { class: 'note', text: 'The page is opened through Google Translate, so Google can see it. Some pages cannot be translated this way.' }));
+    p.append(el('p', { class: 'note', text: 'The text of the page is sent to Google to be translated. The page stays at its own address.' }));
     if (S.translated) {
       p.append(el('button', { class: 'row', on: { click: () => { panel = ''; send('showOriginal'); draw(); } } }, el('span', { html: ICON.translate }), el('div', { class: 'col', text: 'Show original' })));
     }
@@ -716,7 +737,7 @@
         rect = null;
       }
       if (rect && (rect.width || rect.height)) {
-        const top = HEIGHT + 24;
+        const top = HEIGHT * barScale() + 24;
         const bottom = (window.innerHeight || 600) - 80;
         if (rect.top < top || rect.bottom > bottom) window.scrollBy(0, rect.top - (window.innerHeight || 600) / 3);
       } else if (r.startContainer && r.startContainer.parentElement) {
@@ -760,7 +781,7 @@
     if (F.ranges.length) {
       const k = F.ranges.findIndex(r => {
         try {
-          return r.getBoundingClientRect().top >= HEIGHT;
+          return r.getBoundingClientRect().top >= HEIGHT * barScale();
         } catch (e) {
           return false;
         }
@@ -803,7 +824,7 @@
   const readerRun = mode => {
     if (typeof READER !== 'function') return 'none';
     try {
-      return READER(mode, dark(), HEIGHT);
+      return READER(mode, dark(), Math.round(HEIGHT * barScale()));
     } catch (e) {
       return 'none';
     }
@@ -977,7 +998,7 @@
   );
 
   // ---- Desktop site
-  // The web view's own user agent cannot be changed from here, so sites still see the phone. What this does: the page is
+  // The app has told the web view to ask for the computer version of sites (see Bridge.java). What this does: the page is
   // laid out 1024 pixels wide, as a computer would, and the scripts of the page are told they run on a computer.
   const desktopAgent = ua => String(ua || '').replace(/\(Linux; Android[^)]*\)/, '(X11; Linux x86_64)').replace(' Mobile Safari', ' Safari');
   let deskTold = false;
@@ -990,7 +1011,9 @@
         m.name = 'viewport';
         (doc.head || root).appendChild(m);
       }
-      if (m.getAttribute('content') !== 'width=1024') m.setAttribute('content', 'width=1024');
+      const wide = window.screen && window.screen.width;
+      const want = 'width=1024' + (wide && wide < 1024 ? ', initial-scale=' + (wide / 1024).toFixed(3) : '');
+      if (m.getAttribute('content') !== want) m.setAttribute('content', want);
     } catch (e) {
       /* the page has no place for it yet: it is tried again when the page has loaded */
     }
@@ -1244,6 +1267,15 @@
     }
   });
   window.addEventListener('load', applyDesktop);
+  // the page was laid out wider (or the phone turned): the bar is sized again
+  let seenWidth = 0;
+  window.addEventListener('resize', () => {
+    if (!S.desktop) return;
+    sizeBar(); // the height alone changes when the keyboard comes and goes
+    if (window.innerWidth === seenWidth) return;
+    seenWidth = window.innerWidth;
+    draw();
+  });
   doc.addEventListener('DOMContentLoaded', applyDesktop);
   doc.addEventListener('fullscreenchange', attach);
   doc.addEventListener('webkitfullscreenchange', attach);

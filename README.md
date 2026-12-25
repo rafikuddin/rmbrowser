@@ -176,11 +176,10 @@ data, Settings, Help and About. The menu scrolls when the screen is short. What 
   by `app.rs`; the reading view starts below the bar). Listen uses the web view's `speechSynthesis` in pieces of up to 3,000
   characters; **Pause** stops the voice and **Resume** says the piece again from its start (Android's web view cannot really
   pause). If this web view has no speech, a message says so.
-- **Desktop site** is per tab and not kept for the next start. The web view's user agent cannot be changed while it runs, so
-  **sites still see a phone** in the request. What the app does: it loads the page again, lays it out 1024 px wide as a computer
-  would, and tells the scripts of the page that they run on a computer (`navigator.userAgent`, `platform`, `maxTouchPoints`,
-  `userAgentData`). That helps with pages that decide by their own script or by width, not with a server that sends another page
-  to phones.
+- **Desktop site** is per tab and not kept for the next start. The app tells the web view to send a computer's user agent and
+  to follow a wide layout (`Bridge.java`, `desktopSite`), loads the page again, lays it out 1024 px wide and tells the page's
+  scripts that they run on a computer. The page starts zoomed out (pinch to read); the bar stays its usual size. A site may
+  still choose its phone page by other signs.
 - **Extensions** and **Delete browsing data** open the Settings sections *Add-ons* and *Privacy and security*; deleting the history is there. Cookies and cache are not deleted.
 - **Pause add-ons on <site>** adds or removes the site (no "www.", no port) in the list of paused sites and loads the page again;
   it is not shown on pages the add-ons never run on (the Microsoft sign-in pages) or on the browser's own pages.
@@ -192,15 +191,13 @@ data, Settings, Help and About. The menu scrolls when the screen is short. What 
   groups; *Remove tab from group*. In the tab list the groups have a heading with a colour dot, tap it to rename, recolour or
   ungroup. Tabs of a group sit side by side. Groups are kept for the next start (as `group:` lines next to the tab addresses in
   `restore_tabs`, ignored when damaged). Private tabs cannot be grouped.
-- **Translate / Show original** sends the address of the page to Google's translation service: `https://<site with - for .>.translate.goog/...`
-  (see `translate_url` and `original_of` in `rules.rs`), so **Google sees the page** (the panel says so). It works for plain
-  site names only: not with a port, not for a numeric address, not for names with non-ASCII letters or longer than one DNS
-  label (63 characters when dots become hyphens); some pages (sign-in pages, pages that check their address) do not work in it.
-  The language list is the one of the Languages settings (yours first), and the words of Google's page follow your first
-  language. It is not the in-place translator of the computer versions.
+- **Translate / Show original** translates the page **where it is**, like on computers: `ui/pagetr.js` is put into the page,
+  hands over its text in batches, and the app asks Google Translate (`logic/pagetr.rs`), so **Google gets the page's text**
+  (the panel says so). Text that appears later is translated too. Only public web pages; leaving or reloading the page shows the
+  original again. There is no automatic offer on the phone.
 - **Add to Home screen** is shown dimmed and says it is not in the Rust version yet: it needs Android's shortcut manager.
 Tests: `phone-menu-test.js` (a real Chromium, 139 checks), `phone-bar-test.js` (106), the `logic.rs` tests, and `phonecore-test.rs`
-for the tab, group and translate-address rules.
+for the tab and group rules.
 
 **The add-ons in the Rust app.** It uses the same `ui/addons.js` and `ui/blocklist.txt` as the computer version, in a "live" mode
 (`live:true` in the settings it starts with). A web view of wry takes its start-up scripts once, so they cannot be changed after
@@ -787,19 +784,16 @@ new tab page. It cannot see the bar or try a tap.
 **The Rust app's menu (new):** the rows, the order, the scrolling, Find in page (with Chromium's highlight list), Reading mode,
 Listen (with a pretend `speechSynthesis`), Desktop site, groups, private tabs and the Translate panel ran in desktop Chromium at
 phone width (`phone-menu-test.js`), and the app side (private tabs not in the history or the next start, groups kept, pausing,
-translate addresses) ran in the `logic.rs` tests; I broke ten of those rules on purpose and the tests caught every one. **None
+translation) ran in the `logic.rs` tests; I broke ten of those rules on purpose and the tests caught every one. **None
 of it ran in Android's web view or on a phone, and the Rust was never compiled with the real wry.** What I am least sure of:
 - **Listen:** that Android's web view has `speechSynthesis` and a voice for the page's language. The pretend one in the test
   proves only the logic (pieces, pause, stop, errors);
 - **Find in page** and **Reading mode** need `CSS.highlights` and constructed style sheets (Chromium 105 and later) and the
   reading view is a `position: fixed` layer: whether the bar stays on top of it in the real web view, and whether the highlight
   list is there in an old Android System WebView (then the match is only selected);
-- **Desktop site:** the 1024 px layout and the script overrides run at the moment the app answers the page's first message, which
-  can be after the page's own first scripts, so a page that looks at the user agent very early may still see a phone. Sites that
-  look at the request header still see a phone;
-- **Translate:** I did not call Google's service from here. The address format (`example-com.translate.goog`, `-` for `.`, `--`
-  for `-`, `_x_tr_sl`, `_x_tr_tl`, `_x_tr_hl`, `_x_tr_pto`) is the one Google documents for its website translation, and it can
-  change or refuse some sites;
+- **Desktop site:** tried only in a phone-sized Chromium here; the Java that changes the user agent was compiled against
+  stand-ins, not Android, and never run on a phone;
+- **Translate:** Google's service was not called from here (the tests use made-up translations);
 - **Back/Forward** use the shared history of the one web view (see above), and Android's own Back key already does the same;
 - whether a tall menu with 17 rows is comfortable on a real screen, and whether the keyboard of the find box behaves (the box is
   re-created when the app sends a new title, and takes the cursor back at once; if the keyboard flickers, tell me).

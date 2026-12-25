@@ -716,7 +716,8 @@ impl Tabs {
     }
 }
 
-// ---------------------------------------------------------------- page translation by Google's address rewriting
+// ---------------------------------------------------------------- addresses of Google's translation service
+// Earlier versions opened a page there to translate it; such an address can still be turned back into the page's own.
 
 /// The pages of Google's translation service live at <the site's name with - for . and -- for ->.translate.goog.
 pub const TRANSLATE_SUFFIX: &str = ".translate.goog";
@@ -726,61 +727,6 @@ fn split_url(url: &str) -> Option<(String, String, String)> {
     let (scheme, rest) = url.split_once("://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     Some((scheme.to_ascii_lowercase(), rest[..end].to_ascii_lowercase(), rest[end..].to_string()))
-}
-
-/// A language tag as Google's address wants it ("bn", "zh-CN"): letters and "-", 2 to 8 long.
-fn plain_tag(t: &str) -> bool {
-    (2..=8).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-') && !t.starts_with('-')
-}
-
-/// The address of the same page in Google's translation service, translated into `target` (`ui` is the language of the
-/// service's own words). None when the page cannot be sent there: not a web address, a site with a port, a login in
-/// the address, an address that is a number or has no dot, a site name that is not plain ASCII, a name too long for one
-/// label, or a page that is already one of Google's translated ones (use `original_of` first).
-pub fn translate_url(url: &str, target: &str, ui: &str) -> Option<String> {
-    let (scheme, host, tail) = split_url(url)?;
-    if scheme != "https" && scheme != "http" {
-        return None;
-    }
-    if !plain_tag(target) || !plain_tag(ui) {
-        return None;
-    }
-    let plain = !host.is_empty()
-        && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-');
-    if !plain
-        || !host.contains('.')
-        || host.starts_with(['.', '-'])
-        || host.ends_with(['.', '-'])
-        || host.contains("..")
-    {
-        return None;
-    }
-    if host.ends_with(TRANSLATE_SUFFIX) || host.split('.').any(|l| l.starts_with("xn--")) {
-        return None;
-    }
-    if host.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit())) {
-        return None; // 192.168.0.1
-    }
-    let label = host.replace('-', "--").replace('.', "-");
-    if label.len() > 63 {
-        return None;
-    }
-    let (before_frag, frag) = match tail.find('#') {
-        Some(i) => (&tail[..i], &tail[i..]),
-        None => (&tail[..], ""),
-    };
-    let (path, query) = match before_frag.find('?') {
-        Some(i) => (&before_frag[..i], &before_frag[i + 1..]),
-        None => (before_frag, ""),
-    };
-    let mut params: Vec<String> =
-        query.split('&').filter(|p| !p.is_empty() && !p.starts_with("_x_tr_")).map(|p| p.to_string()).collect();
-    params.push("_x_tr_sl=auto".to_string());
-    params.push(format!("_x_tr_tl={target}"));
-    params.push(format!("_x_tr_hl={ui}"));
-    params.push("_x_tr_pto=wapp".to_string());
-    let path = if path.is_empty() { "/" } else { path };
-    Some(format!("https://{label}{TRANSLATE_SUFFIX}{path}?{}{frag}", params.join("&")))
 }
 
 /// The page that a Google translation address shows, or None when this is not one (or it uses the name encodings that

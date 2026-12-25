@@ -87,6 +87,10 @@ pub struct App<H: Host> {
     auto: autofill::Auto,
     /// Counts the presses of "sign in": an answer to an old one is dropped.
     sign_in_seq: u32,
+    /// The translation of the page in front (there is one web view, so one page at a time).
+    tr: translate::TabTr,
+    /// The web view has been told to ask for the computer version of sites.
+    desktop_on: bool,
     /// Counts what is typed into the address bar, so that a late answer is not shown.
     suggest_seq: u32,
     /// Set while the sign-in page is shown in the app itself (not in the phone's web browser).
@@ -100,6 +104,7 @@ pub struct App<H: Host> {
 pub mod autofill;
 pub mod backup;
 mod device;
+mod pagetr;
 mod search;
 mod update;
 
@@ -151,6 +156,8 @@ impl<H: Host> App<H> {
             suggest_seq: 0,
             after_load: None,
             sign_in_seq: 0,
+            tr: translate::TabTr::default(),
+            desktop_on: false,
             upd: update::Upd::new(),
         }
     }
@@ -164,6 +171,19 @@ impl<H: Host> App<H> {
 
     /// A message from a page. `from` is the address of the page that sent it.
     pub fn on_ipc(&mut self, from: &str, body: &str) {
+        // the translation script of a web page (see logic/pagetr.rs); what it may ask for is checked there
+        if let Some(rest) = body.strip_prefix(translate::TEXT_PREFIX) {
+            if web(from) {
+                self.on_tr_text(rest);
+            }
+            return;
+        }
+        if let Some(rest) = body.strip_prefix(translate::STATUS_PREFIX) {
+            if web(from) {
+                self.on_tr_status(rest);
+            }
+            return;
+        }
         let v: Value = match serde_json::from_str(body) {
             Ok(v) => v,
             Err(_) => return,
@@ -181,6 +201,7 @@ impl<H: Host> App<H> {
     /// The web view started or finished loading a page.
     pub fn on_page_load(&mut self, started: bool, url: &str) {
         if started {
+            self.forget_translation();
             self.awaiting = false;
             self.hide_suggestions(); // they were about the page that is going away
         } else if self.awaiting {
@@ -363,13 +384,7 @@ impl<H: Host> App<H> {
             }
             "translatePanel" => self.push_langs(),
             "translate" => self.translate_page(&str_of(v, "code")),
-            "showOriginal" => {
-                let url = self.tabs.active().url.clone();
-                match rules::original_of(&url) {
-                    Some(o) => self.navigate(&o),
-                    None => self.toast("This page is not a translated page."),
-                }
-            }
+            "showOriginal" => self.show_original(),
             "makeDefault" => self.phone(serde_json::json!({ "do": "defaultMake" })),
             "openPage" => {
                 let page = str_of(v, "page");
@@ -439,8 +454,8 @@ impl<H: Host> App<H> {
         self.persist();
     }
 
-    /// "Desktop site" for the tab in front: the page is loaded again and the bar script lays it out as a computer would.
-    /// The web view's own user agent cannot be changed while it runs, so sites still see the phone's.
+    /// "Desktop site" for the tab in front: the phone's web view is told to ask as a computer does (`Bridge.java`), the
+    /// page is loaded again, and the bar script lays it out 1024 pixels wide.
     fn toggle_desktop(&mut self) {
         let tab = self.tabs.active().clone();
         if !web(&tab.url) {
@@ -450,6 +465,10 @@ impl<H: Host> App<H> {
         self.tabs.set_desktop(tab.id, !tab.desktop);
         self.toast(if tab.desktop { "Desktop site is off for this tab" } else { "Desktop site is on for this tab" });
         self.begin_load(&tab.url);
+        // an address with "#" only jumps on the page when it is loaded again, so the page is also told to reload
+        if tab.url.contains('#') {
+            self.host.eval("location.reload()");
+        }
     }
 
     /// The site of the page in front as the add-ons know it (no "www.", no port), or None for a page that is not a web
@@ -497,39 +516,6 @@ impl<H: Host> App<H> {
             format!("Add-ons are paused on {site}")
         });
         self.begin_load(&url);
-    }
-
-    /// The language the words of Google's translation page are in: the first preferred language, else English.
-    fn ui_language(&self) -> String {
-        let b = self.state.settings.languages.first().map(|l| translate::base(l)).unwrap_or_default();
-        if b.is_empty() {
-            "en".to_string()
-        } else {
-            b
-        }
-    }
-
-    /// Opens the page in front through Google's translation service, translated into `code`.
-    fn translate_page(&mut self, code: &str) {
-        let url = self.tabs.active().url.clone();
-        let g = match translate::google_code(code) {
-            Some(g) => g,
-            None => {
-                self.toast("That language is not on the list.");
-                return;
-            }
-        };
-        // a page that is already translated is translated again from the page it came from
-        let source = rules::original_of(&url).unwrap_or(url);
-        if !web(&source) {
-            self.toast("Only web pages can be translated.");
-            return;
-        }
-        let ui = self.ui_language();
-        match rules::translate_url(&source, &g, &ui) {
-            Some(u) => self.navigate(&u),
-            None => self.toast("This page cannot be translated."),
-        }
     }
 
     /// The list of languages for the Translate panel: the preferred ones first, then all of them.
@@ -604,6 +590,8 @@ impl<H: Host> App<H> {
         self.ask = None; // the page that asked is going away
         self.hide_suggestions();
         self.sync_cookies();
+        self.forget_translation();
+        self.show_desktop();
         self.host.load(url);
         self.push_bar();
         self.persist();
@@ -682,7 +670,7 @@ impl<H: Host> App<H> {
             paused,
             t.private,
             t.desktop && web(&t.url),
-            rules::original_of(&t.url).is_some(),
+            self.translated(),
             self.state.settings.show_home,
             self.tabs.json()
         );
@@ -1581,8 +1569,12 @@ pub(super) mod tests {
         assert_eq!(log.loads.borrow().len(), n + 1);
         assert_eq!(log.loads.borrow().last().unwrap(), "https://example.com/a");
         assert_eq!(bar_field(&log, "desktop"), "true");
+        let told =
+            |log: &Log| log.asks.borrow().iter().rev().find(|a| a.contains("\"desktop\"")).cloned().unwrap_or_default();
+        assert!(told(&log).contains("\"on\":true"), "{}", told(&log));
         // it belongs to this tab
         app.on_ipc(WEB, &bar("newTab", ""));
+        assert!(told(&log).contains("\"on\":false"));
         assert_eq!(bar_field(&log, "desktop"), "false");
         let first = app.tabs.list()[0].id;
         app.on_ipc(WEB, &bar("tab", &format!(",\"id\":{first}")));
@@ -1725,59 +1717,69 @@ pub(super) mod tests {
         assert!(last_eval(&log).contains("Only web pages can be translated"));
         show(&mut app, "https://www.example.com/news/a?id=7");
         assert_eq!(bar_field(&log, "translated"), "false");
+        // text a page sends by itself, with no translation asked for, goes nowhere
+        let batch = |run: u32| format!("rmtx:{{\"pid\":\"p1\",\"run\":{run},\"id\":1,\"q\":[\"Hello\"]}}");
+        app.on_ipc(WEB, &batch(app.tr.run));
+        assert_eq!(log.jobs.borrow().len(), 0);
+        let loads = log.loads.borrow().len();
         app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
-        assert_eq!(
-            log.loads.borrow().last().unwrap(),
-            "https://www-example-com.translate.goog/news/a?id=7&_x_tr_sl=auto&_x_tr_tl=bn&_x_tr_hl=en&_x_tr_pto=wapp"
-        );
-        // the tab shows the translated page, and the bar knows
-        app.on_page_load(
-            true,
-            "https://www-example-com.translate.goog/news/a?id=7&_x_tr_sl=auto&_x_tr_tl=bn&_x_tr_hl=en&_x_tr_pto=wapp",
-        );
-        assert_eq!(bar_field(&log, "translated"), "true");
-        // another language: from the page it came from, not from the translation
-        app.on_ipc(WEB, &bar("translate", ",\"code\":\"fr\""));
+        let run = app.tr.run;
+        // the script goes into the page and is started; the page is not left
         assert!(log
-            .loads
+            .evals
             .borrow()
-            .last()
-            .unwrap()
-            .starts_with("https://www-example-com.translate.goog/news/a?id=7&_x_tr_sl=auto&_x_tr_tl=fr"));
-        assert_eq!(log.loads.borrow().last().unwrap().matches("translate.goog").count(), 1);
-        // back to the original
+            .iter()
+            .any(|e| e.contains("__rmTr") && e.ends_with(&format!("start({run},\"bn\");"))));
+        assert_eq!(log.loads.borrow().len(), loads);
+        assert_eq!(bar_field(&log, "translated"), "true");
+        // its text is asked for
+        app.on_ipc(WEB, &batch(run));
+        assert_eq!(log.jobs.borrow().len(), 1);
+        // an old number and a browser page are not listened to
+        app.on_ipc(WEB, &batch(run.wrapping_sub(1)));
+        app.on_ipc("http://app.localhost/newtab", &batch(run));
+        assert_eq!(log.jobs.borrow().len(), 1);
+        // the answer goes back into the page
+        app.on_done(backup::Done::Translated { run, id: 1, out: vec!["h\u{e9}llo \"x\"".into()] });
+        assert_eq!(last_eval(&log), format!("window.__rmTr&&window.__rmTr.done({run},1,[\"h\u{e9}llo \\\"x\\\"\"])"));
+        app.on_ipc(WEB, &format!("rmts:{{\"pid\":\"p1\",\"run\":{run},\"s\":\"idle\"}}"));
+        assert_eq!(app.tr.phase, translate::Phase::Done);
+        // back to the original, where it is
         app.on_ipc(WEB, &bar("showOriginal", ""));
-        assert_eq!(log.loads.borrow().last().unwrap(), "https://www.example.com/news/a?id=7");
-        // the words of the translation page follow the first preferred language
-        app.state.settings.languages = vec!["bn-BD".to_string(), "en".to_string()];
-        app.on_ipc(WEB, &bar("translate", ",\"code\":\"de\""));
-        assert!(log.loads.borrow().last().unwrap().contains("_x_tr_tl=de&_x_tr_hl=bn&"));
-        // Hebrew and the rest of the odd codes are the ones Google knows
+        assert!(log.evals.borrow().iter().any(|e| e.contains(&format!("restore({})", run + 1))));
+        assert_eq!(bar_field(&log, "translated"), "false");
+        assert_eq!(log.loads.borrow().len(), loads);
+        // a late answer is dropped
+        let n = log.evals.borrow().len();
+        app.on_done(backup::Done::Translated { run, id: 1, out: vec!["x".into()] });
+        assert_eq!(log.evals.borrow().len(), n);
+        // failing says why and puts the page back
         app.on_ipc(WEB, &bar("translate", ",\"code\":\"he\""));
-        assert!(log.loads.borrow().last().unwrap().contains("_x_tr_tl=iw&"));
-        // a language that is not on the list, and codes that try to add to the address
-        let n = log.loads.borrow().len();
-        for bad in ["", "xx", "bn&x=1", "../..", "bn#", "<b>"] {
+        let run = app.tr.run;
+        app.on_done(backup::Done::TranslateFailed { run, error: "Could not reach Google Translate.".into() });
+        let evals = log.evals.borrow().join("\n");
+        assert!(evals.contains(&format!("fail({run})")) && evals.contains("Could not reach"));
+        assert_eq!(bar_field(&log, "translated"), "false");
+        // another page: the translation is forgotten
+        app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
+        show(&mut app, "https://other.example/");
+        assert_eq!(bar_field(&log, "translated"), "false");
+        // a language that is not on the list, and codes that try to add to the script
+        let n = log.evals.borrow().len();
+        for bad in ["", "xx", "bn&x=1", "../..", "bn\");alert(1)//", "<b>"] {
             app.on_ipc(WEB, &bar("translate", &format!(",\"code\":{}", rules::json_string(bad))));
-            assert_eq!(log.loads.borrow().len(), n, "{bad:?}");
-            assert!(last_eval(&log).contains("not on the list"), "{bad:?}");
         }
-        // pages that cannot be sent: a site with a port, an address that is a number
-        for u in ["https://example.com:8443/", "https://192.168.0.1/", "http://localhost/"] {
-            show(&mut app, u);
-            let n = log.loads.borrow().len();
-            app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
-            assert_eq!(log.loads.borrow().len(), n, "{u}");
-            assert!(last_eval(&log).contains("cannot be translated"), "{u}");
-        }
-        // "Show original" on a page that is not a translation
-        show(&mut app, "https://example.com/");
-        let n = log.loads.borrow().len();
+        assert!(log.evals.borrow().iter().skip(n).all(|e| !e.contains("__rmTr.start(")));
+        assert_eq!(app.tr.phase, translate::Phase::Idle);
+        // pages of the local network are not sent to Google
+        show(&mut app, "http://192.168.0.1/");
+        app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
+        assert!(last_eval(&log).contains("public web"));
+        // a page left by an earlier version at Google's translation address still goes back to its own
+        show(&mut app, "https://www-example-com.translate.goog/a?_x_tr_tl=bn");
         app.on_ipc(WEB, &bar("showOriginal", ""));
-        assert_eq!(log.loads.borrow().len(), n);
-        assert!(last_eval(&log).contains("not a translated page"));
+        assert_eq!(log.loads.borrow().last().unwrap(), "https://www.example.com/a");
     }
-
     #[test]
     fn the_list_of_languages_for_the_translate_panel() {
         let (mut app, log) = app();

@@ -37,6 +37,11 @@ impl<H: Host> App<H> {
     /// The web view exists: the phone may now send what it kept back (a link that started the app, say).
     pub fn start_phone(&mut self) {
         self.phone(json!({ "do": "ready" }));
+        // "Desktop site" for new tabs: the first page was asked for before the phone could be told
+        if self.tabs.active().desktop && super::web(&self.tabs.active().url) {
+            let url = self.tabs.active().url.clone();
+            self.begin_load(&url);
+        }
         self.cookies_sent = None;
         self.sync_cookies();
     }

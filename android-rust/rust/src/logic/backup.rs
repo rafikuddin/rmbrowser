@@ -16,6 +16,16 @@ pub enum Done {
         typed: String,
         list: Vec<String>,
     },
+    /// A batch of a page's text, translated.
+    Translated {
+        run: u32,
+        id: u32,
+        out: Vec<String>,
+    },
+    TranslateFailed {
+        run: u32,
+        error: String,
+    },
     /// The sign-in page to show (`seq` says which press of the button it belongs to).
     SignInPage {
         seq: u32,
@@ -236,6 +246,14 @@ impl<H: Host> App<H> {
         match done {
             Done::Suggest { seq, typed, list } => {
                 self.on_suggest(seq, &typed, &list);
+                return;
+            }
+            Done::Translated { run, id, out } => {
+                self.on_translated(run, id, &out);
+                return;
+            }
+            Done::TranslateFailed { run, error } => {
+                self.on_translate_failed(run, &error);
                 return;
             }
             Done::SignInPage { seq, url } => {
