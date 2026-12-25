@@ -73,6 +73,11 @@ h2{margin:0}
 .dlg p{margin:0}
 .acts{display:flex;flex-direction:column;gap:8px}
 .acts .btn{width:100%;height:46px}
+.row.col{flex-direction:column;align-items:stretch;gap:8px;padding-block:14px}
+.row.col .inp,.inp.wide{width:100%;height:44px}
+.row.col .acts,#rsform{margin-top:4px}
+#rsform{display:flex;flex-direction:column;gap:10px}
+.err{color:var(--danger)}
 .opts{display:flex;flex-direction:column;gap:10px}
 .opt{display:flex;align-items:flex-start;gap:12px;width:100%;padding:12px 14px;border:2px solid var(--line);border-radius:12px;background:var(--surface);text-align:left}
 .opt[aria-checked="true"]{border-color:var(--accent)}
@@ -294,6 +299,8 @@ window.__recv = m => {
   switch (m.type) {
     case 'state':
       S = m.state; OS = m.os || ''; U = m.update || null;
+      // a backup may be waiting for its password: this page was opened or loaded again meanwhile
+      if (!W.asked && (route === 'settings' || route === 'welcome')) { W.asked = true; post({ cmd: 'restorePending' }); }
       if (W.busy) { W.busy = false; clearTimeout(busyTimer); }
       render();
       break;
@@ -325,6 +332,22 @@ window.__recv = m => {
     case 'signInFailed':
       W.err = m.msg; W.step = 'fail'; render();
       break;
+    case 'bkPasswordSet':
+      F.bkform = false; F.bkBusy = false; F.bkpw1 = F.bkpw2 = F.bkErr = '';
+      render();
+      toast('Done. Press Back up now to save your passwords.');
+      break;
+    case 'bkPasswordError':
+      F.bkBusy = false; F.bkErr = m.msg; render();
+      break;
+    case 'needPassword':
+      W.from = m.from; W.step = 'pwask'; F.rspw = F.rsErr = '';
+      render();
+      break;
+    case 'restorePwError':
+      W.step = 'pwask'; F.rsErr = m.msg;
+      render();
+      break;
     case 'backups':
       W.list = m.list || [];
       if (W.step === 'load') {
@@ -334,7 +357,8 @@ window.__recv = m => {
       }
       break;
     case 'restored':
-      W.from = m.from; W.added = m.added || 0; W.step = 'done';
+      W.from = m.from; W.added = m.added || 0; W.secrets = m.secrets || null; W.step = 'done';
+      F.rspw = F.rsErr = '';
       render();
       break;
     case 'error':
@@ -633,8 +657,8 @@ function aboutBlock() {
     `<div class="row"><div class="tx">This device</div><span class="sub">${esc(S.device_name)} · ${esc(osName(OS))}</span></div></div>` +
     `<div class="gl">How backup works</div><div class="grp">` +
     `<div class="row"><div class="tx">Where it goes<div class="sub">An app-only folder in your own OneDrive. It is not shared with anyone.</div></div></div>` +
-    `<div class="row"><div class="tx">How you get it back<div class="sub">Sign in to the same account on a new install. No passphrase. If several devices saved a backup, you pick one.</div></div></div>` +
-    `<div class="row"><div class="tx">What is left out<div class="sub">Saved passwords and addresses. They stay on this ${DEV()}, encrypted.</div></div></div></div>` +
+    `<div class="row"><div class="tx">How you get it back<div class="sub">Sign in to the same account on a new install. Saved passwords also need your backup password. If several devices saved a backup, you pick one.</div></div></div>` +
+    `<div class="row"><div class="tx">Passwords and addresses<div class="sub">Left out unless you turn on Passwords and autofill. Then they are locked with your backup password.</div></div></div></div>` +
     `<div class="gl">Where things are</div><div class="grp"><div class="row"><div class="tx">Bookmarks, history, downloads and settings are all in the ⋮ menu at the top right.</div></div></div>`;
 }
 
@@ -645,7 +669,7 @@ function pageHelp() {
 
 function pageWelcome() {
   return `<div class="pg"><div class="ntp"><img class="logo big" src="/logo.png" alt="" width="96" height="96"><h1>Welcome to RM Browser</h1>` +
-    `<p class="mut">Open source. Private. Secure.<br>Getting a backup back needs only your account sign-in.</p></div></div>`;
+    `<p class="mut">Open source. Private. Secure.<br>Getting a backup back needs your account sign-in, and your backup password for saved passwords.</p></div></div>`;
 }
 
 // ---------------------------------------------------------------- default browser, autofill and passwords
@@ -698,7 +722,7 @@ function secAutofill() {
     `<div class="gl">Contact info</div><div class="grp">` +
     `<button class="row b" data-a="about" data-p="addresses"><span class="badge sm">${PI.pin}</span><div class="tx"><div>Addresses</div><div class="sub">${count(pw.ready, na, 'No addresses saved', 'saved')}</div></div>${PI.chev}</button>` +
     toggle('tog', 'autofill_addresses', s.autofill_addresses, 'Suggest saved addresses', 'Shows your saved addresses under address fields that say what they are.') + `</div>` +
-    `<p class="note">Passwords and addresses are kept on this ${DEV()} only, encrypted. The key is in ${isAndroid() ? 'the Android Keystore' : 'your system\'s keychain'}. They are never part of a backup.</p>` +
+    `<p class="note">Passwords and addresses are kept on this ${DEV()} only, encrypted. The key is in ${isAndroid() ? 'the Android Keystore' : 'your system\'s keychain'}. They are part of a backup only if you turn on Passwords and autofill under Backup and Sync.</p>` +
     `<p class="note">Payment methods, identity documents, travel info and passkeys are not part of RM Browser.</p>`;
 }
 
@@ -1022,21 +1046,34 @@ function secExtensions() {
     `<p class="note">Pausing a site also pauses its subdomains. The main menu can pause the site you are looking at.</p>`;
 }
 
+// Choosing the backup password. The boxes keep what is typed while the page is drawn again.
+const bkForm = change =>
+  `<form id="bkform" class="grp bkf"><div class="row col"><div>${change ? 'New backup password' : 'Choose a backup password'}</div>` +
+  `<div class="sub">At least 8 characters. You need it to get your passwords back on a new install. If you forget it, they cannot be recovered from the backup.${change ? '' : ' If an earlier backup holds passwords you want, restore it first.'}</div>` +
+  `<input class="inp" type="password" id="bkpw1" data-keep="1" aria-label="Backup password" placeholder="Backup password" autocomplete="new-password" value="${esc(F.bkpw1 || '')}">` +
+  `<input class="inp" type="password" id="bkpw2" data-keep="1" aria-label="Type it again" placeholder="Type it again" autocomplete="new-password" value="${esc(F.bkpw2 || '')}">` +
+  (F.bkErr ? `<div class="err" role="alert">${esc(F.bkErr)}</div>` : '') +
+  `<div class="acts"><button class="btn pri" type="submit"${F.bkBusy ? ' disabled' : ''}>${change ? 'Change' : 'Turn on'}</button><button class="btn txt" type="button" data-a="bkNo">Cancel</button></div></div></form>`;
+
 function secBackup() {
   const b = S.backup, it = b.items, on = connected();
   let h = `<div class="card"><span class="badge">${on ? I.cloudOk : I.cloud}</span><div class="tx"><b>${on ? 'Backup is on' : 'Backup is off'}</b>` +
     `<div class="sub">${on ? esc(b.provider) + ' · ' + esc(b.account || '') + '<br>' + (b.last_backup ? 'Last backup ' + esc(b.last_backup) : 'No backup made yet') : 'Sign in to keep your data after an uninstall.'}</div></div>` +
     (on ? `<button class="btn pri" data-a="backup"${W.busy ? ' disabled' : ''}>${W.busy ? 'Backing up…' : 'Back up now'}</button>` : '') + `</div>`;
   h += `<div class="gl">Account</div><div class="grp">${provRow('OneDrive', 'Not connected')}</div>` +
-    `<p class="note">${isAndroid() ? 'Signing in opens the Microsoft page here in RM Browser' : 'Signing in opens your web browser'}, where you choose your Microsoft account. Sign-in is all it takes to get a backup back later. There is no passphrase.</p>` +
+    `<p class="note">${isAndroid() ? 'Signing in opens the Microsoft page here in RM Browser' : 'Signing in opens your web browser'}, where you choose your Microsoft account. Sign-in is all it takes to get a backup back later. Only saved passwords also need your backup password.</p>` +
     (!on && isAndroid() ? `<p class="note">Sign-in not working here? <button class="lnk" data-a="connect" data-p="OneDrive" data-flow="connect" data-ext="1">Use your phone's web browser</button></p>` : '') +
     (on || isAndroid() ? '' : `<p class="note">If your computer asks which app should open the sign-in link, choose your browser. You can also <button class="lnk" data-a="connectTab" data-p="OneDrive">sign in inside RM Browser</button> (Microsoft refused this on one computer, so it may not work).</p>`);
   h += `<div class="gl">What to back up</div><div class="grp">` +
     toggle('item', 'bookmarks', it.bookmarks, 'Bookmarks') +
     toggle('item', 'history', it.history, 'History') +
     toggle('item', 'tabs', it.tabs, 'Open tabs') +
-    toggle('item', 'settings', it.settings, 'Settings') + `</div>` +
-    `<p class="note">Saved passwords and addresses are not included. They stay on this ${DEV()}, encrypted.</p>`;
+    toggle('item', 'settings', it.settings, 'Settings') +
+    toggle('bkpw', 'passwords', it.passwords, 'Passwords and autofill', 'Saved passwords and addresses, locked with a backup password') +
+    (it.passwords && !F.bkform ? `<button class="row b" data-a="bkChange">Change backup password</button>` : '') + `</div>` +
+    (F.bkform ? bkForm(it.passwords) : it.passwords
+      ? `<p class="note">You need the backup password to restore them. It cannot be reset.</p>`
+      : `<p class="note">Off: saved passwords and addresses stay on this ${DEV()} only. A backup with passwords made earlier stays in OneDrive until you remove this device's backup.</p>`);
   h += `<div class="gl">Schedule</div><div class="grp">` +
     select('freq', b.frequency, ['Off', 'Daily', 'Weekly', 'On every change'], 'Back up') +
     toggle('wifi', 'wifi', b.wifi_only, 'Wi-Fi only') + `</div>` +
@@ -1240,6 +1277,11 @@ const provButtons = (fresh) =>
   `<div class="acts"><button class="btn pri" data-a="connect" data-p="OneDrive">Continue with OneDrive</button>` +
   (fresh ? `<button class="btn txt" data-a="fresh">Start fresh</button>` : `<button class="btn txt" data-a="close">Cancel</button>`) + `</div>`;
 
+const many = (n, one, more) => n + ' ' + (n === 1 ? one : more);
+const secretsLine = s => s.skipped
+  ? 'Passwords and autofill were left out.'
+  : 'Added ' + many(s.logins, 'saved password', 'saved passwords') + ' and ' + many(s.addresses, 'address', 'addresses') + '. Ones already saved here were kept as they are.';
+
 function dialogBody() {
   const welcome = route === 'welcome';
   const prov = (S.backup && S.backup.provider) || 'your account';
@@ -1247,7 +1289,7 @@ function dialogBody() {
   switch (W.step) {
     case 'provider':
       return `<h2 id="dt">${welcome ? 'Bring your data back' : 'Sign in to restore'}</h2>` +
-        `<p class="mut">Sign in to the Microsoft account that holds your backup. That is all it takes. There is no passphrase.</p>${provButtons(welcome)}` +
+        `<p class="mut">Sign in to the Microsoft account that holds your backup. If it holds passwords, you are asked for your backup password too.</p>${provButtons(welcome)}` +
         (isAndroid() ? `<p class="mut">Sign-in not working here? <button class="lnk" data-a="connect" data-p="OneDrive" data-ext="1">Use your phone's web browser</button></p>` : '');
     case 'wait':
       return `<h2 id="dt">Finish signing in</h2><p class="mut">${W.tab ? 'A sign-in tab opened next to this one. Choose your account in it. The tab closes by itself when you are done.' : (isAndroid() ? (W.external ? 'A sign-in page opened in your phone\'s web browser. Choose your account there, tap “Open RM Browser” when it appears, or just switch back to this app.' : 'Opening the Microsoft sign-in page…') : 'A sign-in page opened in your web browser. Choose your account there, then come back here.')}</p>` +
@@ -1267,10 +1309,18 @@ function dialogBody() {
           `<span class="sub">${esc((m.contents || []).join(', ') || 'Nothing listed')}</span></span></button>`).join('') + `</div>` +
         `<div class="acts"><button class="btn pri" data-a="doRestore">Restore this backup</button>` +
         (welcome ? `<button class="btn txt" data-a="fresh">Start fresh instead</button>` : `<button class="btn txt" data-a="close">Cancel</button>`) + `</div>`;
+    case 'pwask':
+      return `<h2 id="dt">Backup password</h2><p class="mut">The backup from ${esc(W.from || 'that device')} holds saved passwords and autofill. Type the backup password you chose for it.</p>` +
+        `<form id="rsform"><input class="inp wide" type="password" id="rspw" data-keep="1" aria-label="Backup password" placeholder="Backup password" autocomplete="current-password" value="${esc(F.rspw || '')}">` +
+        (F.rsErr ? `<p class="err" role="alert">${esc(F.rsErr)}</p>` : '') +
+        `<div class="acts"><button class="btn pri" type="submit">Restore</button>` +
+        `<button class="btn" type="button" data-a="rsSkip">Restore without passwords</button>` +
+        `<button class="btn txt" type="button" data-a="close">Cancel</button></div></form>`;
     case 'restoring':
       return `<h2 id="dt">Restoring</h2><p class="mut">Bringing your data back…</p><span class="prog" role="progressbar" aria-label="Restoring"><i></i></span>`;
     case 'done':
       return `<h2 id="dt">Restored</h2><p class="mut">Your data from ${esc(W.from || 'the backup')} is back${W.added ? ' (' + W.added + ' new bookmark' + (W.added === 1 ? '' : 's') + ')' : ''}.</p>` +
+        (W.secrets ? `<p class="mut">${esc(secretsLine(W.secrets))}</p>` : '') +
         `<div class="acts"><button class="btn pri" data-a="${welcome ? 'fresh' : 'close'}">${welcome ? 'Start browsing' : 'Done'}</button></div>`;
     case 'delete':
       return `<h2 id="dt">Delete this device's backup?</h2><p class="mut">This removes the backup made by ${esc(S.device_name)} from ${esc(prov)}. Backups from other devices stay.</p>` +
@@ -1305,7 +1355,7 @@ function render() {
     const el = $('#' + refocus);
     if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n); } catch (_) {} }
   } else if (W.step && W.step !== lastStep) {
-    const f = $('.dlg [data-a]');
+    const f = $('.dlg input') || $('.dlg [data-a]');
     if (f) f.focus();
   } else if (!W.step && route === 'newtab' && lastStep === null && !render.once && !isAndroid()) {
     const q = $('#q'); if (q) q.focus();
@@ -1315,7 +1365,10 @@ function render() {
 }
 
 // ---------------------------------------------------------------- actions
-function closeDialog() { W.step = route === 'welcome' ? 'provider' : null; render(); }
+function closeDialog() {
+  if (W.step === 'pwask') { post({ cmd: 'restoreCancel' }); F.rspw = F.rsErr = ''; }
+  W.step = route === 'welcome' ? 'provider' : null; render();
+}
 
 function act(a, d) {
   switch (a) {
@@ -1418,7 +1471,14 @@ function act(a, d) {
       // the phone shows the sign-in page here, then comes back to the address in "back"
       post(isAndroid() ? { cmd: a, provider: d.p, external: W.external, back: location.pathname + location.hash, restore: W.flow === 'restore' } : { cmd: a, provider: d.p }); break;
     case 'cancel': if (W.step === 'wait') post({ cmd: 'signInCancel' }); closeDialog(); break;
-    case 'close': W.step = null; render(); break;
+    case 'close': if (W.step === 'pwask') closeDialog(); else { W.step = null; render(); } break;
+    case 'bkpw':
+      if (S.backup.items.passwords) { F.bkform = false; post({ cmd: 'setItem', key: 'passwords', value: false }); }
+      else { F.bkform = !F.bkform; F.bkpw1 = F.bkpw2 = F.bkErr = ''; render(); const el = $('#bkpw1'); if (el) el.focus(); }
+      break;
+    case 'bkChange': F.bkform = true; F.bkpw1 = F.bkpw2 = F.bkErr = ''; render(); { const el = $('#bkpw1'); if (el) el.focus(); } break;
+    case 'bkNo': F.bkform = F.bkBusy = false; F.bkpw1 = F.bkpw2 = F.bkErr = ''; render(); break;
+    case 'rsSkip': F.rspw = F.rsErr = ''; W.step = 'restoring'; render(); post({ cmd: 'restoreSecrets', skip: true }); break;
     case 'disconnect': post({ cmd: 'disconnect' }); break;
     case 'switch': post({ cmd: 'disconnect' }); W.flow = 'restore'; W.step = 'provider'; render(); break;
     case 'restoreOpen':
@@ -1460,6 +1520,22 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('submit', e => {
+  if (e.target.id === 'bkform') {
+    e.preventDefault();
+    const a = $('#bkpw1').value, b = $('#bkpw2').value;
+    F.bkErr = [...a].length < 8 ? 'Use at least 8 characters.' : a !== b ? 'The two passwords are not the same.' : '';
+    if (!F.bkErr) { F.bkBusy = true; post({ cmd: 'bkPassword', password: a }); }
+    render();
+    return;
+  }
+  if (e.target.id === 'rsform') {
+    e.preventDefault();
+    const password = $('#rspw').value;
+    if (!password) return;
+    W.step = 'restoring'; render();
+    post({ cmd: 'restoreSecrets', password });
+    return;
+  }
   if (e.target.id === 'pwform') {
     e.preventDefault();
     const f = F.pwform;

@@ -7,6 +7,7 @@
 
 use super::{App, Host};
 use crate::passwords::{self, Save};
+use crate::secrets::{self, Sealed, Secrets};
 use crate::vault::{self, Vault};
 use crate::vault_key;
 use serde_json::{json, Value};
@@ -74,6 +75,39 @@ impl Auto {
             }
         }
         self.vault.as_mut().ok_or_else(|| "The saved passwords are not available.".to_string())
+    }
+
+    /// The saved passwords and addresses, locked for a backup.
+    /// None: nothing is saved yet, so there is nothing to put in.
+    pub(super) fn sealed_secrets(&mut self) -> Result<Option<Sealed>, String> {
+        let vt = self.vault()?;
+        let lock = vt.data.backup_lock.as_ref().ok_or_else(|| secrets::NOT_SET.to_string())?;
+        if !secrets::anything(&vt.data) {
+            return Ok(None);
+        }
+        secrets::seal(lock, &vt.data).map(Some)
+    }
+
+    pub(super) fn set_backup_password(&mut self, password: &str) -> Result<(), String> {
+        let lock = secrets::lock_from(password)?;
+        let vt = self.vault()?;
+        vt.data.backup_lock = Some(lock);
+        vt.save()
+    }
+
+    pub(super) fn forget_backup_password(&mut self) {
+        if !self.saved_something() {
+            return;
+        }
+        if let Ok(vt) = self.vault() {
+            vt.data.backup_lock = None;
+            let _ = vt.save();
+        }
+    }
+
+    /// Adds what a backup holds (see Vault::merge).
+    pub(super) fn merge(&mut self, s: Secrets) -> Result<(usize, usize), String> {
+        self.vault()?.merge(s.logins, s.never, s.addresses)
     }
 
     fn saved_something(&self) -> bool {
@@ -329,6 +363,10 @@ impl<H: Host> App<H> {
                     self.auto.vault = None;
                     self.auto.err = None;
                     self.auto.pending = None;
+                    // so that the next backup leaves the copy in OneDrive alone
+                    self.state.backup.items.passwords = false;
+                    self.state.save();
+                    self.push_state();
                     self.toast("Saved passwords and addresses deleted");
                 }
             },

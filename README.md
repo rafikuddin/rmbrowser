@@ -45,10 +45,11 @@ free Mac to build on). Much of it has not been tried on real devices.
 - **Languages** (computers; the phone app has only the preferred languages): Settings, Languages has Preferred languages, Spell check and Google Translate, like
   Chrome's. A "Translate page" item is in the main menu. See "Languages" below.
 - **Backup to OneDrive** (Google Drive backup was removed)
-  - Sign in with the account. No passphrase.
+  - Sign in with the account. Only saved passwords need a backup password as well.
   - One backup file per device, kept in an app-only folder.
   - On a fresh install, sign in and choose which device's backup to restore.
-  - What goes in: bookmarks, history, open tabs, settings (each can be switched off). Never passwords or addresses.
+  - What goes in: bookmarks, history, open tabs, settings (each can be switched off), and, if you turn it on, saved
+    passwords and addresses (see "Passwords and autofill in the backup").
 
 ## Android
 
@@ -57,7 +58,7 @@ The phone app is the Rust one in `android-rust/` (see "Android in Rust" below). 
 
 **If the Java app is still on your phone:** it stays there and works, but gets no more updates. The Rust app installs next to
 it and starts empty. Saved passwords and addresses do **not** move over. Bookmarks and history can: back up to OneDrive in the
-old app, then restore in the Rust one. Passwords are never part of a backup.
+old app, then restore in the Rust one. The Java app never put passwords in a backup.
 
 **Signing:** without your own key, GitHub signs each build with a throw-away key, so a newer build cannot be installed over
 the old one (remove it first, which deletes its data). To install over it, make a key once and add four repository secrets
@@ -255,6 +256,24 @@ cargo run            # debug build
 cargo build --release
 ```
 
+## Passwords and autofill in the backup
+
+Off until you turn it on: **Settings, Backup and Sync, Passwords and autofill**, then choose a backup password of at least
+8 characters. It works on computers and Android.
+
+- The saved passwords, the "never save" sites and the addresses are encrypted on the device before upload: Argon2id
+  (64 MiB, 3 passes) makes a key from the backup password, ChaCha20-Poly1305 encrypts with it (`src/secrets.rs`).
+- The backup password is not uploaded or kept. The device keeps the key made from it, inside the encrypted vault file,
+  so that later backups do not ask again.
+- Restoring asks for the backup password, or you can restore everything else without the passwords. Restoring only adds:
+  a password already saved for the same site and user name is kept as it is.
+- **If you forget the backup password, the passwords cannot be recovered from that backup.** Change it on a device that
+  still has them, then back up again.
+- Anyone who gets the backup file can try guessing the password on their own computer, so use a long one.
+- A backup without passwords never replaces one that has them (switch off, nothing saved yet, or the password store
+  deleted): the older one stays in the restore list until you use **Delete this device's backup**.
+- Versions from before this feature restore such a backup without the passwords.
+
 ## Cloud backup (OneDrive)
 
 Backup goes to **OneDrive** only. Google Drive backup was removed. Nothing has to be typed in: RM Browser comes with its
@@ -383,7 +402,7 @@ is under "Android in Rust".
   ChaCha20-Poly1305 (the `chacha20poly1305` crate). The 32-byte key is random and is kept in the system keychain (Windows
   Credential Manager, macOS Keychain, the Linux secret service) under `rm-browser` / `vault-key`, never next to the file.
   The file layout is `RMV1` + a 12-byte nonce + the encrypted data (`src/passwords.rs`); every save writes a new nonce and
-  swaps the file in whole. **Nothing is sent anywhere. Passwords and addresses are never part of a cloud backup.**
+  swaps the file in whole. **Passwords and addresses are sent nowhere, except inside the cloud backup if you turn that on (below).**
 - **Offer to save:** when you send a sign-in form, the browser keeps what you typed. If the next page has no password field
   any more (the login probably worked), a "Save password?" box appears at the top right with **Save**, **Never for this site**
   and **Not now**. A page that still shows a password field (a wrong password) gets no offer. If the same site and user name

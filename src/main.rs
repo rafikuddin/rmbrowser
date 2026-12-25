@@ -13,6 +13,7 @@ mod launch;
 mod oauth;
 mod passwords;
 mod permissions;
+mod secrets;
 mod sites;
 mod state;
 mod suggest;

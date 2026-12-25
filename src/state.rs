@@ -231,11 +231,13 @@ pub struct BackupItems {
     pub history: bool,
     pub tabs: bool,
     pub settings: bool,
+    /// Saved passwords and addresses, locked with a backup password. Off until the person sets one.
+    pub passwords: bool,
 }
 
 impl Default for BackupItems {
     fn default() -> Self {
-        Self { bookmarks: true, history: false, tabs: true, settings: true }
+        Self { bookmarks: true, history: false, tabs: true, settings: true, passwords: false }
     }
 }
 

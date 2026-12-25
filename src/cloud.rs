@@ -2,6 +2,7 @@
 //! Listing the files gives the "choose a backup" screen its rows.
 
 use crate::oauth::{self, http_err, Provider};
+use crate::secrets::Sealed;
 use crate::state::{Bookmark, HistoryItem, Settings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,6 +19,9 @@ pub struct Payload {
     pub history: Option<Vec<HistoryItem>>,
     pub tabs: Option<Vec<String>>,
     pub settings: Option<Settings>,
+    /// Saved passwords and addresses, locked with the backup password (secrets.rs). Only when that is switched on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<Sealed>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -63,7 +67,7 @@ pub fn delete_device(p: Provider, device_id: &str) -> Result<(), String> {
 
 // ---------------------------------------------------------------- OneDrive
 // OneDrive has no free-form file properties, so the listing details live in the file name:
-//   rm-<device_id>~<device-name>~<os>~<codes>.json      codes: b=bookmarks h=history t=tabs s=settings
+//   rm-<device_id>~<device-name>~<os>~<codes>.json      codes: b=bookmarks h=history t=tabs s=settings p=passwords
 
 const GRAPH: &str = "https://graph.microsoft.com/v1.0/me/drive";
 
@@ -89,6 +93,7 @@ fn m_parse(item: &Value) -> Option<BackupMeta> {
             'h' => Some("History"),
             't' => Some("Tabs"),
             's' => Some("Settings"),
+            'p' => Some("Passwords"),
             _ => None,
         })
         .map(String::from)
@@ -121,15 +126,31 @@ fn m_delete_device(at: &str, device_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Which of this device's older files a new upload makes obsolete. A backup without saved passwords never takes the
+/// place of one that has them (a switch turned off, or a password store that was deleted and started again): that
+/// one stays in the list until the person deletes this device's backup.
+fn superseded(list: Vec<BackupMeta>, pl: &Payload, new_id: &str) -> Vec<String> {
+    list.into_iter()
+        .filter(|m| m.device_id == pl.device_id && m.id != new_id)
+        .filter(|m| pl.secrets.is_some() || !m.contents.iter().any(|c| c == "Passwords"))
+        .map(|m| m.id)
+        .collect()
+}
+
 fn m_upload(at: &str, pl: &Payload) -> Result<(), String> {
-    m_delete_device(at, &pl.device_id)?; // the file name carries details, so replace instead of overwrite
     let name = format!("rm-{}~{}~{}~{}.json", pl.device_id, slug(&pl.device_name), slug(&pl.os), codes(&pl.contents));
     let body = serde_json::to_string(pl).map_err(|e| e.to_string())?;
-    ureq::put(&format!("{GRAPH}/special/approot:/{name}:/content"))
+    let answer = ureq::put(&format!("{GRAPH}/special/approot:/{name}:/content"))
         .set("Authorization", &bearer(at))
         .set("Content-Type", "application/json")
         .send_string(&body)
         .map_err(http_err)?;
+    // The new file is there: only now remove the ones it replaces. Without its id nothing is removed.
+    let new: Value = answer.into_json().map_err(json_err)?;
+    let Some(new_id) = new["id"].as_str() else { return Ok(()) };
+    for id in superseded(m_list(at)?, pl, new_id) {
+        ureq::delete(&format!("{GRAPH}/items/{id}")).set("Authorization", &bearer(at)).call().map_err(http_err)?;
+    }
     Ok(())
 }
 
@@ -142,4 +163,31 @@ fn m_download(at: &str, id: &str) -> Result<Payload, String> {
         return ureq::get(&link).call().map_err(http_err)?.into_json().map_err(json_err);
     }
     resp.into_json().map_err(json_err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta(id: &str, device: &str, codes: &str) -> BackupMeta {
+        let item = serde_json::json!({ "id": id, "name": format!("rm-{device}~Desk~Linux~{codes}.json") });
+        m_parse(&item).unwrap()
+    }
+
+    fn payload(secrets: bool) -> Payload {
+        let mut v = serde_json::json!({ "version": 1, "device_id": "me", "device_name": "Desk", "os": "Linux",
+            "created": "", "contents": [] });
+        if secrets {
+            v["secrets"] = serde_json::json!({ "v": 1 });
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn a_backup_without_passwords_does_not_remove_one_with_them() {
+        let files =
+            || vec![meta("new", "me", "bs"), meta("old", "me", "b"), meta("pw", "me", "bsp"), meta("x", "you", "b")];
+        assert_eq!(superseded(files(), &payload(false), "new"), ["old"]);
+        assert_eq!(superseded(files(), &payload(true), "new"), ["old", "pw"]);
+    }
 }

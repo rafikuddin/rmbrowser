@@ -22,6 +22,8 @@ mod cloud;
 mod oauth;
 #[path = "../../../src/passwords.rs"]
 mod passwords;
+#[path = "../../../src/secrets.rs"]
+mod secrets;
 #[path = "../../../src/state.rs"]
 mod state;
 // the list of search suggestions under the address bar: what may be asked, and how the answers are read

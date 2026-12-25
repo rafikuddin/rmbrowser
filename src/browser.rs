@@ -4,7 +4,7 @@ use crate::{
     cloud::{self, Payload},
     defaultbrowser, dialogs, files, launch,
     oauth::{self, Provider},
-    passwords, permissions, sites,
+    passwords, permissions, secrets, sites,
     state::{now_human, now_iso, DownloadItem, Settings, State},
     suggest, translate,
     update::{self, Status},
@@ -476,6 +476,8 @@ pub struct Browser {
     signin_tab: Option<u32>,
     /// The saved passwords and addresses. Opened the first time they are needed (see vault()).
     vault: Option<vault::Vault>,
+    /// A downloaded backup that waits for its backup password, and the page that asked for it.
+    pending_restore: Option<(u32, Payload)>,
     /// Why the vault could not be opened, shown in the settings. Kept until "Try again".
     vault_err: Option<String>,
     pending_pw: Option<PendingPw>,
@@ -573,6 +575,7 @@ impl Browser {
             site_rules: Default::default(),
             signin_tab: None,
             vault: None,
+            pending_restore: None,
             vault_err: None,
             pending_pw: None,
             pending_tr: None,
@@ -2129,12 +2132,117 @@ impl Browser {
         self.state.backup.provider.as_deref().and_then(Provider::parse)
     }
 
-    fn make_payload(&self) -> Payload {
+    /// The saved passwords and addresses, locked for a backup. A backup that should hold them and cannot is not made
+    /// at all, because it would take the place of the one that does.
+    /// None: nothing is saved yet, so there is nothing to put in.
+    fn sealed_secrets(&mut self) -> Result<Option<secrets::Sealed>, String> {
+        let vt = self.vault()?;
+        let lock = vt.data.backup_lock.as_ref().ok_or_else(|| secrets::NOT_SET.to_string())?;
+        if !secrets::anything(&vt.data) {
+            return Ok(None);
+        }
+        secrets::seal(lock, &vt.data).map(Some)
+    }
+
+    /// The person chose a backup password: passwords and autofill are part of backups from now on.
+    fn set_backup_password(&mut self, password: &str) -> Result<(), String> {
+        let lock = secrets::lock_from(password)?;
+        let vt = self.vault()?;
+        vt.data.backup_lock = Some(lock);
+        vt.save()?;
+        self.state.backup.items.passwords = true;
+        self.state.save();
+        Ok(())
+    }
+
+    /// Puts a downloaded backup back. `added` is how many saved passwords and addresses it brought (None: it had
+    /// none, or the person left them out).
+    fn apply_backup(&mut self, page: u32, payload: Payload, secrets_added: Option<(usize, usize)>) {
+        let had_secrets = payload.secrets.is_some();
+        let mut added = 0;
+        if let Some(list) = payload.bookmarks {
+            for b in list {
+                if !self.state.bookmarks.iter().any(|x| x.url == b.url) {
+                    self.state.bookmarks.push(b);
+                    added += 1;
+                }
+            }
+        }
+        if let Some(items) = payload.history {
+            for h in items {
+                if !self.state.history.iter().any(|x| x.url == h.url) {
+                    self.state.history.push(h);
+                }
+            }
+            self.state.history.truncate(500);
+        }
+        if let Some(s) = payload.settings {
+            // The download folder belongs to this computer (a path on another one means nothing here).
+            let local = self.state.settings.clone();
+            self.state.settings = s;
+            self.state.settings.download_dir = local.download_dir;
+            self.state.settings.migrate();
+            self.addons_gen += 1;
+            self.apply_page_zoom();
+            self.apply_frame();
+        }
+        if let Some(urls) = payload.tabs {
+            for u in urls.into_iter().take(10) {
+                self.new_tab_with(u, false);
+            }
+        }
+        self.state.save();
+        if self.tabs.iter().any(|t| t.id == page) {
+            self.select(page);
+        }
+        self.layout();
+        self.push_chrome();
+        self.push_all_pages();
+        let mut msg = json!({ "type": "restored", "from": payload.device_name, "added": added });
+        if had_secrets {
+            msg["secrets"] = match secrets_added {
+                Some((logins, addresses)) => json!({ "logins": logins, "addresses": addresses }),
+                None => json!({ "skipped": true }),
+            };
+        }
+        self.send_page(page, msg);
+    }
+
+    /// The answer to "this backup holds passwords": the backup password, or leave them out.
+    fn restore_secrets(&mut self, page: u32, password: &str, skip: bool) {
+        let again = json!({ "type": "error", "msg": "Start the restore again." });
+        let Some((asked_by, payload)) = self.pending_restore.take() else { return self.send_page(page, again) };
+        if asked_by != page {
+            self.pending_restore = Some((asked_by, payload));
+            return self.send_page(page, again);
+        }
+        if skip {
+            return self.apply_backup(page, payload, None);
+        }
+        let Some(sealed) = payload.secrets.as_ref() else { return self.apply_backup(page, payload, None) };
+        let merged = secrets::open(password, sealed)
+            .and_then(|s| self.vault().and_then(|vt| vt.merge(s.logins, s.never, s.addresses)));
+        match merged {
+            Ok(n) => self.apply_backup(page, payload, Some(n)),
+            Err(e) => {
+                // nothing has been restored yet: the person can try again or leave the passwords out
+                self.pending_restore = Some((page, payload));
+                self.send_page(page, json!({ "type": "restorePwError", "msg": e }));
+            }
+        }
+    }
+
+    fn make_payload(&mut self) -> Result<Payload, String> {
+        let secrets = if self.state.backup.items.passwords { self.sealed_secrets()? } else { None };
         let it = &self.state.backup.items;
         let mut contents: Vec<String> = vec![];
-        for (on, name) in
-            [(it.bookmarks, "Bookmarks"), (it.history, "History"), (it.tabs, "Tabs"), (it.settings, "Settings")]
-        {
+        for (on, name) in [
+            (it.bookmarks, "Bookmarks"),
+            (it.history, "History"),
+            (it.tabs, "Tabs"),
+            (it.settings, "Settings"),
+            (secrets.is_some(), "Passwords"),
+        ] {
             if on {
                 contents.push(name.to_string());
             }
@@ -2145,7 +2253,7 @@ impl Browser {
             "linux" => "Linux",
             other => other,
         };
-        Payload {
+        Ok(Payload {
             version: 1,
             device_id: self.state.device_id.clone(),
             device_name: self.state.device_name.clone(),
@@ -2158,7 +2266,8 @@ impl Browser {
                 self.tabs.iter().filter(|t| !t.private && !is_internal(&t.url)).map(|t| t.url.clone()).collect()
             }),
             settings: it.settings.then(|| self.state.settings.clone()),
-        }
+            secrets,
+        })
     }
 
     // ------------------------------------------------------------ updates
@@ -2973,6 +3082,9 @@ impl Browser {
                         self.vault = None;
                         self.vault_err = None;
                         self.pending_pw = None;
+                        // so that the next backup leaves the copy in OneDrive alone
+                        self.state.backup.items.passwords = false;
+                        self.state.save();
                         self.toast(id, "Saved passwords and addresses deleted");
                     }
                     Err(e) => self.toast(id, &e),
@@ -3235,6 +3347,16 @@ impl Browser {
                     "history" => it.history = flag,
                     "tabs" => it.tabs = flag,
                     "settings" => it.settings = flag,
+                    // only off: turning it on needs a backup password ("bkPassword")
+                    "passwords" if !flag => {
+                        it.passwords = false;
+                        if vault::exists() {
+                            if let Ok(vt) = self.vault() {
+                                vt.data.backup_lock = None;
+                                let _ = vt.save();
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 self.state.save();
@@ -3437,9 +3559,32 @@ impl Browser {
                 self.push_all_pages();
                 self.toast(id, "Disconnected. Your backups stay in the account.");
             }
+            "bkPassword" => match self.set_backup_password(&s("password")) {
+                Ok(()) => {
+                    self.push_all_pages();
+                    self.send_page(id, json!({ "type": "bkPasswordSet" }));
+                }
+                Err(e) => self.send_page(id, json!({ "type": "bkPasswordError", "msg": e })),
+            },
+            "restoreSecrets" => self.restore_secrets(id, &s("password"), v["skip"].as_bool() == Some(true)),
+            "restoreCancel" => self.pending_restore = None,
+            // a settings page that was opened or reloaded while a backup waits for its password
+            "restorePending" => {
+                let mut ask = None;
+                if let Some((page, payload)) = self.pending_restore.as_mut() {
+                    *page = id;
+                    ask = Some(json!({ "type": "needPassword", "from": payload.device_name }));
+                }
+                if let Some(msg) = ask {
+                    self.send_page(id, msg);
+                }
+            }
             "backupNow" => match self.provider() {
                 Some(p) => {
-                    let payload = self.make_payload();
+                    let payload = match self.make_payload() {
+                        Ok(payload) => payload,
+                        Err(e) => return self.send_page(id, json!({ "type": "error", "msg": e })),
+                    };
                     self.toast(id, "Backing up...");
                     self.spawn_cloud(id, move || {
                         cloud::upload(p, &payload)?;
@@ -3505,46 +3650,14 @@ impl Browser {
                 self.send_page(page, json!({ "type": "backups", "list": list }));
             }
             CloudMsg::Restored { page, payload } => {
-                let mut added = 0;
-                if let Some(list) = payload.bookmarks {
-                    for b in list {
-                        if !self.state.bookmarks.iter().any(|x| x.url == b.url) {
-                            self.state.bookmarks.push(b);
-                            added += 1;
-                        }
-                    }
+                if payload.secrets.is_some() {
+                    let from = payload.device_name.clone();
+                    self.pending_restore = Some((page, payload));
+                    self.send_page(page, json!({ "type": "needPassword", "from": from }));
+                } else {
+                    self.pending_restore = None;
+                    self.apply_backup(page, payload, None);
                 }
-                if let Some(items) = payload.history {
-                    for h in items {
-                        if !self.state.history.iter().any(|x| x.url == h.url) {
-                            self.state.history.push(h);
-                        }
-                    }
-                    self.state.history.truncate(500);
-                }
-                if let Some(s) = payload.settings {
-                    // The download folder belongs to this computer (a path on another one means nothing here).
-                    let local = self.state.settings.clone();
-                    self.state.settings = s;
-                    self.state.settings.download_dir = local.download_dir;
-                    self.state.settings.migrate();
-                    self.addons_gen += 1;
-                    self.apply_page_zoom();
-                    self.apply_frame();
-                }
-                if let Some(urls) = payload.tabs {
-                    for u in urls.into_iter().take(10) {
-                        self.new_tab_with(u, false);
-                    }
-                }
-                self.state.save();
-                if self.tabs.iter().any(|t| t.id == page) {
-                    self.select(page);
-                }
-                self.layout();
-                self.push_chrome();
-                self.push_all_pages();
-                self.send_page(page, json!({ "type": "restored", "from": payload.device_name, "added": added }));
             }
             CloudMsg::Deleted { page } => {
                 self.state.backup.last_backup = None;

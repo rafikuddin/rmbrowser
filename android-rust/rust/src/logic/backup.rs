@@ -5,6 +5,7 @@ use super::{web, App, Host};
 use crate::cloud::{self, BackupMeta, Payload};
 use crate::oauth::{self, Provider};
 use crate::rules;
+use crate::secrets;
 use crate::state::{self, Settings};
 use serde_json::{json, Value};
 
@@ -92,15 +93,23 @@ impl<H: Host> App<H> {
         self.state.backup.provider.as_deref().and_then(Provider::parse)
     }
 
-    fn make_payload(&self) -> Payload {
+    /// A backup that should hold the passwords and cannot is not made at all, because it would take the place of the
+    /// one that does.
+    fn make_payload(&mut self) -> Result<Payload, String> {
+        let secrets = if self.state.backup.items.passwords { self.auto.sealed_secrets()? } else { None };
         let it = &self.state.backup.items;
-        let contents =
-            [(it.bookmarks, "Bookmarks"), (it.history, "History"), (it.tabs, "Tabs"), (it.settings, "Settings")]
-                .iter()
-                .filter(|x| x.0)
-                .map(|x| x.1.to_string())
-                .collect();
-        Payload {
+        let contents = [
+            (it.bookmarks, "Bookmarks"),
+            (it.history, "History"),
+            (it.tabs, "Tabs"),
+            (it.settings, "Settings"),
+            (secrets.is_some(), "Passwords"),
+        ]
+        .iter()
+        .filter(|x| x.0)
+        .map(|x| x.1.to_string())
+        .collect();
+        Ok(Payload {
             version: 1,
             device_id: self.state.device_id.clone(),
             device_name: self.state.device_name.clone(),
@@ -113,7 +122,8 @@ impl<H: Host> App<H> {
                 self.tabs.list().iter().filter(|t| !t.private && web(&t.url)).map(|t| t.url.clone()).collect()
             }),
             settings: it.settings.then(|| self.state.settings.clone()),
-        }
+            secrets,
+        })
     }
 
     /// The buttons of Settings, Backup and Sync.
@@ -127,6 +137,11 @@ impl<H: Host> App<H> {
                     "history" => it.history = flag,
                     "tabs" => it.tabs = flag,
                     "settings" => it.settings = flag,
+                    // only off: turning it on needs a backup password ("bkPassword")
+                    "passwords" if !flag => {
+                        it.passwords = false;
+                        self.auto.forget_backup_password();
+                    }
                     _ => {}
                 }
             }
@@ -156,9 +171,39 @@ impl<H: Host> App<H> {
                 self.state.backup.account = None;
                 self.toast("Disconnected. Your backups stay in the account.");
             }
+            "bkPassword" => {
+                match self.auto.set_backup_password(v["password"].as_str().unwrap_or("")) {
+                    Ok(()) => {
+                        self.state.backup.items.passwords = true;
+                        self.state.save();
+                        self.push_state();
+                        self.to_page(r#"{"type":"bkPasswordSet"}"#);
+                    }
+                    Err(e) => self.to_page(&json!({"type": "bkPasswordError", "msg": e}).to_string()),
+                }
+                return;
+            }
+            "restoreSecrets" => {
+                let password = v["password"].as_str().unwrap_or("").to_string();
+                return self.restore_secrets(&password, v["skip"].as_bool() == Some(true));
+            }
+            "restoreCancel" => {
+                self.pending_restore = None;
+                return;
+            }
+            // a settings page that was opened or reloaded while a backup waits for its password
+            "restorePending" => {
+                if let Some(p) = &self.pending_restore {
+                    self.to_page(&json!({"type": "needPassword", "from": p.device_name}).to_string());
+                }
+                return;
+            }
             "backupNow" => {
                 let Some(p) = self.provider() else { return self.toast("Connect an account first.") };
-                let payload = self.make_payload();
+                let payload = match self.make_payload() {
+                    Ok(payload) => payload,
+                    Err(e) => return self.error_box(&e),
+                };
                 self.toast("Backing up...");
                 return self.host.spawn(job(move || cloud::upload(p, &payload).map(|_| Done::BackedUp)));
             }
@@ -336,7 +381,19 @@ impl<H: Host> App<H> {
                 self.to_page(&json!({"type": "backups", "list": list}).to_string());
                 return;
             }
-            Done::Restored(payload) => return self.restore(*payload),
+            Done::Restored(payload) => {
+                if payload.secrets.is_some() {
+                    let from = payload.device_name.clone();
+                    self.pending_restore = Some(*payload);
+                    self.to_page(&json!({"type": "needPassword", "from": from}).to_string());
+                    // shown if a website is in front by now: the question comes back with Backup and Sync
+                    self.toast("Open Backup and Sync to type your backup password");
+                } else {
+                    self.pending_restore = None;
+                    self.restore(*payload, None);
+                }
+                return;
+            }
             Done::Deleted => {
                 self.state.backup.last_backup = None;
                 self.toast("This device's backup was deleted");
@@ -348,8 +405,25 @@ impl<H: Host> App<H> {
         self.refresh_page();
     }
 
+    /// The answer to "this backup holds passwords": the backup password, or leave them out.
+    fn restore_secrets(&mut self, password: &str, skip: bool) {
+        let Some(payload) = self.pending_restore.take() else {
+            return self.to_page(r#"{"type":"error","msg":"Start the restore again."}"#);
+        };
+        let Some(sealed) = payload.secrets.as_ref().filter(|_| !skip) else { return self.restore(payload, None) };
+        match secrets::open(password, sealed).and_then(|s| self.auto.merge(s)) {
+            Ok(n) => self.restore(payload, Some(n)),
+            Err(e) => {
+                // nothing has been restored yet: the person can try again or leave the passwords out
+                self.pending_restore = Some(payload);
+                self.to_page(&json!({"type": "restorePwError", "msg": e}).to_string());
+            }
+        }
+    }
+
     /// Bookmarks and history are merged by address, the settings are replaced, up to ten tabs are opened.
-    fn restore(&mut self, payload: Payload) {
+    fn restore(&mut self, payload: Payload, secrets_added: Option<(usize, usize)>) {
+        let had_secrets = payload.secrets.is_some();
         let mut added = 0;
         for b in payload.bookmarks.unwrap_or_default() {
             if !self.state.bookmarks.iter().any(|x| x.url == b.url) {
@@ -382,7 +456,14 @@ impl<H: Host> App<H> {
         self.sync_cookies();
         self.push_bar();
         self.push_state();
-        self.to_page(&json!({"type": "restored", "from": payload.device_name, "added": added}).to_string());
+        let mut msg = json!({"type": "restored", "from": payload.device_name, "added": added});
+        if had_secrets {
+            msg["secrets"] = match secrets_added {
+                Some((logins, addresses)) => json!({"logins": logins, "addresses": addresses}),
+                None => json!({"skipped": true}),
+            };
+        }
+        self.to_page(&msg.to_string());
     }
 }
 
@@ -545,7 +626,7 @@ mod tests {
         app.on_bar("newPrivateTab", &json!({}));
         app.navigate("https://secret.example/");
         app.state.backup.items.history = true;
-        let p = app.make_payload();
+        let p = app.make_payload().unwrap();
         assert_eq!(p.tabs.as_deref(), Some(&["https://example.com/kept".to_string()][..]));
         let text = serde_json::to_string(&p).unwrap();
         assert!(!text.contains("secret.example"), "{text}");
@@ -560,7 +641,7 @@ mod tests {
         app.state.bookmarks.push(Bookmark { title: "Here".into(), url: "https://here.example/".into() });
         let mut theirs = Settings::default();
         theirs.theme = "Dark".into();
-        let mut p = app.make_payload();
+        let mut p = app.make_payload().unwrap();
         p.os = "Windows".into();
         p.device_name = "Desk".into();
         p.settings = Some(theirs);
@@ -577,5 +658,115 @@ mod tests {
         assert_eq!(app.tabs.len(), 2);
         assert_eq!(app.tabs.active_id(), before);
         assert!(evals(&log).contains("\"type\":\"restored\""));
+    }
+
+    const KEY: &str = "0f0e0d0c0b0a09080706050403020100000102030405060708090a0b0c0d0e0f";
+    const BKPW: &str = "tiger under a mango tree";
+
+    /// A phone with its key, one saved password and one address.
+    fn with_secrets() -> (App<Log>, Log) {
+        let (mut app, log) = connected();
+        app.on_android(&json!({"ev": "key", "hex": KEY}).to_string());
+        page(&mut app, json!({"cmd": "pwAdd", "site": "example.com", "username": "rafik", "password": "s3cret-word"}));
+        page(&mut app, json!({"cmd": "addrSave", "id": 0, "a": {"city": "Dhaka"}}));
+        (app, log)
+    }
+
+    #[test]
+    fn passwords_go_into_a_backup_only_after_a_backup_password_and_locked() {
+        let (mut app, log) = with_secrets();
+        assert!(app.make_payload().unwrap().secrets.is_none());
+        // the switch alone does not turn it on
+        page(&mut app, json!({"cmd": "setItem", "key": "passwords", "value": true}));
+        assert!(!app.state.backup.items.passwords);
+        page(&mut app, json!({"cmd": "bkPassword", "password": "short"}));
+        assert!(!app.state.backup.items.passwords && evals(&log).contains("bkPasswordError"));
+        page(&mut app, json!({"cmd": "bkPassword", "password": BKPW}));
+        assert!(app.state.backup.items.passwords && evals(&log).contains("bkPasswordSet"));
+        let p = app.make_payload().unwrap();
+        assert!(p.contents.contains(&"Passwords".to_string()) && p.secrets.is_some());
+        let text = serde_json::to_string(&p).unwrap();
+        for hidden in ["s3cret-word", "rafik", "Dhaka", BKPW] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
+        page(&mut app, json!({"cmd": "setItem", "key": "passwords", "value": false}));
+        assert!(app.make_payload().unwrap().secrets.is_none());
+    }
+
+    #[test]
+    fn a_backup_that_cannot_hold_the_passwords_is_not_made() {
+        let (mut app, log) = with_secrets();
+        app.state.backup.items.passwords = true; // switched on, but no backup password kept
+        assert!(app.make_payload().is_err());
+        page(&mut app, json!({"cmd": "backupNow"}));
+        assert_eq!(log.jobs.borrow().len(), 0); // nothing takes the place of the backup that is there
+    }
+
+    #[test]
+    fn restoring_passwords_needs_the_backup_password_and_only_adds() {
+        let (mut old, _log) = with_secrets();
+        page(&mut old, json!({"cmd": "bkPassword", "password": BKPW}));
+        let mut p = old.make_payload().unwrap();
+        p.bookmarks = Some(vec![Bookmark { title: "There".into(), url: "https://there.example/".into() }]);
+
+        let (mut app, log) = connected();
+        app.on_android(&json!({"ev": "key", "hex": KEY}).to_string());
+        app.on_done(Done::Restored(Box::new(p.clone())));
+        assert!(evals(&log).contains("needPassword"));
+        assert!(app.state.bookmarks.is_empty(), "nothing is restored before the answer");
+        page(&mut app, json!({"cmd": "restoreSecrets", "password": "not this one"}));
+        assert!(evals(&log).contains("restorePwError") && app.state.bookmarks.is_empty());
+        page(&mut app, json!({"cmd": "restoreSecrets", "password": BKPW}));
+        assert_eq!(app.state.bookmarks.len(), 1);
+        assert!(evals(&log).contains("\"logins\":1") && evals(&log).contains("\"addresses\":1"), "{}", evals(&log));
+        // a second restore adds nothing twice, and leaving the passwords out works
+        log.evals.borrow_mut().clear();
+        app.on_done(Done::Restored(Box::new(p.clone())));
+        page(&mut app, json!({"cmd": "restoreSecrets", "password": BKPW}));
+        assert!(evals(&log).contains("\"logins\":0") && evals(&log).contains("\"addresses\":0"));
+        log.evals.borrow_mut().clear();
+        app.on_done(Done::Restored(Box::new(p.clone())));
+        page(&mut app, json!({"cmd": "restoreSecrets", "skip": true}));
+        assert!(evals(&log).contains("\"skipped\":true"));
+        // cancelled: a later answer does nothing
+        app.on_done(Done::Restored(Box::new(p)));
+        page(&mut app, json!({"cmd": "restoreCancel"}));
+        log.evals.borrow_mut().clear();
+        page(&mut app, json!({"cmd": "restoreSecrets", "password": BKPW}));
+        assert!(!evals(&log).contains("restored"));
+    }
+
+    #[test]
+    fn a_web_page_cannot_set_or_use_the_backup_password() {
+        let (mut app, _log) = with_secrets();
+        app.on_ipc("https://evil.example/", &json!({"cmd": "bkPassword", "password": BKPW}).to_string());
+        assert!(!app.state.backup.items.passwords);
+    }
+
+    #[test]
+    fn a_waiting_restore_is_asked_again_and_a_lost_one_is_said() {
+        let (mut old, _log) = with_secrets();
+        page(&mut old, json!({"cmd": "bkPassword", "password": BKPW}));
+        let p = old.make_payload().unwrap();
+        let (mut app, log) = connected();
+        app.on_done(Done::Restored(Box::new(p)));
+        log.evals.borrow_mut().clear();
+        page(&mut app, json!({"cmd": "restorePending"}));
+        assert!(evals(&log).contains("needPassword"));
+        page(&mut app, json!({"cmd": "restoreCancel"}));
+        log.evals.borrow_mut().clear();
+        page(&mut app, json!({"cmd": "restoreSecrets", "password": BKPW}));
+        assert!(evals(&log).contains("Start the restore again"));
+    }
+
+    #[test]
+    fn an_empty_or_deleted_password_store_is_not_put_over_the_backup() {
+        let (mut app, _log) = connected();
+        app.on_android(&json!({"ev": "key", "hex": KEY}).to_string());
+        page(&mut app, json!({"cmd": "bkPassword", "password": BKPW}));
+        let p = app.make_payload().unwrap(); // nothing saved yet
+        assert!(p.secrets.is_none() && !p.contents.contains(&"Passwords".to_string()));
+        page(&mut app, json!({"cmd": "vaultReset"}));
+        assert!(!app.state.backup.items.passwords);
     }
 }

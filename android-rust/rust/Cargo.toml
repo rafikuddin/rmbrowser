@@ -15,6 +15,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rand = "0.8"
 dirs = "5"
 chacha20poly1305 = "0.10"
+argon2 = "0.5"
 # OneDrive backup (the same versions as the computer program)
 ureq = { version = "2", features = ["json"] }
 tiny_http = "0.12"

@@ -2,7 +2,8 @@
 //! ChaCha20-Poly1305. The key is 32 random bytes kept in the system keychain (Windows Credential Manager, macOS
 //! Keychain, the Linux secret service), never next to the file. The file layout is in passwords.rs.
 //!
-//! Passwords are not part of the cloud backup: this file never leaves the computer.
+//! This file never leaves the device. A cloud backup holds the passwords only if the person turns that on, and then
+//! locked with a backup password (secrets.rs).
 
 // Where the key comes from differs: `vault_key.rs` is the system keychain on computers, and the phone app has its own
 // (a key kept by the Android Keystore).
@@ -62,7 +63,7 @@ impl Address {
         self
     }
 
-    pub fn is_empty(&self) -> bool {
+    fn parts(&self) -> [&str; 9] {
         [
             &self.name,
             &self.org,
@@ -74,8 +75,10 @@ impl Address {
             &self.phone,
             &self.email,
         ]
-        .iter()
-        .all(|s| s.is_empty())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.parts().iter().all(|s| s.is_empty())
     }
 }
 
@@ -87,6 +90,8 @@ pub struct Data {
     /// Sites where the person chose "Never save".
     pub never: Vec<String>,
     pub addresses: Vec<Address>,
+    /// Set while passwords are part of the cloud backup (secrets.rs). It is in this file, so it is encrypted too.
+    pub backup_lock: Option<crate::secrets::Lock>,
 }
 
 pub struct Vault {
@@ -234,6 +239,55 @@ impl Vault {
     pub fn delete_login(&mut self, id: u32) -> Result<(), String> {
         self.data.logins.retain(|l| l.id != id);
         self.save()
+    }
+
+    /// Adds what a backup holds. Nothing that is saved here is changed or removed: a login that is already saved for a
+    /// site and user name keeps its password. Returns how many logins and addresses were added.
+    pub fn merge(
+        &mut self,
+        logins: Vec<Login>,
+        never: Vec<String>,
+        addresses: Vec<Address>,
+    ) -> Result<(usize, usize), String> {
+        let (mut new_logins, mut new_addresses) = (0, 0);
+        for mut l in logins {
+            // the same rules as for something typed in
+            let (Some(origin), Some(user), Some(pass)) = (
+                passwords::site_origin(&l.origin),
+                passwords::clean_username(&l.username),
+                passwords::clean_password(&l.password),
+            ) else {
+                continue;
+            };
+            if self.data.logins.len() >= MAX_LOGINS
+                || self.data.logins.iter().any(|x| x.origin == origin && x.username == user)
+            {
+                continue;
+            }
+            l.id = self.next();
+            (l.origin, l.username, l.password) = (origin, user, pass);
+            l.time = passwords::clean_field(&l.time, 60);
+            self.data.logins.push(l);
+            new_logins += 1;
+        }
+        for site in never {
+            let Some(origin) = passwords::site_origin(&site) else { continue };
+            if self.data.never.len() < MAX_NEVER && !self.data.never.contains(&origin) {
+                self.data.never.push(origin);
+            }
+        }
+        for a in addresses {
+            let mut a = a.cleaned();
+            let same = |x: &Address| Address { id: 0, ..x.clone() }.parts() == Address { id: 0, ..a.clone() }.parts();
+            if a.is_empty() || self.data.addresses.len() >= MAX_ADDRESSES || self.data.addresses.iter().any(same) {
+                continue;
+            }
+            a.id = self.next();
+            self.data.addresses.push(a);
+            new_addresses += 1;
+        }
+        self.save()?;
+        Ok((new_logins, new_addresses))
     }
 
     pub fn add_never(&mut self, origin: &str) -> Result<(), String> {

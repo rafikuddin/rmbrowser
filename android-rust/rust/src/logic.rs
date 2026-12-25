@@ -95,6 +95,8 @@ pub struct App<H: Host> {
     suggest_seq: u32,
     /// Set while the sign-in page is shown in the app itself (not in the phone's web browser).
     sign_in_page: Option<backup::InPage>,
+    /// A downloaded backup that waits for its backup password.
+    pending_restore: Option<crate::cloud::Payload>,
     /// A message for the browser's own page, given to it when it has loaded again.
     after_load: Option<String>,
     /// Where updating the app stands.
@@ -153,6 +155,7 @@ impl<H: Host> App<H> {
             cookies_sent: None,
             auto: autofill::Auto::new(),
             sign_in_page: None,
+            pending_restore: None,
             suggest_seq: 0,
             after_load: None,
             sign_in_seq: 0,
@@ -805,7 +808,8 @@ impl<H: Host> App<H> {
             "vaultOpen" | "vaultRetry" | "vaultReset" | "pwAdd" | "pwEdit" | "pwDelete" | "pwNeverRemove"
             | "pwReveal" | "addrSave" | "addrDelete" => self.vault_command(cmd, v),
             "setItem" | "setFrequency" | "setWifi" | "connect" | "signInCancel" | "disconnect" | "backupNow"
-            | "listBackups" | "restore" | "deleteBackup" => self.backup_command(cmd, v),
+            | "listBackups" | "restore" | "deleteBackup" | "bkPassword" | "restoreSecrets" | "restoreCancel"
+            | "restorePending" => self.backup_command(cmd, v),
             "checkUpdate" | "downloadUpdate" | "installUpdate" | "setUpdateAuto" => self.update_command(cmd, v),
             "downloadOpen" => self.download_open(v),
             "openDownloads" | "notifSettings" | "appSettings" => self.phone(serde_json::json!({ "do": cmd })),
