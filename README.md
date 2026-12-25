@@ -9,9 +9,10 @@ The computer versions use the operating system's own web engine
 (WebView2 on Windows, WebKit on macOS, WebKitGTK on Linux) through [`wry`](https://crates.io/crates/wry),
 with windows from [`tao`](https://crates.io/crates/tao).
 
-**Status: not compiled yet.** The author had no way to download crates, so the code has only been
-syntax-checked with `rustfmt` and the page scripts have been run against a mock. Expect a few
-compile errors on the first `cargo build` (see "Unverified" below). Paste them back and they are quick to fix.
+**Website and downloads:** <https://rafikuddin.github.io/rmbrowser/>
+
+**Status: early builds.** GitHub builds the Windows, Linux, macOS and Android versions (macOS only when GitHub has a
+free Mac to build on). Much of it has not been tried on real devices.
 
 ## What is in it
 

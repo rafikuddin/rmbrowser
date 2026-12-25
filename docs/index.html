@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RM Browser</title>
+<meta name="description" content="A small open source web browser for Windows, Android, Linux and macOS, written in Rust.">
+<link rel="icon" type="image/png" href="logo.png">
+<style>
+:root{--bg:#f6f9fa;--card:#fff;--ink:#0d1b24;--soft:#51626c;--line:#dbe4e8;--accent:#0b6b5c;--on:#fff;--blue:#0a55e8;--teal:#00c9a7}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1216;--card:#121c22;--ink:#e8f1f3;--soft:#9db0b8;--line:#22323a;--accent:#3fd1b4;--on:#05231d;color-scheme:dark}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent)}
+a:focus-visible{outline:3px solid var(--blue);outline-offset:2px;border-radius:4px}
+.wrap{max-width:1040px;margin:0 auto;padding-inline:20px}
+header .wrap{display:flex;align-items:center;gap:10px;padding-block:14px;flex-wrap:wrap}
+header img{width:32px;height:32px}
+header b{margin-right:auto}
+header a{text-decoration:none;font-size:15px;margin-left:6px}
+@media (max-width:420px){header a.wide{display:none}}
+.hero{text-align:center;padding-block:40px 32px}
+.hero img{width:104px;height:104px}
+h1{font-size:clamp(36px,8vw,64px);line-height:1.05;letter-spacing:-.03em;margin:12px 0 8px}
+.tag{margin:0;font-size:clamp(18px,3.4vw,24px);font-weight:600;background:linear-gradient(90deg,var(--blue),var(--teal));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{max-width:34em;margin:14px auto 24px;color:var(--soft)}
+.btn{display:inline-block;background:var(--accent);color:var(--on);font-weight:600;text-decoration:none;padding:13px 26px;border-radius:999px}
+.btn.ghost{background:none;color:var(--accent);border:1px solid var(--line)}
+.row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+figure{margin:0}
+.shots{display:flex;gap:20px;align-items:flex-end;justify-content:center}
+.shots img{display:block;width:100%;height:auto;border-radius:14px;border:1px solid var(--line);box-shadow:0 18px 40px rgba(6,40,50,.16)}
+.shots .pc{flex:1 1 auto;min-width:0}
+.shots .ph{flex:0 0 22%;min-width:0}
+figcaption{text-align:center;color:var(--soft);font-size:13px;margin-top:10px}
+section{padding-block:40px 0}
+h2{font-size:28px;letter-spacing:-.02em;margin:0 0 16px}
+h3{font-size:17px;margin:0 0 6px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.four{grid-template-columns:repeat(4,1fr)}
+@media (max-width:900px){.four{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){.four{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;min-width:0}
+.card p{margin:0 0 12px;color:var(--soft);font-size:15px}
+.card p:last-child{margin-bottom:0}
+.card.mine{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.dl{display:flex;flex-direction:column}
+.dl .btn{margin-top:auto;text-align:center}
+.dl .btn.off{background:var(--line);color:var(--soft);pointer-events:none}
+.dl small{color:var(--soft);min-height:1.6em;margin-top:6px;text-align:center}
+ul{padding-left:20px;margin:0}
+li{margin:4px 0;color:var(--soft);font-size:15px}
+li b{color:var(--ink);font-weight:600}
+footer{margin-top:48px;border-top:1px solid var(--line);color:var(--soft);font-size:14px}
+footer .wrap{padding-block:20px 32px;display:flex;gap:16px;flex-wrap:wrap}
+@media (max-width:620px){.shots{flex-direction:column;align-items:center}.shots .ph{flex:none;width:62%}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <img src="logo.png" alt="" width="32" height="32"><b>RM Browser</b>
+  <a href="#download">Download</a>
+  <a class="wide" href="#features">Features</a>
+  <a href="https://github.com/rafikuddin/rmbrowser">GitHub</a>
+</div></header>
+
+<main>
+<div class="wrap hero">
+  <img src="logo.png" alt="RM Browser shield logo" width="104" height="104">
+  <h1>RM Browser</h1>
+  <p class="tag">Open source. Private. Secure.</p>
+  <p class="lead">A small web browser written in Rust, with an ad blocker built in. For Windows, Android, Linux and macOS.</p>
+  <div class="row">
+    <a class="btn" id="main" href="#download">Download</a>
+    <a class="btn ghost" href="https://github.com/rafikuddin/rmbrowser">View the source</a>
+  </div>
+</div>
+
+<div class="wrap">
+  <figure>
+    <div class="shots">
+      <img class="pc" src="desktop.png" width="1920" height="1184" alt="RM Browser on a computer: tab, toolbar, bookmarks bar and new tab page">
+      <img class="ph" src="phone.png" width="786" height="1280" alt="RM Browser on an Android phone: toolbar and new tab page">
+    </div>
+    <figcaption>Drawn from the browser's own interface, with sample bookmarks.</figcaption>
+  </figure>
+</div>
+
+<section id="download"><div class="wrap">
+  <h2>Download</h2>
+  <p id="when" style="color:var(--soft);margin-top:-8px">Latest automatic build.</p>
+  <div class="grid four">
+    <div class="card dl" data-os="windows">
+      <h3>Windows</h3><p>Windows 10 or 11, 64-bit. Installer.</p>
+      <a class="btn" data-file="RM-Browser-Setup.exe" href="https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-Setup.exe">Download .exe</a><small></small>
+    </div>
+    <div class="card dl" data-os="android">
+      <h3>Android</h3><p>Android 10 or later. APK file.</p>
+      <a class="btn" data-file="RM-Browser-android-rust.apk" data-alt="RM-Browser-android-rust-test.apk" href="https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-android-rust.apk">Download .apk</a><small></small>
+    </div>
+    <div class="card dl" data-os="linux">
+      <h3>Linux</h3><p>64-bit, Debian or Ubuntu. <a data-file="RM-Browser-linux-x64.tar.gz" href="https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-linux-x64.tar.gz">Or the .tar.gz</a>.</p>
+      <a class="btn" data-file="RM-Browser-linux-amd64.deb" href="https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-linux-amd64.deb">Download .deb</a><small></small>
+    </div>
+    <div class="card dl" data-os="mac">
+      <h3>macOS</h3><p>macOS 11 or later, Apple silicon and Intel.</p>
+      <a class="btn" data-file="RM-Browser-macos-universal.zip" href="https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-macos-universal.zip">Download .zip</a><small></small>
+    </div>
+  </div>
+  <p style="color:var(--soft);font-size:15px">There is no iPhone or iPad version.</p>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Installing</h2>
+  <p>These are early builds and much has not been tried on real devices. Your system may warn you, because the files are not from an app store or a paid publisher. Continue only if you downloaded the file from this page.</p>
+  <div class="grid">
+    <div class="card"><h3>Windows</h3><p>If SmartScreen appears, choose <b>More info</b>, then <b>Run anyway</b>.</p></div>
+    <div class="card"><h3>Android</h3><p>Open the APK. If asked, allow your web browser to install unknown apps.</p></div>
+    <div class="card"><h3>macOS</h3><p>Unzip and open the app. If it is blocked, go to <b>System Settings, Privacy &amp; Security</b> and choose <b>Open Anyway</b>.</p></div>
+  </div>
+</div></section>
+
+<section id="features"><div class="wrap">
+  <h2>Features</h2>
+  <div class="grid">
+    <div class="card"><h3>Browsing</h3><ul>
+      <li>Tabs and private tabs</li>
+      <li>Search suggestions in the address bar</li>
+      <li>Bookmarks, history and downloads</li>
+      <li>Page translation</li>
+      <li>Tab groups and reading mode on Android</li>
+      <li>Vertical tabs on computers</li>
+    </ul></div>
+    <div class="card"><h3>Protection</h3><ul>
+      <li>Ad, tracker and pop-up blockers</li>
+      <li>Hide cookie pop-ups and dark pages</li>
+      <li>Permissions for each website</li>
+      <li>Encrypted password manager</li>
+      <li>HTTPS-only option for typed addresses</li>
+    </ul></div>
+    <div class="card"><h3>Yours to keep</h3><ul>
+      <li>Optional backup to your own OneDrive</li>
+      <li>Passwords are never put in the backup</li>
+      <li>Updates from GitHub releases</li>
+      <li>Light and dark themes</li>
+    </ul></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>What leaves your device</h2>
+  <div class="card"><ul>
+    <li><b>Websites and searches</b> go to the sites and search engine you use.</li>
+    <li><b>Search suggestions</b> send what you type to your search engine. You can turn this off.</li>
+    <li><b>Translate</b> sends the page's text to Google.</li>
+    <li><b>Backup</b> goes to your OneDrive, only if you connect it.</li>
+    <li><b>Update checks</b> ask GitHub for a newer build.</li>
+    <li><b>Private tabs on Android</b> are not saved to history, but share cookies with normal tabs.</li>
+  </ul></div>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <a href="https://github.com/rafikuddin/rmbrowser">Source code</a>
+  <a href="https://github.com/rafikuddin/rmbrowser/issues">Report a problem</a>
+  <a href="https://github.com/rafikuddin/rmbrowser/blob/main/LICENSE">Apache License 2.0</a>
+</div></footer>
+
+<script>
+(function () {
+  var ua = navigator.userAgent;
+  var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  var os = ios ? '' : /Android/.test(ua) ? 'android' : /Windows/.test(ua) ? 'windows' : /Macintosh/.test(ua) ? 'mac' : /Linux/.test(ua) ? 'linux' : '';
+  var names = { windows: 'Windows', android: 'Android', linux: 'Linux', mac: 'macOS' };
+  var card = os && document.querySelector('[data-os="' + os + '"]');
+  var main = document.getElementById('main');
+  function pointMain() {
+    if (!card) return;
+    var b = card.querySelector('.btn');
+    var there = !b.classList.contains('off');
+    main.href = there ? b.href : '#download';
+    main.textContent = there ? 'Download for ' + names[os] : 'Download';
+  }
+  if (card) card.classList.add('mine');
+  pointMain();
+
+  // show sizes, and grey out a file the latest build does not have
+  fetch('https://api.github.com/repos/rafikuddin/rmbrowser/releases/tags/latest')
+    .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    .then(function (rel) {
+      var have = {}, newest = '';
+      (rel.assets || []).forEach(function (a) { have[a.name] = a; if (a.updated_at > newest) newest = a.updated_at; });
+      document.querySelectorAll('a[data-file]').forEach(function (link) {
+        var a = have[link.dataset.file] || have[link.dataset.alt];
+        var isButton = link.classList.contains('btn');
+        if (a) {
+          link.href = a.browser_download_url;
+          if (isButton) link.nextElementSibling.textContent = (a.size / 1048576).toFixed(1) + ' MB';
+        } else if (isButton) {
+          link.classList.add('off');
+          link.removeAttribute('href');
+          link.nextElementSibling.textContent = 'Not in the latest build';
+        } else {
+          link.removeAttribute('href');
+        }
+      });
+      if (newest) document.getElementById('when').textContent = 'Latest automatic build, ' + new Date(newest).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '.';
+      pointMain();
+    })
+    .catch(function () {});
+})();
+</script>
+</body>
+</html>
