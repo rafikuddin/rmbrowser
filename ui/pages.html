@@ -1314,7 +1314,7 @@ function licensesPage() {
   loadLicenses();
   const L = window.RM_LICENSES;
   if (!L) return `<p class="note">${licFailed ? 'The list of licenses could not be loaded.' : 'Loading…'}</p>`;
-  const own = `<div class="grp"><button class="row b" data-a="go" data-u="https://github.com/rafikuddin/rmbrowser/blob/main/LICENSE"><div class="tx">RM Browser<div class="sub">Apache License 2.0</div></div></button></div>`;
+  const own = `<div class="grp"><button class="row b" data-a="go" data-u="https://github.com/rafikuddin/rmbrowser/blob/main/LICENSE"><div class="tx">RM Browser<div class="sub">Copyright 2026 The RM Browser Authors · Apache License 2.0</div></div></button></div>`;
   return own + `<div class="gl">Built with</div><div class="grp">` + L.packages.map((p, i) => {
     const open = F.lic === i;
     return `<button class="row b" data-a="lic" data-i="${i}" aria-expanded="${open}"><div class="tx">${esc(p.n)}<div class="sub">${esc([p.v, p.l].filter(Boolean).join(' · '))}</div></div></button>` +

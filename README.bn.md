@@ -1,0 +1,64 @@
+<div align="center">
+
+<img src="assets/rm-browser.png" alt="RM Browser shield logo" width="120">
+
+# RM Browser
+
+🇺🇸 [English](README.md) | 🇧🇩 [বাংলা](README.bn.md)
+
+![Version](https://img.shields.io/badge/version-v0.1.0-2f7ec1?style=for-the-badge)<br>
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-7b1f7a?style=for-the-badge)<br>
+![Rust](https://img.shields.io/badge/Rust-2021-d9b32c?style=for-the-badge&logo=rust&logoColor=white) [![License](https://img.shields.io/badge/license-Apache%202.0-73aa30?style=for-the-badge)](LICENSE)
+
+[![Build](https://img.shields.io/github/actions/workflow/status/rafikuddin/rmbrowser/build.yml?label=build&logo=github)](https://github.com/rafikuddin/rmbrowser/actions)
+![Downloads](https://img.shields.io/github/downloads/rafikuddin/rmbrowser/total?label=downloads)
+![Stars](https://img.shields.io/github/stars/rafikuddin/rmbrowser?label=stars&logo=github)
+
+কম্পিউটার ও ফোনের জন্য ছোট, দ্রুত ও ওপেন সোর্স একটি ওয়েব ব্রাউজার, Rust ভাষায় তৈরি।
+
+<a href="https://rafikuddin.github.io/rmbrowser/"><img src="docs/banner.png" alt="RM Browser on a computer and on a phone" width="100%"></a>
+
+</div>
+
+## ডাউনলোড
+
+| সিস্টেম | ফাইল |
+| --- | --- |
+| Windows 10/11 | [Installer (.exe)](https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-Setup.exe) |
+| Android | [APK](https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-android-rust.apk) |
+| Linux (Debian, Ubuntu) | [.deb](https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-linux-amd64.deb) · [.tar.gz](https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-linux-x64.tar.gz) |
+| macOS | [.zip](https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-macos-universal.zip) |
+
+অথবা **[ওয়েবসাইট](https://rafikuddin.github.io/rmbrowser/)** থেকে আপনার ডিভাইসের ফাইলটি নিন।
+
+> Windows ইনস্টলারটিতে এখনো কোড সাইন করা হয়নি, তাই Windows সতর্ক করতে বা আটকে দিতে পারে।
+
+## সুবিধাসমূহ
+
+- 🗂️ **ট্যাব** — প্রাইভেট ট্যাব, বুকমার্ক, হিস্টরি ও ডাউনলোড; Android-এ ট্যাব গ্রুপ
+- 🔎 **অ্যাড্রেস বার** — আপনার দেখা সাইট ও সার্চ ইঞ্জিনের (Google, Bing, DuckDuckGo, Ecosia) সাজেশন
+- 🛡️ **বিল্ট-ইন ব্লকার** — বিজ্ঞাপন, ট্র্যাকার, পপ-আপ ও কুকি ব্যানার বন্ধ করে; পেজ ডার্ক করা যায়
+- 🔑 **পাসওয়ার্ড ও অটোফিল** — আপনার ডিভাইসে এনক্রিপ্ট করে রাখা হয়
+- 🌐 Google Translate দিয়ে **পেজ অনুবাদ**
+- ☁️ **নিজের OneDrive-এ ব্যাকআপ**, পাসওয়ার্ড আলাদা ব্যাকআপ পাসওয়ার্ড দিয়ে সুরক্ষিত
+- 🔄 **আপডেট** — নতুন সংস্করণ নিজে থেকেই খোঁজে (Linux-এ নিজে ইনস্টল করতে হয়)
+- 📱 **Android-এ** — রিডিং মোড, পেজ পড়ে শোনা, ভয়েস সার্চ ও টুলবার শর্টকাট
+
+## সোর্স থেকে বিল্ড
+
+```sh
+cargo run             # debug build
+cargo build --release
+```
+
+প্রতিটি সিস্টেমে কী কী লাগে এবং Android বিল্ড করার নিয়ম **[ডেভেলপার নোটে](DEVELOPMENT.md)** আছে (ইংরেজিতে)।
+
+## অবস্থা
+
+এটি প্রাথমিক সংস্করণ। অনেক কিছুই এখনো আসল ডিভাইসে পরীক্ষা করা হয়নি। সমস্যা পেলে [issue খুলুন](https://github.com/rafikuddin/rmbrowser/issues)।
+
+## আইনি তথ্য
+
+[প্রাইভেসি পলিসি](https://rafikuddin.github.io/rmbrowser/privacy.html) · [ব্যবহারের শর্ত](https://rafikuddin.github.io/rmbrowser/terms.html) · [Apache License 2.0](LICENSE)
+
+© 2026 The RM Browser Authors
