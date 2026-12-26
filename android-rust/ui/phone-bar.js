@@ -192,6 +192,7 @@
     down: '<svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>',
     find: '<svg viewBox="0 0 24 24"><path d="M20 19.59V8l-6-6H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c.45 0 .85-.15 1.19-.4l-4.43-4.43c-.8.52-1.74.83-2.76.83-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5c0 1.02-.31 1.96-.83 2.75L20 19.59zM9 13c0 1.66 1.34 3 3 3s3-1.34 3-3-1.34-3-3-3-3 1.34-3 3z"/></svg>',
     translate: '<svg viewBox="0 0 24 24"><path d="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/></svg>',
+    mic: '<svg viewBox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/></svg>',
     listen: '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>',
     stop: '<svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-4-4h8V8H8v8z"/></svg>',
     reader: '<svg viewBox="0 0 24 24"><path d="M13 12h7v1.5h-7zm0-2.5h7V11h-7zm0 5h7V16h-7zM21 4H3c-1.1 0-2 .9-2 2v13c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 15h-9V6h9v13z"/></svg>',
@@ -327,6 +328,21 @@
     return t;
   };
 
+  // ---- the toolbar shortcut (Settings, Toolbar shortcut)
+  const shortcutButton = () => {
+    const web = isWeb();
+    const pick = {
+      newtab: () => [ICON.plus, 'New tab', () => send('newTab')],
+      voice: () => [ICON.mic, 'Voice search', () => send('voice')],
+      share: () => web && [ICON.share, 'Share this page', () => send('share')],
+      translate: () => web && [ICON.translate, 'Translate', openTranslate],
+      bookmark: () => web && [S.bookmarked ? ICON.star : ICON.starOff, S.bookmarked ? 'Remove bookmark' : 'Add bookmark', () => send('toggleBookmark')],
+      listen: () => web && [L.on ? ICON.stop : ICON.listen, L.on ? 'Stop listening' : 'Listen to this page', L.on ? listenStop : listenStart],
+    };
+    const [icon, label, fn] = (Object.prototype.hasOwnProperty.call(pick, S.shortcut) && pick[S.shortcut]()) || [];
+    return fn ? iconBtn(icon, label, () => { panel = ''; fn(); draw(); }, 'sc') : null;
+  };
+
   const draw = () => {
     if (!root) return;
     wrap.className = 't' + (dark() ? ' dark' : '');
@@ -391,6 +407,8 @@
       pill.append(el('span', { html: S.priv ? ICON.incognito : insecure ? ICON.warn : secure ? ICON.lock : ICON.search }), addressText());
       bar.append(pill);
       bar.append(reload);
+      const extra = shortcutButton();
+      if (extra) bar.append(extra);
       bar.append(iconBtn('<div class="count"></div>', 'Tabs', () => setPanel(panel === 'tabs' ? '' : 'tabs')));
       bar.append(iconBtn(ICON.more, 'Menu', () => setPanel(panel === 'menu' ? '' : 'menu')));
       const c = bar.querySelector('.count');
@@ -957,55 +975,41 @@
     return /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/.test(t) ? t : '';
   };
 
-  const L = { on: false, paused: false, parts: [], i: 0, gen: 0, lang: '' };
-
-  const canSpeak = () => !!window.speechSynthesis && typeof window.SpeechSynthesisUtterance === 'function';
+  // The web view has no voice of its own (no speechSynthesis): the app says the pieces with the phone's text-to-speech.
+  // A new number for every piece, so that the end of one that was stopped is not taken for the end of the one after it.
+  const L = { on: false, paused: false, parts: [], i: 0, gen: Math.floor(Math.random() * 1e9), lang: '' };
 
   function listenStop() {
     const was = L.on;
     L.on = false;
     L.paused = false;
     L.gen++;
-    try {
-      if (canSpeak()) window.speechSynthesis.cancel();
-    } catch (e) {
-      /* nothing is being said */
+    if (was) {
+      send('speakStop');
+      draw();
     }
-    if (was) draw();
   }
 
   function speakPart() {
-    const gen = ++L.gen; // callbacks of an earlier piece see another number and do nothing
-    try {
-      const u = new window.SpeechSynthesisUtterance(L.parts[L.i]);
-      const tag = speechTag(L.lang);
-      if (tag) u.lang = tag;
-      u.onend = () => {
-        if (gen !== L.gen || !L.on || L.paused) return;
-        L.i++;
-        if (L.i >= L.parts.length) listenStop();
-        else speakPart();
-      };
-      u.onerror = e => {
-        if (gen !== L.gen) return;
-        const why = e && e.error;
-        if (why === 'canceled' || why === 'interrupted') return;
-        listenStop();
-        toast('The phone could not read this page aloud.');
-      };
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(u);
-    } catch (e) {
-      listenStop();
-      toast('The phone could not read this page aloud.');
+    send('speak', { id: ++L.gen, text: L.parts[L.i], lang: speechTag(L.lang) });
+  }
+
+  /** The app says how a piece went. */
+  function spoken(m) {
+    if (m.id !== L.gen || !L.on || L.paused) return;
+    if (m.result === 'done') {
+      L.i++;
+      if (L.i >= L.parts.length) listenStop();
+      else speakPart();
+      return;
     }
+    listenStop();
+    toast(m.result === 'novoice'
+      ? 'The phone has no voice for this language. Add one in the phone\u2019s Text-to-speech settings.'
+      : 'The phone could not read this page aloud.');
   }
 
   function listenStart() {
-    if (!canSpeak()) {
-      toast('This web view cannot read pages aloud.');
-      return;
-    }
     let o = null;
     try {
       const r = readerRun('text');
@@ -1020,7 +1024,8 @@
     }
     L.on = true;
     L.paused = false;
-    L.parts = chunks(text, 3000);
+    send('listened');
+    L.parts = chunks(text, 600); // short pieces: Resume starts again at the piece it stopped in
     L.i = 0;
     L.lang = o.lang || '';
     draw();
@@ -1035,11 +1040,7 @@
     } else {
       L.paused = true;
       L.gen++;
-      try {
-        window.speechSynthesis.cancel();
-      } catch (e) {
-        /* nothing is being said */
-      }
+      send('speakStop');
     }
     draw();
   }
@@ -1158,7 +1159,7 @@
       const desk = menuRow(ICON.desktop, 'Desktop site', () => send('toggleDesktop'));
       desk.append(el('span', { class: 'chk' + (S.desktop ? ' on' : ''), html: S.desktop ? ICON.check : '', role: 'checkbox', 'aria-checked': S.desktop ? 'true' : 'false' }));
       section(
-        menuRow(ICON.share, 'Share\u2026', share),
+        menuRow(ICON.share, 'Share\u2026', () => send('share')),
         menuRow(ICON.find, 'Find in page', findOpen),
         S.translated ? menuRow(ICON.translate, 'Show original', () => send('showOriginal')) : menuRow(ICON.translate, 'Translate\u2026', openTranslate),
         L.on ? menuRow(ICON.stop, 'Stop listening', listenStop) : menuRow(ICON.listen, 'Listen to this page', listenStart),
@@ -1179,28 +1180,6 @@
     );
     // the first line of the menu is the round buttons, which need no line above them
     return m;
-  };
-
-  const share = () => {
-    const data = { title: S.title || '', url: S.url };
-    if (navigator.share) {
-      navigator.share(data).catch(() => {});
-      return;
-    }
-    // no share sheet in this web view: copy the address instead
-    const ta = doc.createElement('textarea');
-    ta.value = S.url;
-    ta.setAttribute('style', 'position:fixed;opacity:0;top:0;left:0');
-    (doc.body || root).append(ta);
-    ta.select();
-    let ok = false;
-    try {
-      ok = doc.execCommand('copy');
-    } catch (e) {
-      ok = false;
-    }
-    ta.remove();
-    toast(ok ? 'Address copied' : 'Could not copy the address');
   };
 
   // ---------------------------------------------------------------- state
@@ -1232,6 +1211,7 @@
         if (typeof m.theme === 'string') S.theme = m.theme;
         S.priv = !!m.private;
         S.home = !!m.home; // the Home button of the toolbar (Settings, Appearance)
+        S.shortcut = typeof m.shortcut === 'string' ? m.shortcut : '';
         S.site = typeof m.site === 'string' ? m.site : null;
         S.paused = !!m.paused;
         S.desktop = !!m.desktop;
@@ -1277,6 +1257,9 @@
         if (panel === 'translate') draw();
         break;
       }
+      case 'spoken':
+        spoken(m);
+        break;
       case 'toast':
         toast(m.msg);
         break;
@@ -1326,11 +1309,7 @@
     send('barInit', { url: window.location.href, title: doc.title || '' });
   };
   window.addEventListener('pagehide', () => {
-    try {
-      if (L.on && canSpeak()) window.speechSynthesis.cancel();
-    } catch (e) {
-      /* nothing is being said */
-    }
+    if (L.on) send('speakStop');
   });
   window.addEventListener('load', applyDesktop);
   // the page was laid out wider (or the phone turned): the bar is sized again

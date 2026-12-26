@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.speech.RecognizerIntent;
 import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.URLUtil;
@@ -40,6 +41,9 @@ final class Bridge {
     /** What the activity does for this class. */
     interface Host {
         void ask(String[] permissions, Consumer<Boolean> done);
+
+        /** Opens another screen of the phone and hands back what it answers, or null when it was closed. */
+        void forResult(Intent ask, Consumer<Intent> done);
     }
 
     private static final int REQUEST_DEFAULT = 41;
@@ -52,6 +56,7 @@ final class Bridge {
     private final Host host;
     private final Sites sites;
     private final Fill fill;
+    private final Speaker speaker;
     private WebView web;
     private boolean ready;
     private volatile boolean onScreen;
@@ -66,6 +71,7 @@ final class Bridge {
         this.host = host;
         this.sites = new Sites(act, host, this);
         this.fill = new Fill(act, this);
+        this.speaker = new Speaker(act, this);
     }
 
     /** Implemented in Rust (app.rs). The library is loaded by wry before anything here calls it. */
@@ -215,6 +221,18 @@ final class Bridge {
             case "installQuiet":
                 installQuietly(new File(o.optString("path")));
                 break;
+            case "voice":
+                voiceSearch();
+                break;
+            case "share":
+                share(o.optString("url"), o.optString("title"));
+                break;
+            case "speak":
+                speaker.say(o.optLong("id"), o.optString("text"), o.optString("lang"));
+                break;
+            case "speakStop":
+                speaker.stop();
+                break;
             case "suggestHide":
                 fill.hide();
                 break;
@@ -257,6 +275,7 @@ final class Bridge {
         }
         sites.close();
         fill.close();
+        speaker.close();
         ready = false;
     }
 
@@ -266,6 +285,32 @@ final class Bridge {
         } catch (RuntimeException e) {
             toast(otherwise);
         }
+    }
+
+    /** The phone's own "speak now" screen (usually Google's). It listens, so RM Browser needs no microphone for it. */
+    private void voiceSearch() {
+        Intent ask = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search");
+        try {
+            host.forResult(ask, answer -> {
+                ArrayList<String> heard =
+                        answer == null ? null : answer.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (heard != null && !heard.isEmpty()) send(msg("heard", "text", heard.get(0)));
+            });
+        } catch (RuntimeException e) {
+            toast("This phone has no voice search. Install or turn on the Google app.");
+        }
+    }
+
+    /** The phone's own share sheet, with the address of the page. */
+    private void share(String url, String title) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, url)
+                .putExtra(Intent.EXTRA_SUBJECT, title);
+        open(Intent.createChooser(send, "Share link"), "No app on this phone can share a link.");
     }
 
     private void notificationSettings() {

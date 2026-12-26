@@ -75,6 +75,11 @@ pub struct Settings {
     pub addon_off_sites: Vec<String>,
     pub show_home: bool,  // Home button in the toolbar
     pub home_url: String, // "" means the new tab page
+    /// Phone: the extra button of the toolbar. "auto" is the action used most ("Based on your usage"), else "newtab",
+    /// "share", "voice", "translate", "bookmark" or "listen". `toolbar_uses` counts those actions (not in private tabs).
+    pub toolbar_shortcut_on: bool,
+    pub toolbar_shortcut: String,
+    pub toolbar_uses: std::collections::BTreeMap<String, u32>,
     pub show_sync_button: bool,
     pub show_tab_search: bool,
     pub vertical_tabs: bool,
@@ -130,6 +135,9 @@ impl Default for Settings {
             suggest_search: true,
             bookmarks_bar: "always".into(),
             https_only: true,
+            toolbar_shortcut_on: true,
+            toolbar_shortcut: "auto".into(),
+            toolbar_uses: Default::default(),
             block_trackers: true,
             block_ads: true,
             block_popups: true,
@@ -186,6 +194,10 @@ impl Settings {
             self.bookmarks_bar = "always".into();
         }
         self.page_zoom = self.page_zoom.clamp(25, 300);
+        if self.toolbar_shortcut != "auto" && !SHORTCUTS.contains(&self.toolbar_shortcut.as_str()) {
+            self.toolbar_shortcut = "auto".into();
+        }
+        self.toolbar_uses.retain(|k, _| SHORTCUTS.contains(&k.as_str()));
         // The list of paused sites ends up inside a script, so only plain host names are kept.
         let mut seen: Vec<String> = vec![];
         for h in std::mem::take(&mut self.addon_off_sites) {
@@ -206,6 +218,9 @@ impl Settings {
         self.translate_never = crate::translate::clean_list(&self.translate_never);
     }
 }
+
+/// What the toolbar shortcut of the phone can be, besides "auto".
+pub const SHORTCUTS: [&str; 6] = ["newtab", "share", "voice", "translate", "bookmark", "listen"];
 
 /// A site name as the add-ons use it: lower case, no "www.", only letters, digits, dots and dashes.
 pub fn clean_site(raw: &str) -> Option<String> {

@@ -1,5 +1,6 @@
 package app.rmbrowser.phone
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.system.Os
@@ -27,6 +28,12 @@ class MainActivity : WryActivity() {
         bridge = Bridge(this, object : Bridge.Host {
             override fun ask(permissions: Array<String>, done: Consumer<Boolean>) {
                 requestPermissions(permissions) { granted -> done.accept(granted == true) }
+            }
+
+            override fun forResult(ask: Intent, done: Consumer<Intent?>) {
+                launchActivityForResult(ask) { r ->
+                    done.accept(r?.takeIf { it.resultCode == Activity.RESULT_OK }?.data)
+                }
             }
         })
         super.onCreate(savedInstanceState)

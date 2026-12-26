@@ -5,7 +5,7 @@
 //! normal computer (see the tests at the bottom of this file).
 
 use crate::rules::{self, Tabs};
-use crate::state::{self, Bookmark, State};
+use crate::state::{self, Bookmark, State, SHORTCUTS};
 use crate::translate;
 use serde_json::Value;
 
@@ -21,9 +21,16 @@ pub trait Host {
     fn spawn(&self, job: backup::Job);
 }
 
+/// The longest piece of a page the voice is given at once (Android takes 4000).
+const SPEAK_MAX: usize = 3900;
 /// The messages of the bar. Only these are accepted from a web page, and only with the secret of this run.
-const BAR_CMDS: [&str; 24] = [
+const BAR_CMDS: [&str; 29] = [
     "barInit",
+    "share",
+    "speak",
+    "speakStop",
+    "voice",
+    "listened",
     "editor",
     "typed",
     "go",
@@ -71,6 +78,8 @@ pub struct App<H: Host> {
     /// After a load was asked for, until the web view says it started: the page that was shown before may still report
     /// that it finished, which must not be taken for the new page.
     awaiting: bool,
+    /// "Listen to this page" asked the phone's voice to say something.
+    speaking: bool,
     /// The address the web view shows (or was asked to show).
     shown: String,
     old_url: String,
@@ -146,6 +155,7 @@ impl<H: Host> App<H> {
             token: token.to_string(),
             loading: true,
             awaiting: false,
+            speaking: false,
             shown: first.clone(),
             old_url: String::new(),
             target: first,
@@ -207,6 +217,7 @@ impl<H: Host> App<H> {
             self.forget_translation();
             self.awaiting = false;
             self.hide_suggestions(); // they were about the page that is going away
+            self.stop_speaking(); // so was what is being read aloud, and its Pause and Stop go with the page
         } else if self.awaiting {
             if url == self.old_url && url != self.target {
                 return; // the page that was left finished late
@@ -279,7 +290,9 @@ impl<H: Host> App<H> {
 
     fn on_bar(&mut self, cmd: &str, v: &Value) {
         let id = v["id"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        self.count_use(cmd);
         match cmd {
+            "voice" => self.phone(serde_json::json!({ "do": "voice" })),
             "barInit" => {
                 let title = str_of(v, "title");
                 if !title.is_empty() && str_of(v, "url") == self.tabs.active().url {
@@ -385,6 +398,24 @@ impl<H: Host> App<H> {
                     self.groups_changed();
                 }
             }
+            "share" => {
+                // the address the browser knows for the tab, not one that is handed in
+                let t = self.tabs.active();
+                if web(&t.url) {
+                    self.phone(serde_json::json!({ "do": "share", "url": t.url, "title": t.title }));
+                }
+            }
+            "speak" => {
+                // a piece of the page for the phone's voice (the web view has none); the answer is "spoken"
+                let text: String = str_of(v, "text").chars().take(SPEAK_MAX).collect();
+                let lang: String =
+                    str_of(v, "lang").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(35).collect();
+                if !text.trim().is_empty() {
+                    self.speaking = true;
+                    self.phone(serde_json::json!({ "do": "speak", "id": id, "text": text, "lang": lang }));
+                }
+            }
+            "speakStop" => self.stop_speaking(),
             "translatePanel" => self.push_langs(),
             "translate" => self.translate_page(&str_of(v, "code")),
             "showOriginal" => self.show_original(),
@@ -404,6 +435,51 @@ impl<H: Host> App<H> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// For "Based on your usage": how often each action of the toolbar shortcut is used. Private tabs are not counted.
+    fn count_use(&mut self, cmd: &str) {
+        let what = match cmd {
+            "newTab" => "newtab",
+            "share" => "share",
+            "voice" => "voice",
+            "translate" => "translate",
+            "toggleBookmark" => "bookmark",
+            "listened" => "listen",
+            _ => return,
+        };
+        if self.tabs.active().private {
+            return;
+        }
+        let before = self.shortcut();
+        let n = self.state.settings.toolbar_uses.entry(what.to_string()).or_insert(0);
+        *n = n.saturating_add(1);
+        self.state.save();
+        if self.shortcut() != before {
+            self.push_bar();
+        }
+    }
+
+    /// The action used most; a new tab when there is nothing to go by, or on a tie with it.
+    fn shortcut_pick(&self) -> &'static str {
+        let uses = |k: &str| self.state.settings.toolbar_uses.get(k).copied().unwrap_or(0);
+        SHORTCUTS.iter().fold(SHORTCUTS[0], |best, k| if uses(k) > uses(best) { k } else { best })
+    }
+
+    /// The action of the toolbar shortcut as it is now, or "" when the shortcut is off.
+    fn shortcut(&self) -> String {
+        let s = &self.state.settings;
+        match s.toolbar_shortcut.as_str() {
+            _ if !s.toolbar_shortcut_on => String::new(),
+            "auto" => self.shortcut_pick().to_string(),
+            chosen => chosen.to_string(),
+        }
+    }
+
+    fn stop_speaking(&mut self) {
+        if std::mem::take(&mut self.speaking) {
+            self.phone(serde_json::json!({ "do": "speakStop" }));
         }
     }
 
@@ -660,7 +736,7 @@ impl<H: Host> App<H> {
         let site_json = site.as_deref().map(rules::json_string).unwrap_or_else(|| "null".to_string());
         let msg = format!(
             "{{\"type\":\"bar\",\"url\":{},\"display\":{},\"title\":{},\"loading\":{},\"bookmarked\":{},\"theme\":{},\
-             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"home\":{},\"tabs\":{}}}",
+             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"home\":{},\"shortcut\":{},\"tabs\":{}}}",
             rules::json_string(&t.url),
             rules::json_string(&rules::display(&t.url)),
             rules::json_string(&t.title),
@@ -675,6 +751,7 @@ impl<H: Host> App<H> {
             t.desktop && web(&t.url),
             self.translated(),
             self.state.settings.show_home,
+            rules::json_string(&self.shortcut()),
             self.tabs.json()
         );
         self.send_bar(&msg);
@@ -728,6 +805,7 @@ impl<H: Host> App<H> {
         let mut out = head;
         out.push_str(sep);
         out.push_str("\"rustPhone\":true,");
+        out.push_str(&format!("\"shortcutPick\":\"{}\",", self.shortcut_pick()));
         out.push_str("\"pw\":");
         out.push_str(&self.auto.state().to_string());
         out.push('}');
@@ -871,6 +949,10 @@ impl<H: Host> App<H> {
                 "dark_pages" => st.dark_pages = flag,
                 "page_zoom" => st.page_zoom = text.trim().parse::<u32>().unwrap_or(100).clamp(25, 300),
                 "show_home" => st.show_home = flag,
+                "toolbar_shortcut_on" => st.toolbar_shortcut_on = flag,
+                "toolbar_shortcut" if text == "auto" || SHORTCUTS.contains(&text.as_str()) => {
+                    st.toolbar_shortcut = text
+                }
                 "suggest_search" => st.suggest_search = flag,
                 "home_url" => st.home_url = text.trim().to_string(),
                 "show_sync_button" => st.show_sync_button = flag,
@@ -956,6 +1038,12 @@ pub(super) mod tests {
         log.evals.borrow().last().cloned().unwrap_or_default()
     }
 
+    /// The toolbar shortcut as the bar is told now.
+    fn bar_after(app: &mut App<Log>, log: &Log) -> String {
+        app.on_ipc(WEB, &bar("barInit", ""));
+        bar_field(log, "shortcut")
+    }
+
     fn evals(log: &Log) -> usize {
         log.evals.borrow().len()
     }
@@ -964,6 +1052,76 @@ pub(super) mod tests {
     fn starts_on_the_new_tab_page() {
         let (app, _) = app();
         assert_eq!(app.start_url(), "http://app.localhost/newtab");
+    }
+
+    #[test]
+    fn sharing_and_reading_aloud() {
+        let (mut app, log) = app();
+        let asked = |log: &Log| -> Vec<serde_json::Value> {
+            log.asks
+                .borrow()
+                .iter()
+                .map(|a| serde_json::from_str(a).unwrap())
+                .filter(|v: &serde_json::Value| matches!(v["do"].as_str(), Some("share" | "speak" | "speakStop")))
+                .collect()
+        };
+        // nothing to share on a browser page, and a web page without the secret can ask for none of it
+        app.on_ipc(WEB, &bar("share", ""));
+        app.on_ipc(WEB, "{\"cmd\":\"share\"}");
+        app.on_ipc(WEB, "{\"cmd\":\"speak\",\"id\":1,\"text\":\"hi\"}");
+        assert!(asked(&log).is_empty());
+        show(&mut app, "https://www.example.com/news/a?id=7");
+        app.on_ipc(WEB, &bar("share", ",\"url\":\"https://evil.example/\""));
+        assert_eq!(asked(&log)[0]["do"], "share");
+        assert_eq!(asked(&log)[0]["url"], "https://www.example.com/news/a?id=7");
+        // a piece is handed to the phone's voice, and how it went comes back to the bar
+        app.on_ipc(WEB, &bar("speak", ",\"id\":9,\"text\":\"Hello there\",\"lang\":\"en-US\\\"}\""));
+        let said = asked(&log).pop().unwrap();
+        assert_eq!(
+            (said["id"].as_u64(), said["text"].as_str(), said["lang"].as_str()),
+            (Some(9), Some("Hello there"), Some("en-US"))
+        );
+        app.on_android("{\"ev\":\"spoken\",\"id\":9,\"result\":\"done\"}");
+        assert!(last_eval(&log).contains("\"type\":\"spoken\",\"id\":9,\"result\":\"done\""));
+        app.on_android("{\"ev\":\"spoken\",\"id\":9,\"result\":\"x\\\"}\"}");
+        assert!(last_eval(&log).contains("\"result\":\"failed\""));
+        // going to another page stops the voice, once
+        app.on_page_load(true, "https://example.org/");
+        assert_eq!(asked(&log).pop().unwrap()["do"], "speakStop");
+        let n = asked(&log).len();
+        app.on_page_load(true, "https://example.org/b");
+        assert_eq!(asked(&log).len(), n);
+    }
+
+    #[test]
+    fn the_toolbar_shortcut() {
+        let (mut app, log) = app();
+        assert_eq!(bar_after(&mut app, &log), "\"newtab\"");
+        // "Based on your usage": the action used most, not counting private tabs
+        show(&mut app, "https://www.example.com/news");
+        app.on_ipc(WEB, &bar("share", ""));
+        assert_eq!(bar_after(&mut app, &log), "\"share\"");
+        app.on_ipc(WEB, &bar("newPrivateTab", ""));
+        for _ in 0..3 {
+            app.on_ipc(WEB, &bar("listened", ""));
+        }
+        assert_eq!(bar_after(&mut app, &log), "\"share\"");
+        // a chosen action, then off; nonsense changes nothing
+        let set = |app: &mut App<Log>, k: &str, v: &str| {
+            app.on_ipc(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{k}\",\"value\":{v}}}"));
+        };
+        set(&mut app, "toolbar_shortcut", "\"voice\"");
+        set(&mut app, "toolbar_shortcut", "\"rm -rf\"");
+        assert_eq!(bar_after(&mut app, &log), "\"voice\"");
+        set(&mut app, "toolbar_shortcut_on", "false");
+        assert_eq!(bar_after(&mut app, &log), "\"\"");
+        // voice search: asks the phone, then searches for what was heard
+        app.on_ipc(WEB, "{\"cmd\":\"voice\"}");
+        assert!(!log.asks.borrow().iter().any(|a| a.contains("\"voice\"")));
+        app.on_ipc(WEB, &bar("voice", ""));
+        assert!(log.asks.borrow().iter().any(|a| a.contains("\"do\":\"voice\"")));
+        app.on_android("{\"ev\":\"heard\",\"text\":\"tide tables\"}");
+        assert!(log.loads.borrow().last().unwrap().contains("tide"));
     }
 
     #[test]

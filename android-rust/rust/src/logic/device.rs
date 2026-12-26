@@ -74,6 +74,23 @@ impl<H: Host> App<H> {
             "hidden" => self.hidden(),
             "netFree" => self.net_free(),
             "installBlocked" => self.install_blocked(v["message"].as_str().unwrap_or("")),
+            "spoken" => {
+                // only the piece's number and how it went: the bar decides what comes next
+                let result = match v["result"].as_str() {
+                    Some("done") => "done",
+                    Some("novoice") => "novoice",
+                    _ => "failed",
+                };
+                self.send_bar(&format!("{{\"type\":\"spoken\",\"id\":{id},\"result\":\"{result}\"}}"));
+            }
+            "heard" => {
+                // what voice search understood: searched for, or opened when it is an address
+                let text: String = v["text"].as_str().unwrap_or("").chars().take(500).collect();
+                let s = &self.state.settings;
+                if let Some(url) = rules::resolve(&text, &s.engine, s.https_only) {
+                    self.navigate(&url);
+                }
+            }
             "pick" => self.suggestion_picked(&v),
             "suggestClosed" => self.hide_suggestions(),
             "saveAnswer" => self.save_answer(&v),

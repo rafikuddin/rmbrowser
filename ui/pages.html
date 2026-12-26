@@ -59,6 +59,19 @@ h2{margin:0}
 .row.b:first-child{border-top:0}
 .row.dng{color:var(--danger);font-weight:500}
 .note{margin:6px 4px 0;color:var(--muted);font-size:13px}
+.scprev{display:grid;place-items:center;height:150px;margin:8px 0;padding:0 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.scbar{display:flex;align-items:center;gap:12px;width:100%;max-width:380px;padding:10px 12px;background:var(--bg)}
+.scbar svg{width:24px;height:24px;flex:none}
+.scpill{flex:1;height:34px;border-radius:17px;background:var(--line)}
+.schi{display:grid;place-items:center;width:44px;height:44px;margin:-5px 0;border-radius:50%;background:var(--tint);color:var(--accent);flex:none}
+.sctabs{display:grid;place-items:center;width:22px;height:22px;border:2px solid currentColor;border-radius:6px;font-size:12px;font-weight:700}
+.scdots{font-size:22px;font-weight:700}
+.scrow{gap:16px;min-height:60px;color:var(--fg)}
+.scrow svg{width:24px;height:24px;flex:none}
+.scrow .tx{display:flex;flex-direction:column}
+.scrow:disabled{opacity:.45}
+.scdot{width:20px;height:20px;border:2px solid var(--muted);border-radius:50%;flex:none}
+.scrow[aria-checked="true"] .scdot{border-color:var(--accent);background:radial-gradient(circle,var(--accent) 0 5px,transparent 6px)}
 .sw{width:48px;height:28px;border:0;border-radius:14px;background:var(--muted);padding:2px;display:flex;align-items:center;flex:none}
 .sw[aria-checked="true"]{background:var(--accent);justify-content:flex-end}
 .sw i{width:24px;height:24px;border-radius:50%;background:#fff;display:block}
@@ -819,11 +832,11 @@ function showSecret(m) {
 }
 
 // ---------------------------------------------------------------- settings
-const ALL_SECTIONS = [['appearance', 'Appearance'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['notifications', 'Notifications'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
+const ALL_SECTIONS = [['appearance', 'Appearance'], ['shortcut', 'Toolbar shortcut'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['notifications', 'Notifications'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
 const isAndroid = () => OS === 'android';
 // The phone's Settings has no Default browser section: the ⋮ menu has "Make RM Browser default".
 // On the phone, notifications are a switch in the phone's own settings (a row of the settings list), not a section.
-const sections = () => ALL_SECTIONS.filter(s => !(isAndroid() && (s[0] === 'default' || s[0] === 'notifications')));
+const sections = () => ALL_SECTIONS.filter(s => isAndroid() ? s[0] !== 'default' && s[0] !== 'notifications' : s[0] !== 'shortcut');
 const DEV = () => isAndroid() ? 'phone' : 'computer';
 const section = () => {
   const h = (location.hash || '').slice(1).split('/')[0]; // "sites/location" is the Location page inside Site settings
@@ -840,6 +853,32 @@ function homeRows() {
   return `<div class="row ind"><button class="rd" role="radio" aria-checked="${!custom}" aria-label="New tab page" data-a="homeNtp"><span class="dot"></span></button><div class="tx">New tab page</div></div>` +
     `<div class="row ind"><button class="rd" role="radio" aria-checked="${custom}" aria-label="Custom web address" data-a="homeCustom"><span class="dot"></span></button>` +
     `<input id="homeurl" class="inp" data-keep="1" aria-label="Home page address" placeholder="Enter custom web address" autocomplete="off" spellcheck="false" value="${esc(val)}" style="flex:1;width:auto"></div>`;
+}
+
+// Phone: the extra button of the toolbar, as Chrome for Android has it.
+const SHORTCUTS = [['auto', 'Based on your usage'], ['newtab', 'New tab'], ['share', 'Share this page'], ['voice', 'Voice search'], ['translate', 'Translate'], ['bookmark', 'Add to bookmarks'], ['listen', 'Listen to this page']];
+const shortcutLabel = k => (SHORTCUTS.find(x => x[0] === k) || SHORTCUTS[1])[1];
+const shortcutName = () => S.settings.toolbar_shortcut_on === false ? 'Off' : shortcutLabel(S.settings.toolbar_shortcut || 'auto');
+const SC_ICON = {
+  auto: 'M9 5l1.8 5.2L16 12l-5.2 1.8L9 19l-1.8-5.2L2 12l5.2-1.8zM18 2l.9 2.6L21.5 5.5l-2.6.9L18 9l-.9-2.6-2.6-.9 2.6-.9zM18 15l.9 2.6 2.6.9-2.6.9L18 22l-.9-2.6-2.6-.9 2.6-.9z',
+  newtab: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z',
+  share: 'M18 16.1c-.8 0-1.4.3-2 .8l-7.1-4.2c.1-.2.1-.5.1-.7s0-.5-.1-.7L16 7.2c.5.5 1.2.8 2 .8 1.7 0 3-1.3 3-3s-1.3-3-3-3-3 1.3-3 3c0 .2 0 .5.1.7L8 9.8C7.5 9.3 6.8 9 6 9c-1.7 0-3 1.3-3 3s1.3 3 3 3c.8 0 1.5-.3 2-.8l7.1 4.2c0 .2-.1.4-.1.6 0 1.6 1.3 2.9 2.9 2.9s2.9-1.3 2.9-2.9-1.3-2.9-2.9-2.9z',
+  voice: 'M12 14c1.7 0 3-1.3 3-3V5c0-1.7-1.3-3-3-3S9 3.3 9 5v6c0 1.7 1.3 3 3 3zm5.3-3c0 3-2.5 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.4 2.7 6.2 6 6.7V21h2v-3.3c3.3-.5 6-3.3 6-6.7z',
+  translate: 'M12.9 15.1l-2.5-2.5C12.1 10.7 13.3 8.4 14.1 6H17V4h-7V2H8v2H1v2h11.2C11.5 7.9 10.4 9.7 9 11.3 8.1 10.3 7.3 9.2 6.7 8h-2c.7 1.6 1.7 3.2 3 4.6l-5.1 5L4 19l5-5 3.1 3.1zM18.5 10h-2L12 22h2l1.1-3h4.8L21 22h2zm-2.6 7l1.6-4.3 1.6 4.3z',
+  bookmark: 'M22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2l5.5 4.7L5.8 21 12 17.3 18.2 21l-1.6-7zM12 15.4l-3.8 2.3 1-4.3-3.3-2.9 4.4-.4L12 6.1l1.7 4 4.4.4-3.3 2.9 1 4.3z',
+  listen: 'M12 2a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16zm-2-11.5v7l6-3.5z',
+};
+const scIcon = k => `<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="${SC_ICON[k]}"/></svg>`;
+function secShortcut() {
+  const s = S.settings, on = s.toolbar_shortcut_on !== false, cur = s.toolbar_shortcut || 'auto';
+  const pick = S.shortcutPick || 'newtab', shown = cur === 'auto' ? pick : cur;
+  return `<div class="scprev" aria-hidden="true"><div class="scbar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11l8-7 8 7v9H4z"/></svg><span class="scpill"></span>` +
+    (on ? `<span class="schi">${scIcon(cur === 'auto' ? 'auto' : shown)}</span>` : '') + `<span class="sctabs">1</span><span class="scdots">&#8942;</span></div></div>` +
+    `<div class="grp">` + toggle('tog', 'toolbar_shortcut_on', on, 'Toolbar shortcut', 'One more button next to the address bar.') + `</div>` +
+    `<div class="grp" role="radiogroup" aria-label="Shortcut">` + SHORTCUTS.map(([k, name]) =>
+      `<button class="row b scrow" role="radio" aria-checked="${cur === k}" data-a="scPick" data-v="${k}"${on ? '' : ' disabled'}><i class="scdot"></i>${scIcon(k)}<span class="tx"><span>${name}</span>` +
+      (k === 'auto' ? `<span class="sub">Current recommendation: ${shortcutLabel(pick)}</span>` : '') + `</span></button>`).join('') + `</div>` +
+    `<p class="note">Share, Translate, bookmarks and Listen show on web pages only. “Based on your usage” counts what you use on this phone, not in private tabs.</p>`;
 }
 
 function secAppearance() {
@@ -1215,7 +1254,7 @@ function secSites() {
     `<p class="note">Not listed: notifications, pop-ups, JavaScript, sound and the other Chrome rows. Android’s web view has no way to change them, so they would do nothing here.</p>`;
 }
 
-const sectionBody = sec => ({ appearance: secAppearance, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, sites: secSites, notifications: secNotifications, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
+const sectionBody = sec => ({ appearance: secAppearance, shortcut: secShortcut, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, sites: secSites, notifications: secNotifications, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
 
 // Chrome for Android's Settings: a "Search settings" bar and rounded rows (title and one line under it). Tapping a row
 // opens that section under a header with a back arrow. Only sections the phone app really has are listed.
@@ -1231,6 +1270,7 @@ function phoneRows() {
       ['extensions', 'Extensions', n + (n === 1 ? ' add-on is on' : ' add-ons are on'), 'add-on ad blocker tracker pop-up cookie dark pages'],
     ]],
     ['Advanced', [
+      ['shortcut', 'Toolbar shortcut', shortcutName(), 'toolbar shortcut button new tab share voice search translate bookmark listen'],
       ['notif', 'Notifications', 'In your phone’s settings', 'notification notifications alerts sound badge'],
       ['appearance', 'Appearance', 'Theme: ' + (s.theme || 'System') + ', text size ' + (s.page_zoom || 100) + '%', 'theme dark light mode text size zoom home button toolbar'],
       ['sites', 'Site settings', 'Location, camera, microphone, cookies', 'site sites permission permissions location camera microphone cookies third-party desktop'],
@@ -1384,6 +1424,7 @@ function act(a, d) {
     case 'siteReset': post({ cmd: 'siteReset', site: d.h }); break;
     case 'siteResetAll': post({ cmd: 'siteResetAll' }); break;
     case 'shome': if (F.pushed) { F.pushed = false; history.back(); } else location.replace('#home'); break;
+    case 'scPick': post({ cmd: 'setSetting', key: 'toolbar_shortcut', value: d.v }); break;
     case 'tog': post({ cmd: 'setSetting', key: d.k, value: !S.settings[d.k] }); break;
     case 'lgOpen': F.lgPick = F.lgPick === d.w ? '' : d.w; F.lgq = ''; render(); { const el = $('#lgq'); if (el) el.focus(); } break;
     case 'lgClose': F.lgPick = ''; F.lgq = ''; render(); break;
