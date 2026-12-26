@@ -68,7 +68,7 @@ updating cannot work either (it says so under Settings, About RM Browser).
 ## Android in Rust
 
 `android-rust/` is the phone app written in Rust, as asked ("make the Android version in Rust"). You chose **one web view** and
-to **replace the Java app**, and the Java app is now removed. It installs as `app.rmbrowser.rust`, called "RM Browser (Rust)".
+to **replace the Java app**, and the Java app is now removed. It installs as `app.rmbrowser.rust`, called "RM Browser".
 
 **Why one web view.** The computer versions use a toolbar web view plus one web view per tab. On Android wry supports one web
 view only (its `build_as_child` is the same as a normal web view and `set_bounds` does nothing), so tabs are a list of addresses
