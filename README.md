@@ -44,18 +44,80 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 - 🔄 **Updates** — checks for new builds by itself (on Linux you install them yourself)
 - 📱 **On Android** — reading mode, listen to a page, voice search and a toolbar shortcut
 
-## Build from source
+## Install
+
+### Windows 10/11
+
+1. Download [RM-Browser-Setup.exe](https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-Setup.exe).
+2. Open it and follow the installer. No administrator password is needed.
+
+The installer is not code-signed, so SmartScreen or Smart App Control may stop it.
+
+### Android (10+)
+
+1. Download [the APK](https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-android-rust.apk) on your phone.
+2. Open it. If Android asks, allow your browser to install apps, then press **Install**.
+
+### Linux (Ubuntu 24.04+, Debian 13+)
 
 ```sh
-cargo run             # debug build
-cargo build --release
+wget -O RM-Browser-linux-amd64.deb https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-linux-amd64.deb
+sudo apt install ./RM-Browser-linux-amd64.deb
+rm-browser
 ```
 
-The libraries each system needs, the Android build and how everything works are in the **[developer notes](DEVELOPMENT.md)**.
+Without installing (needs GTK 3 and WebKitGTK 4.1):
+
+```sh
+wget -O RM-Browser-linux-x64.tar.gz https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-linux-x64.tar.gz
+mkdir -p rm-browser && tar -xzf RM-Browser-linux-x64.tar.gz -C rm-browser
+./rm-browser/usr/bin/rm-browser
+```
+
+### macOS (11+)
+
+```sh
+curl -LO https://github.com/rafikuddin/rmbrowser/releases/download/latest/RM-Browser-macos-universal.zip
+ditto -x -k RM-Browser-macos-universal.zip /Applications
+open "/Applications/RM Browser.app"
+```
+
+The app is not notarized by Apple. If you downloaded it with a web browser and macOS blocks it, run this, but only for a copy from this page:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/RM Browser.app"
+```
+
+### Uninstall
+
+- **Windows:** Settings → Apps → Installed apps → RM Browser → Uninstall
+- **Android:** hold the app icon, then **Uninstall**
+- **Linux (.deb):** `sudo apt remove rm-browser`
+- **macOS:** drag **RM Browser** from Applications to the Trash
+
+## Build from source
+
+You need [Rust](https://rustup.rs) and Git.
+
+```sh
+# Ubuntu / Debian only
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libssl-dev libdbus-1-dev libxdo-dev
+
+git clone https://github.com/rafikuddin/rmbrowser.git
+cd rmbrowser
+cargo run              # debug build
+cargo build --release  # release build
+```
+
+Other systems, the Android build and how everything works are in the **[developer notes](DEVELOPMENT.md)**.
 
 ## Status
 
 Early builds. Much of it has not been tried on real devices. Found a problem? [Open an issue](https://github.com/rafikuddin/rmbrowser/issues).
+
+## Community
+
+[Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md)
 
 ## Legal
 
