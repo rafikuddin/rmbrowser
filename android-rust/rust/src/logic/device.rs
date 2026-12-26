@@ -55,6 +55,7 @@ impl<H: Host> App<H> {
         let id = v["id"].as_u64().unwrap_or(0);
         match v["ev"].as_str().unwrap_or("") {
             "open" => self.open_link(v["url"].as_str().unwrap_or("")),
+            "panel" => self.on_panel(v["body"].as_str().unwrap_or("")),
             "default" => {
                 self.default_browser = v["is"].as_bool().unwrap_or(false);
                 self.push_bar();
@@ -125,6 +126,9 @@ impl<H: Host> App<H> {
     fn open_link(&mut self, url: &str) {
         if !web(url) {
             return;
+        }
+        if self.panel_open {
+            self.close_panel();
         }
         let tab = self.tabs.active();
         let empty = tab.url == rules::internal("newtab") && !tab.private;
@@ -347,9 +351,9 @@ mod tests {
     #[test]
     fn a_web_page_cannot_pretend_to_be_the_phone() {
         let (mut app, log) = app();
-        app.on_ipc(WEB, r#"{"ev":"open","url":"https://evil.example/"}"#);
-        app.on_ipc(WEB, r#"{"cmd":"siteResetAll"}"#);
-        app.on_ipc(WEB, r#"{"cmd":"openDownloads"}"#);
+        app.say(WEB, r#"{"ev":"open","url":"https://evil.example/"}"#);
+        app.say(WEB, r#"{"cmd":"siteResetAll"}"#);
+        app.say(WEB, r#"{"cmd":"openDownloads"}"#);
         assert!(log.loads.borrow().is_empty());
         assert!(log.asks.borrow().is_empty());
     }
@@ -360,10 +364,10 @@ mod tests {
         app.on_android(r#"{"ev":"download","name":"a.pdf","id":41}"#);
         let d = app.state.downloads[0].clone();
         let cmd = json!({ "cmd": "downloadOpen", "name": d.name, "folder": d.folder, "time": d.time }).to_string();
-        app.on_ipc("http://app.localhost/downloads", &cmd);
+        app.say("http://app.localhost/downloads", &cmd);
         assert!(!asked(&log).iter().any(|a| a["do"] == "downloadOpen")); // not finished yet
         app.on_android(r#"{"ev":"downloadDone","name":"a.pdf","ok":true}"#);
-        app.on_ipc("http://app.localhost/downloads", &cmd);
+        app.say("http://app.localhost/downloads", &cmd);
         assert_eq!(last(&log)["do"], "downloadOpen");
         assert_eq!(last(&log)["id"], 41);
     }
@@ -428,17 +432,17 @@ mod tests {
         app.start_phone();
         assert_eq!(asked(&log)[0], json!({"do": "ready"}));
         assert_eq!(last(&log), json!({"do": "cookies", "allow": false}));
-        app.on_ipc(
+        app.say(
             "http://app.localhost/settings",
             r#"{"cmd":"sitePerm","site":"a.example","perm":"camera","value":"block"}"#,
         );
         assert_eq!(app.state.settings.site_perms["a.example"], [0, 2, 0]);
-        app.on_ipc(
+        app.say(
             "http://app.localhost/settings",
             r#"{"cmd":"sitePerm","site":"a.example","perm":"camera","value":"ask"}"#,
         );
         assert!(app.state.settings.site_perms.is_empty());
-        app.on_ipc("http://app.localhost/settings", r#"{"cmd":"setSetting","key":"cookies_3p","value":"incognito"}"#);
+        app.say("http://app.localhost/settings", r#"{"cmd":"setSetting","key":"cookies_3p","value":"incognito"}"#);
         assert_eq!(last(&log), json!({"do": "cookies", "allow": true}));
         app.on_bar("newPrivateTab", &json!({}));
         assert!(asked(&log).contains(&json!({"do": "cookies", "allow": false})));

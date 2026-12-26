@@ -44,6 +44,9 @@ final class Bridge {
 
         /** Opens another screen of the phone and hands back what it answers, or null when it was closed. */
         void forResult(Intent ask, Consumer<Intent> done);
+
+        /** The panel is over the page: Back is for it now. */
+        void panelShown(boolean on);
     }
 
     private static final int REQUEST_DEFAULT = 41;
@@ -57,6 +60,7 @@ final class Bridge {
     private final Sites sites;
     private final Fill fill;
     private final Speaker speaker;
+    private final Panel panel;
     private WebView web;
     private boolean ready;
     private volatile boolean onScreen;
@@ -72,6 +76,7 @@ final class Bridge {
         this.sites = new Sites(act, host, this);
         this.fill = new Fill(act, this);
         this.speaker = new Speaker(act, this);
+        this.panel = new Panel(act, this);
     }
 
     /** Implemented in Rust (app.rs). The library is loaded by wry before anything here calls it. */
@@ -99,6 +104,14 @@ final class Bridge {
             // only plain text and numbers are put in, which always works
         }
         return o;
+    }
+
+    void panelShown(boolean on) {
+        host.panelShown(on);
+    }
+
+    void panelBack() {
+        panel.back(web);
     }
 
     void toast(String text) {
@@ -197,6 +210,22 @@ final class Bridge {
             case "permResult":
                 sites.result(o.optLong("id"), o.optBoolean("allow"));
                 break;
+            case "panelPage":
+                panel.page(o.optString("html"));
+                break;
+            case "panelJs":
+                panel.js(o.optString("js"));
+                break;
+            case "panel":
+                if (o.optBoolean("show")) {
+                    panel.show();
+                } else {
+                    panel.hide(web);
+                }
+                break;
+            case "keyboard": // for the box of Find in page
+                panel.keyboard(web);
+                break;
             case "desktop":
                 desktopSite(o.optBoolean("on"));
                 break;
@@ -264,6 +293,7 @@ final class Bridge {
     }
 
     void close() {
+        panel.close();
         cancelQuietInstall();
         if (downloads != null) {
             try {

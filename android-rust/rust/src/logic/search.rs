@@ -60,45 +60,45 @@ impl<H: Host> App<H> {
         let msg = json!({"type": "suggest", "q": typed, "list": list});
         // a line or paragraph separator would end the line of script that carries the message
         let msg = msg.to_string().replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
-        self.send_bar(&msg);
+        self.send_panel(&msg);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{app, bar, WEB};
+    use super::super::tests::{app, bar, last_panel, WEB};
     use super::*;
 
     #[test]
     fn typing_asks_the_search_engine_and_the_answer_goes_to_the_bar() {
         let (mut app, log) = app();
-        app.on_ipc(WEB, &bar("typed", ",\"text\":\"jugantor\""));
+        app.say(WEB, &bar("typed", ",\"text\":\"jugantor\""));
         assert_eq!(log.jobs.borrow().len(), 1);
         let seq = app.suggest_seq;
         let answer = |seq| Done::Suggest { seq, typed: "jugantor".into(), list: vec!["jugantor epaper".into()] };
         app.on_done(answer(seq));
-        let shown = log.evals.borrow().last().unwrap().clone();
+        let shown = last_panel(&log);
         assert!(shown.contains("\"type\":\"suggest\"") && shown.contains("jugantor epaper"), "{shown}");
         // something else has been typed since: the late answer is dropped
-        app.on_ipc(WEB, &bar("typed", ",\"text\":\"jugantor e\""));
-        let n = log.evals.borrow().len();
+        app.say(WEB, &bar("typed", ",\"text\":\"jugantor e\""));
+        let n = log.asks.borrow().len();
         app.on_done(answer(seq));
-        assert_eq!(log.evals.borrow().len(), n);
+        assert_eq!(log.asks.borrow().len(), n);
     }
 
     #[test]
     fn nothing_is_sent_for_addresses_private_tabs_or_with_the_switch_off() {
         let (mut app, log) = app();
         for text in ["jugantor.com", "https://example.com/x", "me@example.com", ""] {
-            app.on_ipc(WEB, &bar("typed", &format!(",\"text\":\"{text}\"")));
+            app.say(WEB, &bar("typed", &format!(",\"text\":\"{text}\"")));
         }
         app.state.settings.suggest_search = false;
-        app.on_ipc(WEB, &bar("typed", ",\"text\":\"jugantor\""));
+        app.say(WEB, &bar("typed", ",\"text\":\"jugantor\""));
         app.state.settings.suggest_search = true;
-        app.on_ipc(WEB, &bar("newPrivateTab", ""));
-        app.on_ipc(WEB, &bar("typed", ",\"text\":\"jugantor\""));
+        app.say(WEB, &bar("newPrivateTab", ""));
+        app.say(WEB, &bar("typed", ",\"text\":\"jugantor\""));
         // a web page without the secret of this run cannot make the app send anything
-        app.on_ipc(WEB, r#"{"cmd":"typed","text":"jugantor"}"#);
+        app.say(WEB, r#"{"cmd":"typed","text":"jugantor"}"#);
         assert_eq!(log.jobs.borrow().len(), 0);
     }
 }

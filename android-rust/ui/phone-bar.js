@@ -1,29 +1,34 @@
 /* RM Browser for Android (Rust): the address bar, the tab list and the menu.
  *
- * The Rust app has only one web view, so the browser's own controls are drawn over every page by this script, which is
- * added to every page before the page's own scripts run. It lives in a closed shadow tree so page styles cannot reach it.
+ * This one script runs in two places.
  *
- * Talking to the app: every message carries a secret that only this script knows (the app puts it in below; it is
- * different on every start). Web pages can call window.ipc too, but without the secret the app ignores them. The
- * functions of the page that this script needs (JSON.stringify, the ipc function, ...) are taken at start-up, before any
- * page script runs, so a page cannot swap them later. The app sends its answers to a function whose name contains the
- * secret as well.
+ *  - In every web page, before the page's own scripts, it draws the toolbar (and does what has to happen inside the page:
+ *    Find in page, Listen to this page, Reading mode, Desktop site). A web page shares its JavaScript with this script and
+ *    must be taken to be able to read and press everything here. So the app never sends the open tabs, the history, the
+ *    bookmarks or the searches here, and accepts only a few harmless commands from here.
+ *  - In the panel, a second web view of the app that no web page is ever loaded into (Panel.java; `window.__RM_PANEL` is
+ *    set there). The address editor, the tab list, the menu and Translate are drawn there, over the page.
  *
- * What a web page can still do: draw something over this bar or hide it. A bar drawn inside the page can never be fully
- * safe against the page; the README says so.
+ * Talking to the app from a page: every message carries a secret of this run. Web pages can call window.ipc too, but without
+ * the secret the app ignores them.
+ *
+ * What a web page can still do: draw something over the toolbar or hide it, and press its buttons (Home, the shortcut,
+ * opening the panel). A bar drawn inside the page can never be fully safe against the page.
  */
 (() => {
   'use strict';
   if (window.top !== window.self) return;
+  const PANEL = window.__RM_PANEL === true;
   const TOKEN = '__RM_TOKEN__';
   // Unreplaced (a test page): the tree is open so a test can look inside. In the app it is closed.
   const DEV = TOKEN.indexOf('__RM') === 0;
-  const KEY = '__rm' + TOKEN.slice(0, 16);
+  const KEY = PANEL ? '__rmBar' : '__rm' + TOKEN.slice(0, 16);
   if (window[KEY]) return;
 
   const stringify = JSON.stringify.bind(JSON);
   const parse = JSON.parse.bind(JSON);
-  const ipc = window.ipc && window.ipc.postMessage ? window.ipc.postMessage.bind(window.ipc) : null;
+  const channel = PANEL ? window.rmpanel : window.ipc;
+  const ipc = channel && channel.postMessage ? channel.postMessage.bind(channel) : null;
   const doc = document;
   let root = doc.documentElement; // not there yet when the script runs at the very start of a page
   const HEIGHT = 52;
@@ -37,7 +42,7 @@
     let m = '{"cmd":' + stringify(cmd) + ',"tok":' + stringify(TOKEN);
     // Where this page is scrolled to when the person leaves it for another tab (the page is loaded again later and the app
     // scrolls it back).
-    if (cmd === 'tab' || cmd === 'newTab' || cmd === 'newPrivateTab') m += ',"y":' + Math.max(0, Math.round(window.scrollY || window.pageYOffset || 0));
+    if (!PANEL && (cmd === 'openPanel' || cmd === 'newTab')) m += ',"y":' + Math.max(0, Math.round(window.scrollY || window.pageYOffset || 0));
     if (extra) {
       for (const k of Object.keys(extra)) m += ',' + stringify(k) + ':' + stringify(extra[k]);
     }
@@ -55,7 +60,13 @@
     loading: false,
     bookmarked: false,
     theme: 'System',
-    tabs: { active: 0, tabs: [], groups: [] },
+    tabs: { active: 0, tabs: [], groups: [] }, // only the panel is told these
+    count: 1, // how many tabs of the kind in front are open (all a web page is told)
+    // what the page said about itself when the menu was opened (used in the panel)
+    canBack: false,
+    canForward: false,
+    reading: false,
+    listening: false,
     recents: [],
     pages: [],
     sug: { q: '', list: [] }, // the search engine's suggestions, and what they were asked for
@@ -283,7 +294,7 @@
   // ---------------------------------------------------------------- the page makes room for the bar
   // With "Desktop site" the page is shown zoomed out, and the bar with it: the bar is drawn that much bigger.
   const barScale = () => {
-    if (!S.desktop || !isWeb()) return 1;
+    if (PANEL || !S.desktop || !isWeb()) return 1;
     const wide = window.screen && window.screen.width;
     const k = wide ? window.innerWidth / wide : 1;
     return k > 1.05 ? Math.min(k, 5) : 1;
@@ -301,6 +312,7 @@
   };
   let applied = 0;
   const makeRoom = on => {
+    if (PANEL) return;
     const px = on ? Math.round(HEIGHT * barScale()) : 0;
     if (!root || px === applied) return;
     applied = px;
@@ -336,8 +348,10 @@
       voice: () => [ICON.mic, 'Voice search', () => send('voice')],
       share: () => web && [ICON.share, 'Share this page', () => send('share')],
       translate: () => web && [ICON.translate, 'Translate', openTranslate],
+      // (in the panel, "listening" is the page's, not the panel's own)
       bookmark: () => web && [S.bookmarked ? ICON.star : ICON.starOff, S.bookmarked ? 'Remove bookmark' : 'Add bookmark', () => send('toggleBookmark')],
-      listen: () => web && [L.on ? ICON.stop : ICON.listen, L.on ? 'Stop listening' : 'Listen to this page', L.on ? listenStop : listenStart],
+      listen: () => web && [isListening() ? ICON.stop : ICON.listen, isListening() ? 'Stop listening' : 'Listen to this page',
+        () => (PANEL ? inPage(isListening() ? 'listenStop' : 'listen') : L.on ? listenStop() : listenStart())],
     };
     const [icon, label, fn] = (Object.prototype.hasOwnProperty.call(pick, S.shortcut) && pick[S.shortcut]()) || [];
     return fn ? iconBtn(icon, label, () => { panel = ''; fn(); draw(); }, 'sc') : null;
@@ -413,7 +427,7 @@
       bar.append(iconBtn(ICON.more, 'Menu', () => setPanel(panel === 'menu' ? '' : 'menu')));
       const c = bar.querySelector('.count');
       // the number of tabs of the kind in front (private tabs are counted apart)
-      const n = S.tabs.tabs.filter(t => !!t.p === S.priv).length;
+      const n = PANEL ? S.tabs.tabs.filter(t => !!t.p === S.priv).length : S.count;
       if (c) c.textContent = n > 99 ? ':D' : String(n || 1);
     }
     if (S.loading && !editing) {
@@ -455,7 +469,32 @@
     sizeBar();
     makeRoom(!doc.fullscreenElement);
     if (toastText) wrap.append(el('div', { class: 'toast', text: toastText }));
+    if (PANEL) closeIfEmpty();
   };
+
+  // ---- the panel
+  // Once nothing is open any more the app takes the panel away. A moment later, so that one panel can open another.
+  let wasOpen = false;
+  const closeIfEmpty = () => {
+    if (panel) {
+      wasOpen = true;
+    } else if (wasOpen) {
+      wasOpen = false;
+      setTimeout(() => { if (!panel) send('panelClosed'); }, 0);
+    }
+  };
+  /** In a page: asks for the panel. What it says about the page decides which rows of the menu work. */
+  const askPanel = what => {
+    if (F.on) findClose();
+    send('openPanel', { panel: what, back: canBack(), forward: canForward(), reading: reading(), listening: L.on });
+  };
+  /** In the panel: something that has to be done by the page itself. */
+  const inPage = what => {
+    panel = '';
+    send('pageDo', { what });
+    draw();
+  };
+  const isListening = () => (PANEL ? S.listening : L.on);
 
   // ---- the address editor
   let editorText = '';
@@ -552,6 +591,10 @@
   };
 
   function openEditor() {
+    if (!PANEL) {
+      askPanel('editor');
+      return;
+    }
     panel = 'editor';
     S.sug = { q: '', list: [] };
     editorText = S.display && !/^about:/i.test(S.display) ? S.display : '';
@@ -716,6 +759,10 @@
   };
 
   function openTranslate() {
+    if (!PANEL) {
+      askPanel('translate');
+      return;
+    }
     send('translatePanel');
     setPanel('translate');
   }
@@ -1058,7 +1105,7 @@
   const desktopAgent = ua => String(ua || '').replace(/\(Linux; Android[^)]*\)/, '(X11; Linux x86_64)').replace(' Mobile Safari', ' Safari');
   let deskTold = false;
   const applyDesktop = () => {
-    if (!S.desktop || !isWeb()) return;
+    if (PANEL || !S.desktop || !isWeb()) return;
     try {
       let m = doc.querySelector('meta[name=viewport]');
       if (!m) {
@@ -1111,6 +1158,10 @@
     return true;
   };
   const reloadOrStop = () => {
+    if (PANEL) {
+      inPage('reload');
+      return;
+    }
     if (S.loading) {
       window.stop();
       setLoading(false);
@@ -1133,8 +1184,8 @@
       return el('button', a);
     };
     m.append(el('div', { class: 'qrow' },
-      quick(ICON.back, 'Back', canBack(), () => window.history.back()),
-      quick(ICON.forward, 'Forward', canForward(), () => window.history.forward()),
+      quick(ICON.back, 'Back', PANEL ? S.canBack : canBack(), () => (PANEL ? inPage('back') : window.history.back())),
+      quick(ICON.forward, 'Forward', PANEL ? S.canForward : canForward(), () => (PANEL ? inPage('forward') : window.history.forward())),
       quick(S.bookmarked ? ICON.star : ICON.starOff, S.bookmarked ? 'Remove bookmark' : 'Add bookmark', web, () => send('toggleBookmark')),
       quick(S.loading ? ICON.close : ICON.reload, S.loading ? 'Stop loading' : 'Reload', true, reloadOrStop),
     ));
@@ -1160,10 +1211,10 @@
       desk.append(el('span', { class: 'chk' + (S.desktop ? ' on' : ''), html: S.desktop ? ICON.check : '', role: 'checkbox', 'aria-checked': S.desktop ? 'true' : 'false' }));
       section(
         menuRow(ICON.share, 'Share\u2026', () => send('share')),
-        menuRow(ICON.find, 'Find in page', findOpen),
+        menuRow(ICON.find, 'Find in page', () => inPage('find')),
         S.translated ? menuRow(ICON.translate, 'Show original', () => send('showOriginal')) : menuRow(ICON.translate, 'Translate\u2026', openTranslate),
-        L.on ? menuRow(ICON.stop, 'Stop listening', listenStop) : menuRow(ICON.listen, 'Listen to this page', listenStart),
-        menuRow(ICON.reader, reading() ? 'Exit Reading mode' : 'Show Reading mode', toggleReading),
+        isListening() ? menuRow(ICON.stop, 'Stop listening', () => inPage('listenStop')) : menuRow(ICON.listen, 'Listen to this page', () => inPage('listen')),
+        menuRow(ICON.reader, S.reading ? 'Exit Reading mode' : 'Show Reading mode', () => inPage('reading')),
         menuRow(ICON.home, 'Add to Home screen', () => toast('Adding to the home screen is not in the Rust version yet.'), 'dim'),
         desk,
       );
@@ -1185,6 +1236,10 @@
   // ---------------------------------------------------------------- state
   let toastText = '';
   function toast(msg) {
+    if (PANEL) {
+      send('panelToast', { msg: String(msg || '') }); // the page shows it: the panel is usually gone by then
+      return;
+    }
     toastText = String(msg || '').slice(0, 160);
     draw();
     clearTimeout(toastTimer);
@@ -1192,6 +1247,10 @@
   }
 
   function setPanel(p) {
+    if (p && !PANEL) {
+      askPanel(p);
+      return;
+    }
     if (p && F.on) findClose();
     panel = p;
     if (p) onTop(); // a reading view or the page may have added something after the bar
@@ -1217,7 +1276,8 @@
         S.desktop = !!m.desktop;
         S.translated = !!m.translated;
         S.canDefault = !!m.canDefault;
-        if (m.tabs && Array.isArray(m.tabs.tabs)) {
+        S.count = typeof m.count === 'number' ? m.count : 1;
+        if (PANEL && m.tabs && Array.isArray(m.tabs.tabs)) {
           S.tabs = { active: m.tabs.active, tabs: m.tabs.tabs, groups: Array.isArray(m.tabs.groups) ? m.tabs.groups : [] };
         }
         // another page: what was being looked for is not on it
@@ -1257,6 +1317,32 @@
         if (panel === 'translate') draw();
         break;
       }
+      case 'open': // the panel: show what the person asked for
+        if (!PANEL) break;
+        S.canBack = !!m.back;
+        S.canForward = !!m.forward;
+        S.reading = !!m.reading;
+        S.listening = !!m.listening;
+        if (m.panel === 'editor') openEditor();
+        else if (m.panel === 'translate') openTranslate();
+        else if (m.panel === 'tabs' || m.panel === 'menu') setPanel(m.panel);
+        break;
+      case 'reset': // the panel was taken away
+        if (!PANEL) break;
+        wasOpen = false;
+        panel = '';
+        draw();
+        break;
+      case 'do': // the page: something chosen in the panel
+        if (PANEL) break;
+        if (m.what === 'back') window.history.back();
+        else if (m.what === 'forward') window.history.forward();
+        else if (m.what === 'reload') reloadOrStop();
+        else if (m.what === 'find') findOpen();
+        else if (m.what === 'listen') listenStart();
+        else if (m.what === 'listenStop') listenStop();
+        else if (m.what === 'reading') toggleReading();
+        break;
       case 'spoken':
         spoken(m);
         break;
@@ -1286,10 +1372,12 @@
       return r;
     };
   };
-  wrapHistory('pushState');
-  wrapHistory('replaceState');
-  window.addEventListener('popstate', reportPage);
-  window.addEventListener('hashchange', reportPage);
+  if (!PANEL) {
+    wrapHistory('pushState');
+    wrapHistory('replaceState');
+    window.addEventListener('popstate', reportPage);
+    window.addEventListener('hashchange', reportPage);
+  }
 
   const attach = () => {
     root = doc.documentElement;
@@ -1306,7 +1394,7 @@
     attach();
     draw();
     lastHref = window.location.href;
-    send('barInit', { url: window.location.href, title: doc.title || '' });
+    if (!PANEL) send('barInit', { url: window.location.href, title: doc.title || '' });
   };
   window.addEventListener('pagehide', () => {
     if (L.on) send('speakStop');
@@ -1328,7 +1416,7 @@
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     if (mq.addEventListener) mq.addEventListener('change', draw);
   }
-  doc.addEventListener('DOMContentLoaded', () => send('barInit', { url: window.location.href, title: doc.title || '' }));
+  doc.addEventListener('DOMContentLoaded', () => { if (!PANEL) send('barInit', { url: window.location.href, title: doc.title || '' }); });
   if (root) {
     start();
   } else {

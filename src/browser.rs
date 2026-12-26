@@ -374,6 +374,20 @@ fn display(url: &str) -> String {
     }
 }
 
+/// A secret of this run that only the browser's own pages are given: their commands must carry it. The address of the
+/// sender is not enough on every system (it can already be an own page while the web page that asked for it still runs).
+fn page_token() -> &'static str {
+    static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TOKEN.get_or_init(|| format!("{:032x}", rand::random::<u128>()))
+}
+
+/// Runs `call` only while the document is at `origin`. What is put into a page (saved logins, addresses, what the
+/// browser's own pages show) must not reach the page that has taken its place in the meantime: a web page cannot fake
+/// `location`, unlike the functions it could define under our names.
+fn only_at(origin: &str, call: &str) -> String {
+    format!("if(location.protocol+'//'+location.host==={}){{{call}}}", json!(origin))
+}
+
 fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let (kind, body): (&str, &'static [u8]) = match req.uri().path() {
         "/chrome" => ("text/html; charset=utf-8", CHROME_HTML.as_bytes()),
@@ -385,7 +399,16 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/logo.png" => ("image/png", LOGO_PNG),
         "/licenses.js" => ("text/javascript; charset=utf-8", LICENSES_JS.as_bytes()),
         // newtab, settings, history, bookmarks, downloads, help, welcome
-        _ => ("text/html; charset=utf-8", PAGES_HTML.as_bytes()),
+        _ => {
+            // no web page can read these pages or put them in a frame, so the secret in them stays theirs
+            let html = PAGES_HTML.replace("__RM_PAGE_TOKEN__", page_token());
+            return Response::builder()
+                .header("Content-Type", "text/html; charset=utf-8")
+                .header("X-Frame-Options", "DENY")
+                .header("Cross-Origin-Resource-Policy", "same-origin")
+                .body(Cow::Owned(html.into_bytes()))
+                .unwrap();
+        }
     };
     Response::builder().header("Content-Type", kind).body(Cow::Borrowed(body)).unwrap()
 }
@@ -1280,7 +1303,7 @@ impl Browser {
 
     fn send_page(&self, id: u32, v: Value) {
         if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
-            let _ = t.view.evaluate_script(&format!("window.__recv&&window.__recv({v})"));
+            let _ = t.view.evaluate_script(&only_at(origin(), &format!("window.__recv&&window.__recv({v})")));
         }
     }
 
@@ -2991,7 +3014,7 @@ impl Browser {
                 )
             }
         };
-        let _ = t.view.evaluate_script(&script);
+        let _ = t.view.evaluate_script(&only_at(&ctx.origin, &script));
         let _ = t.view.focus();
     }
 
@@ -3033,7 +3056,12 @@ impl Browser {
     fn on_page(&mut self, id: u32, v: &Value) {
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
         let flag = v["value"].as_bool().unwrap_or(false);
-        match v["cmd"].as_str().unwrap_or("") {
+        let cmd = v["cmd"].as_str().unwrap_or("");
+        // Ctrl+Tab and a click in the page (KEY_JS, PAGE_JS) carry nothing and need no secret; all else does.
+        if !matches!(cmd, "nextTab" | "prevTab" | "dismissMenu") && v["pt"].as_str() != Some(page_token()) {
+            return;
+        }
+        match cmd {
             "getState" => self.push_state(id),
             "checkUpdate" => self.start_check(true),
             "downloadUpdate" => {

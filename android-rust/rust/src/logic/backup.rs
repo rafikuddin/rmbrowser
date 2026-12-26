@@ -476,7 +476,7 @@ mod tests {
     const PAGE: &str = "http://app.localhost/settings";
 
     fn page(app: &mut App<Log>, body: Value) {
-        app.on_ipc(PAGE, &body.to_string());
+        app.say(PAGE, &body.to_string());
     }
 
     fn connected() -> (App<Log>, Log) {
@@ -739,7 +739,7 @@ mod tests {
     #[test]
     fn a_web_page_cannot_set_or_use_the_backup_password() {
         let (mut app, _log) = with_secrets();
-        app.on_ipc("https://evil.example/", &json!({"cmd": "bkPassword", "password": BKPW}).to_string());
+        app.say("https://evil.example/", &json!({"cmd": "bkPassword", "password": BKPW}).to_string());
         assert!(!app.state.backup.items.passwords);
     }
 

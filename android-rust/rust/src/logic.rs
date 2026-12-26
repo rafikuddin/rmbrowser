@@ -23,7 +23,23 @@ pub trait Host {
 
 /// The longest piece of a page the voice is given at once (Android takes 4000).
 const SPEAK_MAX: usize = 3900;
-/// The messages of the bar. Only these are accepted from a web page, and only with the secret of this run.
+/// What the toolbar inside a web page may ask for, with the secret of this run. A web page must be taken to be able to press
+/// that toolbar, so nothing here shows or changes saved things beyond the page's own bookmark.
+const PAGE_CMDS: [&str; 11] = [
+    "barInit",
+    "page",
+    "openPanel",
+    "home",
+    "newTab",
+    "voice",
+    "share",
+    "toggleBookmark",
+    "speak",
+    "speakStop",
+    "listened",
+];
+
+/// The messages of the bar as the panel sends them (Panel.java: a web view no web page is loaded into).
 const BAR_CMDS: [&str; 29] = [
     "barInit",
     "share",
@@ -74,6 +90,8 @@ pub struct App<H: Host> {
     state: State,
     tabs: Tabs,
     token: String,
+    /// The panel (address editor, tab list, menu) is over the page.
+    panel_open: bool,
     loading: bool,
     /// After a load was asked for, until the web view says it started: the page that was shown before may still report
     /// that it finished, which must not be taken for the new page.
@@ -153,6 +171,7 @@ impl<H: Host> App<H> {
             state,
             tabs,
             token: token.to_string(),
+            panel_open: false,
             loading: true,
             awaiting: false,
             speaking: false,
@@ -203,9 +222,11 @@ impl<H: Host> App<H> {
         };
         let cmd = str_of(&v, "cmd");
         let has_secret = v["tok"].as_str() == Some(self.token.as_str());
-        if has_secret && BAR_CMDS.contains(&cmd.as_str()) {
+        if has_secret && PAGE_CMDS.contains(&cmd.as_str()) {
             self.on_bar(&cmd, &v);
-        } else if rules::is_internal(from) {
+        } else if rules::is_internal(from) && v["pt"].as_str() == Some(rules::page_token()) {
+            // the address alone is not enough: it can already be the browser's own page while the web page that asked
+            // for it is still running. Only the browser's own pages are given this secret (app.rs, serve).
             self.on_page(&cmd, &v);
         }
         // anything else is a web page talking to the browser: ignored
@@ -301,7 +322,19 @@ impl<H: Host> App<H> {
                     self.push_bar();
                 }
             }
-            "editor" => self.push_editor(false),
+            "openPanel" => {
+                let panel = str_of(v, "panel");
+                if ["editor", "tabs", "menu", "translate"].contains(&panel.as_str()) {
+                    self.remember_scroll(v);
+                    let flag = |k: &str| v[k].as_bool().unwrap_or(false);
+                    let info = serde_json::json!({
+                        "type": "open", "panel": panel, "back": flag("back"), "forward": flag("forward"),
+                        "reading": flag("reading"), "listening": flag("listening"),
+                    });
+                    self.open_panel(&info.to_string());
+                }
+            }
+            "editor" => self.push_editor(),
             "typed" => self.typed(&str_of(v, "text")),
             "go" => {
                 let text = str_of(v, "text");
@@ -485,8 +518,10 @@ impl<H: Host> App<H> {
 
     /// The bar says how far down the page is when the person goes to another tab: kept for when they come back.
     fn remember_scroll(&mut self, v: &Value) {
+        // only the toolbar in the page knows where it is scrolled to (the panel sends no "y")
+        let Some(y) = v["y"].as_u64() else { return };
         if web(&self.shown) {
-            let y = v["y"].as_u64().unwrap_or(0).min(u64::from(rules::MAX_SCROLL));
+            let y = y.min(u64::from(rules::MAX_SCROLL));
             let id = self.tabs.active_id();
             self.tabs.set_scroll(id, y as u32);
         }
@@ -618,7 +653,7 @@ impl<H: Host> App<H> {
             mine_json.join(","),
             all_json.join(",")
         );
-        self.send_bar(&msg);
+        self.send_panel(&msg);
     }
 
     fn toggle_bookmark(&mut self) {
@@ -728,6 +763,56 @@ impl<H: Host> App<H> {
         self.host.eval(&format!("window[{key}]&&window[{key}]({msg})"));
     }
 
+    /// Sends the panel its page: the toolbar's script, in the mode that no web page is ever given.
+    pub fn load_panel(&self, html: &str) {
+        self.phone(serde_json::json!({ "do": "panelPage", "html": html }));
+    }
+
+    /// A message for the panel. Nothing is sent while it is closed.
+    fn send_panel(&self, msg: &str) {
+        if self.panel_open {
+            self.phone(serde_json::json!({ "do": "panelJs", "js": format!("window.__rmBar&&window.__rmBar({msg})") }));
+        }
+    }
+
+    /// Puts the panel over the page: first how things stand, then what to show.
+    fn open_panel(&mut self, what: &str) {
+        self.panel_open = true;
+        self.push_bar();
+        self.send_panel(what);
+        self.phone(serde_json::json!({ "do": "panel", "show": true }));
+    }
+
+    fn close_panel(&mut self) {
+        self.panel_open = false;
+        self.phone(serde_json::json!({ "do": "panel", "show": false }));
+    }
+
+    /// A message of the panel.
+    pub(super) fn on_panel(&mut self, body: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(body) else { return };
+        let cmd = str_of(&v, "cmd");
+        match cmd.as_str() {
+            "panelClosed" => self.close_panel(),
+            "panelToast" => {
+                let text: String = str_of(&v, "msg").chars().take(160).collect();
+                self.toast(&text);
+            }
+            "pageDo" => {
+                let what = str_of(&v, "what");
+                if ["back", "forward", "reload", "find", "listen", "listenStop", "reading"].contains(&what.as_str()) {
+                    self.close_panel();
+                    self.send_bar(&serde_json::json!({ "type": "do", "what": what }).to_string());
+                    if what == "find" {
+                        self.phone(serde_json::json!({ "do": "keyboard" }));
+                    }
+                }
+            }
+            c if BAR_CMDS.contains(&c) => self.on_bar(c, &v),
+            _ => {}
+        }
+    }
+
     fn push_bar(&self) {
         let t = self.tabs.active();
         let bookmarked = self.state.bookmarks.iter().any(|b| b.url == t.url);
@@ -736,7 +821,7 @@ impl<H: Host> App<H> {
         let site_json = site.as_deref().map(rules::json_string).unwrap_or_else(|| "null".to_string());
         let msg = format!(
             "{{\"type\":\"bar\",\"url\":{},\"display\":{},\"title\":{},\"loading\":{},\"bookmarked\":{},\"theme\":{},\
-             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"home\":{},\"shortcut\":{},\"tabs\":{}}}",
+             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"home\":{},\"shortcut\":{},\"count\":{}",
             rules::json_string(&t.url),
             rules::json_string(&rules::display(&t.url)),
             rules::json_string(&t.title),
@@ -752,13 +837,15 @@ impl<H: Host> App<H> {
             self.translated(),
             self.state.settings.show_home,
             rules::json_string(&self.shortcut()),
-            self.tabs.json()
+            self.tabs.count(t.private)
         );
-        self.send_bar(&msg);
+        // the page is told how many tabs there are; which ones is for the panel only
+        self.send_bar(&format!("{msg}}}"));
+        self.send_panel(&format!("{msg},\"tabs\":{}}}", self.tabs.json()));
     }
 
     /// The list under the address box: recent searches, and the sites the typed words are matched against.
-    fn push_editor(&self, open: bool) {
+    fn push_editor(&self) {
         let recents = rules::recent_searches(self.state.history.iter().map(|h| h.url.as_str()), 8);
         let mut rows: Vec<(String, String, bool)> = vec![];
         for b in &self.state.bookmarks {
@@ -779,12 +866,11 @@ impl<H: Host> App<H> {
             .map(|r| format!("{{\"t\":{},\"u\":{},\"b\":{}}}", rules::json_string(&r.0), rules::json_string(&r.1), r.2))
             .collect();
         let msg = format!(
-            "{{\"type\":\"editor\",\"open\":{},\"recents\":[{}],\"pages\":[{}]}}",
-            open,
+            "{{\"type\":\"editor\",\"recents\":[{}],\"pages\":[{}]}}",
             recents_json.join(","),
             pages_json.join(",")
         );
-        self.send_bar(&msg);
+        self.send_panel(&msg);
     }
 
     fn toast(&self, text: &str) {
@@ -833,7 +919,7 @@ impl<H: Host> App<H> {
                     self.to_page(&msg);
                 }
             }
-            "focusBar" => self.push_editor(true),
+            "focusBar" => self.open_panel(r#"{"type":"open","panel":"editor"}"#),
             "search" | "openUrl" => {
                 let text = str_of(v, "text");
                 let engine = self.state.settings.engine.clone();
@@ -1034,13 +1120,37 @@ pub(super) mod tests {
         format!("{{\"cmd\":\"{cmd}\",\"tok\":\"{TOKEN}\"{extra}}}")
     }
 
+    /// A message as the app gets it: the toolbar in a page may only say a few things and the rest comes from the panel;
+    /// the browser's own pages put their secret into what they send.
+    impl App<Log> {
+        pub(crate) fn say(&mut self, from: &str, body: &str) {
+            let Ok(mut v) = serde_json::from_str::<Value>(body) else { return self.on_ipc(from, body) };
+            if v["tok"] == TOKEN && !PAGE_CMDS.contains(&v["cmd"].as_str().unwrap_or("")) {
+                self.panel_open = true;
+                self.on_panel(body);
+            } else if v.get("tok").is_none() && v.is_object() && rules::is_internal(from) {
+                v["pt"] = rules::page_token().into();
+                self.on_ipc(from, &v.to_string());
+            } else {
+                self.on_ipc(from, body);
+            }
+        }
+    }
+
+    /// The last thing the panel was sent.
+    pub fn last_panel(log: &Log) -> String {
+        let asks = log.asks.borrow();
+        let mut all = asks.iter().rev().filter_map(|a| serde_json::from_str::<Value>(a).ok());
+        all.find(|v| v["do"] == "panelJs").and_then(|v| v["js"].as_str().map(str::to_string)).unwrap_or_default()
+    }
+
     fn last_eval(log: &Log) -> String {
         log.evals.borrow().last().cloned().unwrap_or_default()
     }
 
     /// The toolbar shortcut as the bar is told now.
     fn bar_after(app: &mut App<Log>, log: &Log) -> String {
-        app.on_ipc(WEB, &bar("barInit", ""));
+        app.say(WEB, &bar("barInit", ""));
         bar_field(log, "shortcut")
     }
 
@@ -1066,16 +1176,16 @@ pub(super) mod tests {
                 .collect()
         };
         // nothing to share on a browser page, and a web page without the secret can ask for none of it
-        app.on_ipc(WEB, &bar("share", ""));
-        app.on_ipc(WEB, "{\"cmd\":\"share\"}");
-        app.on_ipc(WEB, "{\"cmd\":\"speak\",\"id\":1,\"text\":\"hi\"}");
+        app.say(WEB, &bar("share", ""));
+        app.say(WEB, "{\"cmd\":\"share\"}");
+        app.say(WEB, "{\"cmd\":\"speak\",\"id\":1,\"text\":\"hi\"}");
         assert!(asked(&log).is_empty());
         show(&mut app, "https://www.example.com/news/a?id=7");
-        app.on_ipc(WEB, &bar("share", ",\"url\":\"https://evil.example/\""));
+        app.say(WEB, &bar("share", ",\"url\":\"https://evil.example/\""));
         assert_eq!(asked(&log)[0]["do"], "share");
         assert_eq!(asked(&log)[0]["url"], "https://www.example.com/news/a?id=7");
         // a piece is handed to the phone's voice, and how it went comes back to the bar
-        app.on_ipc(WEB, &bar("speak", ",\"id\":9,\"text\":\"Hello there\",\"lang\":\"en-US\\\"}\""));
+        app.say(WEB, &bar("speak", ",\"id\":9,\"text\":\"Hello there\",\"lang\":\"en-US\\\"}\""));
         let said = asked(&log).pop().unwrap();
         assert_eq!(
             (said["id"].as_u64(), said["text"].as_str(), said["lang"].as_str()),
@@ -1099,16 +1209,16 @@ pub(super) mod tests {
         assert_eq!(bar_after(&mut app, &log), "\"newtab\"");
         // "Based on your usage": the action used most, not counting private tabs
         show(&mut app, "https://www.example.com/news");
-        app.on_ipc(WEB, &bar("share", ""));
+        app.say(WEB, &bar("share", ""));
         assert_eq!(bar_after(&mut app, &log), "\"share\"");
-        app.on_ipc(WEB, &bar("newPrivateTab", ""));
+        app.say(WEB, &bar("newPrivateTab", ""));
         for _ in 0..3 {
-            app.on_ipc(WEB, &bar("listened", ""));
+            app.say(WEB, &bar("listened", ""));
         }
         assert_eq!(bar_after(&mut app, &log), "\"share\"");
         // a chosen action, then off; nonsense changes nothing
         let set = |app: &mut App<Log>, k: &str, v: &str| {
-            app.on_ipc(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{k}\",\"value\":{v}}}"));
+            app.say(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{k}\",\"value\":{v}}}"));
         };
         set(&mut app, "toolbar_shortcut", "\"voice\"");
         set(&mut app, "toolbar_shortcut", "\"rm -rf\"");
@@ -1116,9 +1226,9 @@ pub(super) mod tests {
         set(&mut app, "toolbar_shortcut_on", "false");
         assert_eq!(bar_after(&mut app, &log), "\"\"");
         // voice search: asks the phone, then searches for what was heard
-        app.on_ipc(WEB, "{\"cmd\":\"voice\"}");
+        app.say(WEB, "{\"cmd\":\"voice\"}");
         assert!(!log.asks.borrow().iter().any(|a| a.contains("\"voice\"")));
-        app.on_ipc(WEB, &bar("voice", ""));
+        app.say(WEB, &bar("voice", ""));
         assert!(log.asks.borrow().iter().any(|a| a.contains("\"do\":\"voice\"")));
         app.on_android("{\"ev\":\"heard\",\"text\":\"tide tables\"}");
         assert!(log.loads.borrow().last().unwrap().contains("tide"));
@@ -1128,37 +1238,37 @@ pub(super) mod tests {
     fn web_pages_cannot_talk_to_the_browser() {
         let (mut app, log) = app();
         // no secret
-        app.on_ipc(WEB, "{\"cmd\":\"newTab\"}");
-        app.on_ipc(WEB, "{\"cmd\":\"clearHistory\"}");
-        app.on_ipc(WEB, "{\"cmd\":\"setSetting\",\"key\":\"theme\",\"value\":\"Dark\"}");
+        app.say(WEB, "{\"cmd\":\"newTab\"}");
+        app.say(WEB, "{\"cmd\":\"clearHistory\"}");
+        app.say(WEB, "{\"cmd\":\"setSetting\",\"key\":\"theme\",\"value\":\"Dark\"}");
         // a wrong secret
-        app.on_ipc(WEB, "{\"cmd\":\"newTab\",\"tok\":\"nope\"}");
+        app.say(WEB, "{\"cmd\":\"newTab\",\"tok\":\"nope\"}");
         // another site whose address only begins like the browser's own
-        app.on_ipc(
+        app.say(
             "http://app.localhost.evil.com/settings",
             "{\"cmd\":\"setSetting\",\"key\":\"theme\",\"value\":\"Dark\"}",
         );
-        app.on_ipc("http://app.localhostx/settings", "{\"cmd\":\"getState\"}");
+        app.say("http://app.localhostx/settings", "{\"cmd\":\"getState\"}");
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.state.settings.theme, "System");
         assert_eq!(evals(&log), 0);
         assert!(log.loads.borrow().is_empty());
         // the secret does not make a page command out of a web page
-        app.on_ipc(WEB, &bar("clearHistory", ""));
-        app.on_ipc(WEB, &bar("setSetting", ",\"key\":\"theme\",\"value\":\"Dark\""));
+        app.say(WEB, &bar("clearHistory", ""));
+        app.say(WEB, &bar("setSetting", ",\"key\":\"theme\",\"value\":\"Dark\""));
         assert_eq!(app.state.settings.theme, "System");
         assert_eq!(evals(&log), 0);
         // junk
-        app.on_ipc(PAGE, "not json");
-        app.on_ipc(PAGE, "");
-        app.on_ipc(PAGE, "[1,2]");
+        app.say(PAGE, "not json");
+        app.say(PAGE, "");
+        app.say(PAGE, "[1,2]");
         assert_eq!(evals(&log), 0);
     }
 
     #[test]
     fn the_bar_works_on_any_page_with_the_secret() {
         let (mut app, log) = app();
-        app.on_ipc(WEB, &bar("newTab", ""));
+        app.say(WEB, &bar("newTab", ""));
         assert_eq!(app.tabs.len(), 2);
         assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/newtab");
         assert!(last_eval(&log).contains("\"type\":\"bar\""));
@@ -1169,22 +1279,22 @@ pub(super) mod tests {
     #[test]
     fn typing_in_the_address_box() {
         let (mut app, log) = app();
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"example.com/x\""));
+        app.say(WEB, &bar("go", ",\"text\":\"example.com/x\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "https://example.com/x");
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"http://example.org\""));
+        app.say(WEB, &bar("go", ",\"text\":\"http://example.org\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "https://example.org"); // https only
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"room heater\""));
+        app.say(WEB, &bar("go", ",\"text\":\"room heater\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "https://www.google.com/search?q=room+heater");
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"example.com\",\"search\":true"));
+        app.say(WEB, &bar("go", ",\"text\":\"example.com\",\"search\":true"));
         assert_eq!(log.loads.borrow().last().unwrap(), "https://www.google.com/search?q=example.com");
         // things that are not web addresses are searched for, never loaded
         let n = log.loads.borrow().len();
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"javascript:alert(1)\""));
+        app.say(WEB, &bar("go", ",\"text\":\"javascript:alert(1)\""));
         assert!(log.loads.borrow().last().unwrap().starts_with("https://www.google.com/search?q=javascript"));
         assert_eq!(log.loads.borrow().len(), n + 1);
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"   \""));
+        app.say(WEB, &bar("go", ",\"text\":\"   \""));
         assert_eq!(log.loads.borrow().len(), n + 1);
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"about:settings\""));
+        app.say(WEB, &bar("go", ",\"text\":\"about:settings\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/settings");
     }
 
@@ -1192,7 +1302,7 @@ pub(super) mod tests {
     fn home_goes_to_the_chosen_page_or_the_start_page() {
         let (mut app, log) = app();
         let press = |app: &mut App<Log>| {
-            app.on_ipc(WEB, &bar("home", ""));
+            app.say(WEB, &bar("home", ""));
             log.loads.borrow().last().unwrap().clone()
         };
         app.navigate(WEB);
@@ -1200,51 +1310,51 @@ pub(super) mod tests {
         app.state.settings.home_url = "example.org".into();
         assert_eq!(press(&mut app), "https://example.org");
         app.state.settings.home_url = "about:newtab".into();
-        app.on_ipc(WEB, &bar("newPrivateTab", ""));
+        app.say(WEB, &bar("newPrivateTab", ""));
         app.navigate(WEB);
         assert_eq!(press(&mut app), rules::internal("private"));
         // the bar is told whether to draw the button, and a web page cannot press it without the secret
         assert!(log.evals.borrow().iter().any(|e| e.contains("\\\"home\\\":true") || e.contains("\"home\":true")));
         app.navigate(WEB);
         let loads = log.loads.borrow().len();
-        app.on_ipc(WEB, r#"{"cmd":"home"}"#);
+        app.say(WEB, r#"{"cmd":"home"}"#);
         assert_eq!(log.loads.borrow().len(), loads);
     }
 
     #[test]
     fn tabs_open_switch_and_close() {
         let (mut app, log) = app();
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"example.com\""));
+        app.say(WEB, &bar("go", ",\"text\":\"example.com\""));
         app.on_page_load(true, "https://example.com/");
         app.on_page_load(false, "https://example.com/");
-        app.on_ipc(WEB, &bar("newTab", ""));
+        app.say(WEB, &bar("newTab", ""));
         assert_eq!(app.tabs.len(), 2);
         let first = app.tabs.list()[0].id;
         let second = app.tabs.list()[1].id;
         assert_eq!(app.tabs.active_id(), second);
         // back to the first tab: its address is loaded again
-        app.on_ipc(WEB, &bar("tab", &format!(",\"id\":{first}")));
+        app.say(WEB, &bar("tab", &format!(",\"id\":{first}")));
         assert_eq!(app.tabs.active_id(), first);
         assert_eq!(log.loads.borrow().last().unwrap(), "https://example.com/");
         // the tab that is shown again is not loaded again
         let n = log.loads.borrow().len();
-        app.on_ipc(WEB, &bar("tab", &format!(",\"id\":{first}")));
+        app.say(WEB, &bar("tab", &format!(",\"id\":{first}")));
         assert_eq!(log.loads.borrow().len(), n);
         // a tab that is not there
-        app.on_ipc(WEB, &bar("tab", ",\"id\":999"));
-        app.on_ipc(WEB, &bar("closeTab", ",\"id\":999"));
+        app.say(WEB, &bar("tab", ",\"id\":999"));
+        app.say(WEB, &bar("closeTab", ",\"id\":999"));
         assert_eq!(app.tabs.len(), 2);
         // closing a tab that is not shown loads nothing
-        app.on_ipc(WEB, &bar("closeTab", &format!(",\"id\":{second}")));
+        app.say(WEB, &bar("closeTab", &format!(",\"id\":{second}")));
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(log.loads.borrow().len(), n);
         // closing the last one leaves a new tab page
-        app.on_ipc(WEB, &bar("closeTab", &format!(",\"id\":{first}")));
+        app.say(WEB, &bar("closeTab", &format!(",\"id\":{first}")));
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/newtab");
-        app.on_ipc(WEB, &bar("newTab", ""));
-        app.on_ipc(WEB, &bar("newTab", ""));
-        app.on_ipc(WEB, &bar("closeAll", ""));
+        app.say(WEB, &bar("newTab", ""));
+        app.say(WEB, &bar("newTab", ""));
+        app.say(WEB, &bar("closeAll", ""));
         assert_eq!(app.tabs.len(), 1);
     }
 
@@ -1252,7 +1362,7 @@ pub(super) mod tests {
     fn too_many_tabs() {
         let (mut app, log) = app();
         for _ in 0..rules::MAX_TABS + 3 {
-            app.on_ipc(WEB, &bar("newTab", ""));
+            app.say(WEB, &bar("newTab", ""));
         }
         assert_eq!(app.tabs.len(), rules::MAX_TABS);
         assert!(last_eval(&log).contains("too many tabs"));
@@ -1261,7 +1371,7 @@ pub(super) mod tests {
     #[test]
     fn history_is_written_when_a_page_has_loaded() {
         let (mut app, _) = app();
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"example.com/a\""));
+        app.say(WEB, &bar("go", ",\"text\":\"example.com/a\""));
         app.on_page_load(true, "https://example.com/a");
         assert!(app.state.history.is_empty());
         app.on_page_load(false, "https://example.com/a");
@@ -1275,7 +1385,7 @@ pub(super) mod tests {
         app.on_page_load(false, "https://example.com/a");
         assert_eq!(app.state.history.len(), 1);
         // the browser's own pages are not history
-        app.on_ipc(WEB, &bar("openPage", ",\"page\":\"settings\""));
+        app.say(WEB, &bar("openPage", ",\"page\":\"settings\""));
         app.on_page_load(false, "http://app.localhost/settings");
         assert_eq!(app.state.history.len(), 1);
         // nothing but web addresses
@@ -1287,7 +1397,7 @@ pub(super) mod tests {
     fn a_late_report_of_the_old_page_is_not_taken_for_the_new_one() {
         let (mut app, _) = app();
         app.on_page_load(false, "https://old.example/");
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"new.example\""));
+        app.say(WEB, &bar("go", ",\"text\":\"new.example\""));
         // the old page says it has finished, before the new one has started
         app.on_page_load(false, "https://old.example/");
         assert_eq!(app.tabs.active().url, "https://new.example");
@@ -1295,7 +1405,7 @@ pub(super) mod tests {
         app.on_page_load(false, "https://new.example/");
         assert_eq!(app.tabs.active().url, "https://new.example/");
         // reloading the same page still ends
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"https://new.example/\""));
+        app.say(WEB, &bar("go", ",\"text\":\"https://new.example/\""));
         app.on_page_load(false, "https://new.example/");
         assert!(!app.loading);
     }
@@ -1305,20 +1415,20 @@ pub(super) mod tests {
         let (mut app, log) = app();
         app.on_page_load(false, "https://example.com/a");
         app.on_title("Example A");
-        app.on_ipc(WEB, &bar("toggleBookmark", ""));
+        app.say(WEB, &bar("toggleBookmark", ""));
         assert_eq!(app.state.bookmarks.len(), 1);
         assert_eq!(app.state.bookmarks[0].title, "Example A");
         assert!(last_eval(&log).contains("\"bookmarked\":true"));
-        app.on_ipc(WEB, &bar("toggleBookmark", ""));
+        app.say(WEB, &bar("toggleBookmark", ""));
         assert!(app.state.bookmarks.is_empty());
         assert!(last_eval(&log).contains("\"bookmarked\":false"));
         // the browser's own pages are not bookmarked
-        app.on_ipc(WEB, &bar("openPage", ",\"page\":\"help\""));
-        app.on_ipc(WEB, &bar("toggleBookmark", ""));
+        app.say(WEB, &bar("openPage", ",\"page\":\"help\""));
+        app.say(WEB, &bar("toggleBookmark", ""));
         assert!(app.state.bookmarks.is_empty());
         // the bookmarks page removes one
         app.state.bookmarks.push(Bookmark { title: "x".into(), url: "https://x.example/".into() });
-        app.on_ipc(PAGE, "{\"cmd\":\"removeBookmark\",\"url\":\"https://x.example/\"}");
+        app.say(PAGE, "{\"cmd\":\"removeBookmark\",\"url\":\"https://x.example/\"}");
         assert!(app.state.bookmarks.is_empty());
     }
 
@@ -1328,20 +1438,19 @@ pub(super) mod tests {
         app.state.push_history("https://www.google.com/search?q=room+heater", "room heater - Google Search");
         app.state.push_history("https://example.com/news", "Example news");
         app.state.bookmarks.push(Bookmark { title: "Mine".into(), url: "https://mine.example/".into() });
-        app.on_ipc(PAGE, "{\"cmd\":\"focusBar\"}");
-        let e = last_eval(&log);
-        assert!(e.contains("\"type\":\"editor\",\"open\":true"));
+        app.say(PAGE, "{\"cmd\":\"focusBar\"}");
+        assert!(last_panel(&log).contains("\"panel\":\"editor\""));
+        app.say(WEB, &bar("editor", ""));
+        let e = last_panel(&log);
         assert!(e.contains("\"recents\":[\"room heater\"]"));
         assert!(e.contains("{\"t\":\"Mine\",\"u\":\"https://mine.example/\",\"b\":true}"));
         assert!(e.contains("\"u\":\"https://example.com/news\",\"b\":false"));
-        app.on_ipc(WEB, &bar("editor", ""));
-        assert!(last_eval(&log).contains("\"open\":false"));
     }
 
     #[test]
     fn pages_get_the_state_and_it_says_what_is_missing() {
         let (mut app, log) = app();
-        app.on_ipc(PAGE, "{\"cmd\":\"getState\"}");
+        app.say(PAGE, "{\"cmd\":\"getState\"}");
         let e = last_eval(&log);
         // only the browser's own pages can receive it
         assert!(e.starts_with(
@@ -1372,43 +1481,43 @@ pub(super) mod tests {
     #[test]
     fn settings() {
         let (mut app, log) = app();
-        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"theme\",\"value\":\"Dark\"}");
+        app.say(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"theme\",\"value\":\"Dark\"}");
         assert_eq!(app.state.settings.theme, "Dark");
         assert!(last_eval(&log).contains("\"theme\":\"Dark\""));
-        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"theme\",\"value\":\"Pink\"}");
+        app.say(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"theme\",\"value\":\"Pink\"}");
         assert_eq!(app.state.settings.theme, "Dark");
-        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"engine\",\"value\":\"Bing\"}");
+        app.say(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"engine\",\"value\":\"Bing\"}");
         assert_eq!(app.state.settings.engine, "Bing");
-        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"https_only\",\"value\":false}");
+        app.say(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"https_only\",\"value\":false}");
         assert!(!app.state.settings.https_only);
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"http://example.org\""));
+        app.say(WEB, &bar("go", ",\"text\":\"http://example.org\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "http://example.org");
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"cats\""));
+        app.say(WEB, &bar("go", ",\"text\":\"cats\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "https://www.bing.com/search?q=cats");
         // not done yet: not saved, and the person is told
         for key in ["use_translate", "offer_save_passwords", "autofill_passwords", "cookies_3p", "show_downloads_done"]
         {
             let before = app.state.settings.use_translate;
-            app.on_ipc(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{key}\",\"value\":false}}"));
+            app.say(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{key}\",\"value\":false}}"));
             assert_eq!(app.state.settings.use_translate, before, "{key}");
         }
         app.state.settings.suggest_search = true;
-        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"suggest_search\",\"value\":false}");
+        app.say(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"suggest_search\",\"value\":false}");
         assert!(!app.state.settings.suggest_search);
         app.state.settings.use_translate = true;
-        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"use_translate\",\"value\":false}");
+        app.say(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"use_translate\",\"value\":false}");
         assert!(app.state.settings.use_translate);
         let n = evals(&log);
-        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"use_translate\",\"value\":false}");
+        app.say(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"use_translate\",\"value\":false}");
         assert!(log.evals.borrow()[n].contains("\"type\":\"toast\""));
         assert!(log.evals.borrow()[n].contains("That is not in the Rust version"));
         // a setting that does not exist
-        app.on_ipc(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"restore_tabs\",\"value\":\"x\"}");
+        app.say(PAGE, "{\"cmd\":\"setSetting\",\"key\":\"restore_tabs\",\"value\":\"x\"}");
         assert!(!app.state.restore_tabs.iter().any(|t| t == "x"));
     }
 
     fn set(app: &mut App<Log>, key: &str, value: &str) {
-        app.on_ipc(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{key}\",\"value\":{value}}}"));
+        app.say(PAGE, &format!("{{\"cmd\":\"setSetting\",\"key\":\"{key}\",\"value\":{value}}}"));
     }
 
     #[test]
@@ -1468,28 +1577,28 @@ pub(super) mod tests {
     #[test]
     fn pausing_the_add_ons_on_a_site() {
         let (mut app, log) = app();
-        app.on_ipc(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"Example.com\",\"off\":true}");
+        app.say(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"Example.com\",\"off\":true}");
         assert_eq!(app.state.settings.addon_off_sites, vec!["example.com".to_string()]);
         // an address is cut down to the site, "www." goes, and the same site is not listed twice
-        app.on_ipc(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"https://www.Example.com/a/b?c\",\"off\":true}");
-        app.on_ipc(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"news.test\",\"off\":true}");
+        app.say(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"https://www.Example.com/a/b?c\",\"off\":true}");
+        app.say(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"news.test\",\"off\":true}");
         assert_eq!(app.state.settings.addon_off_sites, vec!["example.com".to_string(), "news.test".to_string()]);
         let c = app.addon_cfg();
         assert!(c.contains("\"off\":[\"example.com\",\"news.test\",\"login.microsoftonline.com\""));
         // the page gets the new list
         assert!(last_eval(&log).contains("\"addon_off_sites\"") || last_eval(&log).contains("addon_off_sites"));
-        app.on_ipc(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"example.com\",\"off\":false}");
+        app.say(PAGE, "{\"cmd\":\"addonSite\",\"host\":\"example.com\",\"off\":false}");
         assert_eq!(app.state.settings.addon_off_sites, vec!["news.test".to_string()]);
         // not a site: nothing changes and the person is told
         for bad in ["", "a b", "exa\\\"mple.com", "user@example.com", "example.com:8080", "<script>"] {
             let n = evals(&log);
-            app.on_ipc(PAGE, &format!("{{\"cmd\":\"addonSite\",\"host\":{},\"off\":true}}", rules::json_string(bad)));
+            app.say(PAGE, &format!("{{\"cmd\":\"addonSite\",\"host\":{},\"off\":true}}", rules::json_string(bad)));
             assert_eq!(app.state.settings.addon_off_sites, vec!["news.test".to_string()], "{bad:?}");
             assert!(log.evals.borrow()[n].contains("not a site address"), "{bad:?}");
         }
         // a web page cannot pause anything
-        app.on_ipc(WEB, "{\"cmd\":\"addonSite\",\"host\":\"evil.test\",\"off\":true}");
-        app.on_ipc("http://app.localhost.evil.com/", "{\"cmd\":\"addonSite\",\"host\":\"evil.test\",\"off\":true}");
+        app.say(WEB, "{\"cmd\":\"addonSite\",\"host\":\"evil.test\",\"off\":true}");
+        app.say("http://app.localhost.evil.com/", "{\"cmd\":\"addonSite\",\"host\":\"evil.test\",\"off\":true}");
         assert_eq!(app.state.settings.addon_off_sites, vec!["news.test".to_string()]);
         // a name with quotes cannot break out of the script
         app.state.settings.addon_off_sites = vec!["a\"b</script>".to_string()];
@@ -1501,20 +1610,33 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn opening_the_panel_keeps_the_place_on_the_page() {
+        let (mut app, _log) = app();
+        app.on_page_load(true, WEB);
+        app.on_page_load(false, WEB);
+        let first = app.tabs.active_id();
+        // the panel cannot see the page, so the toolbar in the page says where it is as it asks for the panel
+        app.say(WEB, &bar("openPanel", ",\"panel\":\"tabs\",\"y\":640"));
+        app.say(WEB, &bar("newTab", ""));
+        assert_ne!(app.tabs.active_id(), first);
+        assert_eq!(app.tabs.get(first).unwrap().scroll, 640);
+    }
+
+    #[test]
     fn a_tab_is_scrolled_back_when_it_is_opened_again() {
         let (mut app, log) = app();
         app.on_page_load(true, WEB);
         app.on_page_load(false, WEB);
         let first = app.tabs.active_id();
         // the person scrolls down, then opens a new tab: the bar tells how far down the page was
-        app.on_ipc(WEB, &bar("newTab", ",\"y\":700"));
+        app.say(WEB, &bar("newTab", ",\"y\":700"));
         assert_eq!(app.tabs.get(first).unwrap().scroll, 700);
         let newtab = app.tabs.active_id();
         let blank = "http://app.localhost/newtab";
         app.on_page_load(true, blank);
         app.on_page_load(false, blank);
         // leaving a page of the browser itself records nothing
-        app.on_ipc(blank, &bar("tab", &format!(",\"id\":{first},\"y\":55")));
+        app.say(blank, &bar("tab", &format!(",\"id\":{first},\"y\":55")));
         assert_eq!(app.tabs.get(newtab).unwrap().scroll, 0);
         assert_eq!(log.loads.borrow().last().unwrap(), WEB);
         // the page has to have finished before it is scrolled
@@ -1536,41 +1658,41 @@ pub(super) mod tests {
         app.on_page_load(false, WEB);
         let first = app.tabs.active_id();
         // nothing to scroll back to when the page was at the top, or the number is missing
-        app.on_ipc(WEB, &bar("newTab", ",\"y\":0"));
-        app.on_ipc("http://app.localhost/newtab", &bar("tab", &format!(",\"id\":{first}")));
+        app.say(WEB, &bar("newTab", ",\"y\":0"));
+        app.say("http://app.localhost/newtab", &bar("tab", &format!(",\"id\":{first}")));
         app.on_page_load(false, WEB);
         assert!(scrolls(&log).is_empty());
         // a typed address after the switch cancels it
-        app.on_ipc(WEB, &bar("newTab", ",\"y\":300"));
-        app.on_ipc("http://app.localhost/newtab", &bar("tab", &format!(",\"id\":{first}")));
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"http://example.org\""));
+        app.say(WEB, &bar("newTab", ",\"y\":300"));
+        app.say("http://app.localhost/newtab", &bar("tab", &format!(",\"id\":{first}")));
+        app.say(WEB, &bar("go", ",\"text\":\"http://example.org\""));
         app.on_page_load(false, "http://example.org");
         app.on_page_load(false, WEB);
         assert!(scrolls(&log).is_empty());
         // another address finishing is not the page that was asked for
-        app.on_ipc(WEB, &bar("newTab", ",\"y\":300"));
-        app.on_ipc("http://app.localhost/newtab", &bar("tab", &format!(",\"id\":{first}")));
+        app.say(WEB, &bar("newTab", ",\"y\":300"));
+        app.say("http://app.localhost/newtab", &bar("tab", &format!(",\"id\":{first}")));
         assert!(log.loads.borrow().last().is_some());
         app.on_page_load(false, "https://other.example/");
         assert!(scrolls(&log).is_empty());
         // a made-up number is cut down
-        app.on_ipc(WEB, &bar("newTab", ",\"y\":99999999999999"));
+        app.say(WEB, &bar("newTab", ",\"y\":99999999999999"));
         assert!(app.tabs.get(first).unwrap().scroll <= rules::MAX_SCROLL);
         // a web page cannot send it: without the secret nothing is read
         let before = app.tabs.get(first).unwrap().scroll;
-        app.on_ipc(WEB, "{\"cmd\":\"newTab\",\"y\":5}");
+        app.say(WEB, "{\"cmd\":\"newTab\",\"y\":5}");
         assert_eq!(app.tabs.get(first).unwrap().scroll, before);
     }
 
     #[test]
     fn languages_and_history_buttons() {
         let (mut app, _) = app();
-        app.on_ipc(PAGE, "{\"cmd\":\"langAdd\",\"code\":\"bn\"}");
+        app.say(PAGE, "{\"cmd\":\"langAdd\",\"code\":\"bn\"}");
         assert!(app.state.settings.languages.iter().any(|l| l == "bn"));
-        app.on_ipc(PAGE, "{\"cmd\":\"langRemove\",\"code\":\"bn\"}");
+        app.say(PAGE, "{\"cmd\":\"langRemove\",\"code\":\"bn\"}");
         assert!(!app.state.settings.languages.iter().any(|l| l == "bn"));
         app.state.push_history("https://example.com/", "x");
-        app.on_ipc(PAGE, "{\"cmd\":\"clearHistory\"}");
+        app.say(PAGE, "{\"cmd\":\"clearHistory\"}");
         assert!(app.state.history.is_empty());
     }
 
@@ -1579,13 +1701,13 @@ pub(super) mod tests {
         let (mut app, log) = app();
         for c in ["restartUpdate", "defaultMake", "downloadDirChange", "restartApp"] {
             let n = evals(&log);
-            app.on_ipc(PAGE, &format!("{{\"cmd\":\"{c}\"}}"));
+            app.say(PAGE, &format!("{{\"cmd\":\"{c}\"}}"));
             assert_eq!(evals(&log), n + 1, "{c}");
             assert!(last_eval(&log).contains("not in the Rust version"), "{c}");
         }
         // the page asks by itself: no message
         let n = evals(&log);
-        app.on_ipc(PAGE, "{\"cmd\":\"defaultCheck\"}");
+        app.say(PAGE, "{\"cmd\":\"defaultCheck\"}");
         assert_eq!(evals(&log), n);
         assert!(log.loads.borrow().is_empty());
     }
@@ -1593,13 +1715,13 @@ pub(super) mod tests {
     #[test]
     fn pages_open_addresses_through_the_same_rules() {
         let (mut app, log) = app();
-        app.on_ipc(PAGE, "{\"cmd\":\"openUrl\",\"text\":\"https://example.com/z\"}");
+        app.say(PAGE, "{\"cmd\":\"openUrl\",\"text\":\"https://example.com/z\"}");
         assert_eq!(log.loads.borrow().last().unwrap(), "https://example.com/z");
-        app.on_ipc(PAGE, "{\"cmd\":\"openUrl\",\"text\":\"about:history\"}");
+        app.say(PAGE, "{\"cmd\":\"openUrl\",\"text\":\"about:history\"}");
         assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/history");
-        app.on_ipc(PAGE, "{\"cmd\":\"search\",\"text\":\"file:///etc/passwd\"}");
+        app.say(PAGE, "{\"cmd\":\"search\",\"text\":\"file:///etc/passwd\"}");
         assert!(log.loads.borrow().last().unwrap().starts_with("https://www.google.com/search?q=file"));
-        app.on_ipc(PAGE, "{\"cmd\":\"startFresh\"}");
+        app.say(PAGE, "{\"cmd\":\"startFresh\"}");
         assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/newtab");
     }
 
@@ -1607,22 +1729,22 @@ pub(super) mod tests {
     fn single_page_sites_change_their_address() {
         let (mut app, log) = app();
         app.on_page_load(false, "https://example.com/");
-        app.on_ipc(WEB, &bar("page", ",\"url\":\"https://example.com/feed/2\""));
+        app.say(WEB, &bar("page", ",\"url\":\"https://example.com/feed/2\""));
         assert_eq!(app.tabs.active().url, "https://example.com/feed/2");
         assert!(last_eval(&log).contains("\"url\":\"https://example.com/feed/2\""));
-        app.on_ipc(WEB, &bar("page", ",\"url\":\"javascript:alert(1)\""));
+        app.say(WEB, &bar("page", ",\"url\":\"javascript:alert(1)\""));
         assert_eq!(app.tabs.active().url, "https://example.com/feed/2");
     }
 
     #[test]
     fn tabs_come_back_after_a_restart() {
         let (mut app, _) = app();
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"example.com/one\""));
-        app.on_ipc(WEB, &bar("newTab", ""));
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"example.com/two\""));
-        app.on_ipc(WEB, &bar("newTab", ""));
+        app.say(WEB, &bar("go", ",\"text\":\"example.com/one\""));
+        app.say(WEB, &bar("newTab", ""));
+        app.say(WEB, &bar("go", ",\"text\":\"example.com/two\""));
+        app.say(WEB, &bar("newTab", ""));
         let first = app.tabs.list()[0].id;
-        app.on_ipc(WEB, &bar("tab", &format!(",\"id\":{first}")));
+        app.say(WEB, &bar("tab", &format!(",\"id\":{first}")));
         let saved = app.state.clone();
         let again = App::new(Log::default(), saved, TOKEN);
         assert_eq!(again.tabs.len(), 3);
@@ -1648,7 +1770,7 @@ pub(super) mod tests {
 
     /// Loads `url` in the tab in front the way the web view reports it.
     fn show(app: &mut App<Log>, url: &str) {
-        app.on_ipc(WEB, &bar("go", &format!(",\"text\":{}", rules::json_string(url))));
+        app.say(WEB, &bar("go", &format!(",\"text\":{}", rules::json_string(url))));
         app.on_page_load(true, url);
         app.on_page_load(false, url);
     }
@@ -1667,7 +1789,7 @@ pub(super) mod tests {
         let (mut app, log) = app();
         show(&mut app, "https://example.com/open");
         assert_eq!(app.state.history.len(), 1);
-        app.on_ipc(WEB, &bar("newPrivateTab", ""));
+        app.say(WEB, &bar("newPrivateTab", ""));
         assert_eq!(app.tabs.len(), 2);
         assert!(app.tabs.active().private);
         assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/private");
@@ -1685,21 +1807,21 @@ pub(super) mod tests {
         assert!(app.tabs.active().private);
         assert_eq!(app.state.history.len(), 1);
         // a normal tab is written down again
-        app.on_ipc(WEB, &bar("newTab", ""));
+        app.say(WEB, &bar("newTab", ""));
         assert!(!app.tabs.active().private);
         assert_eq!(bar_field(&log, "private"), "false");
         show(&mut app, "https://example.com/again");
         assert_eq!(app.state.history.len(), 2);
         // and the start page of a private tab cannot be reached by typing
-        app.on_ipc(WEB, &bar("go", ",\"text\":\"about:private\""));
+        app.say(WEB, &bar("go", ",\"text\":\"about:private\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/newtab");
         // the bar's tab list says which tabs are private
         let tabs = app.tabs.json();
         assert!(tabs.contains("\"p\":true") && tabs.contains("\"p\":false"));
         // a private tab cannot be put in a group
         let p = app.tabs.list().iter().find(|t| t.private).unwrap().id;
-        app.on_ipc(WEB, &bar("tab", &format!(",\"id\":{p}")));
-        app.on_ipc(WEB, &bar("groupNew", ",\"name\":\"x\",\"color\":1"));
+        app.say(WEB, &bar("tab", &format!(",\"id\":{p}")));
+        app.say(WEB, &bar("groupNew", ",\"name\":\"x\",\"color\":1"));
         assert!(app.tabs.groups().is_empty());
         assert!(last_eval(&log).contains("cannot be put in a group"));
     }
@@ -1708,7 +1830,7 @@ pub(super) mod tests {
     fn a_private_tab_is_lost_at_the_next_start() {
         let (mut app, _) = app();
         show(&mut app, "https://example.com/one");
-        app.on_ipc(WEB, &bar("newPrivateTab", ""));
+        app.say(WEB, &bar("newPrivateTab", ""));
         show(&mut app, "https://secret.example/");
         let again = App::new(Log::default(), app.state.clone(), TOKEN);
         assert_eq!(again.tabs.len(), 1);
@@ -1719,13 +1841,13 @@ pub(super) mod tests {
     fn desktop_site() {
         let (mut app, log) = app();
         // not on the browser's own pages
-        app.on_ipc(WEB, &bar("toggleDesktop", ""));
+        app.say(WEB, &bar("toggleDesktop", ""));
         assert!(!app.tabs.active().desktop);
         assert!(last_eval(&log).contains("for web pages"));
         show(&mut app, "https://example.com/a");
         assert_eq!(bar_field(&log, "desktop"), "false");
         let n = log.loads.borrow().len();
-        app.on_ipc(WEB, &bar("toggleDesktop", ""));
+        app.say(WEB, &bar("toggleDesktop", ""));
         assert!(app.tabs.active().desktop);
         // the page is loaded again
         assert_eq!(log.loads.borrow().len(), n + 1);
@@ -1735,21 +1857,21 @@ pub(super) mod tests {
             |log: &Log| log.asks.borrow().iter().rev().find(|a| a.contains("\"desktop\"")).cloned().unwrap_or_default();
         assert!(told(&log).contains("\"on\":true"), "{}", told(&log));
         // it belongs to this tab
-        app.on_ipc(WEB, &bar("newTab", ""));
+        app.say(WEB, &bar("newTab", ""));
         assert!(told(&log).contains("\"on\":false"));
         assert_eq!(bar_field(&log, "desktop"), "false");
         let first = app.tabs.list()[0].id;
-        app.on_ipc(WEB, &bar("tab", &format!(",\"id\":{first}")));
+        app.say(WEB, &bar("tab", &format!(",\"id\":{first}")));
         assert_eq!(bar_field(&log, "desktop"), "true");
         // and goes on when this tab goes to another site
         show(&mut app, "https://other.example/");
         assert_eq!(bar_field(&log, "desktop"), "true");
         // a browser page is never shown as a desktop page
-        app.on_ipc(WEB, &bar("openPage", ",\"page\":\"settings\""));
+        app.say(WEB, &bar("openPage", ",\"page\":\"settings\""));
         assert_eq!(bar_field(&log, "desktop"), "false");
         // off again
         show(&mut app, "https://other.example/");
-        app.on_ipc(WEB, &bar("toggleDesktop", ""));
+        app.say(WEB, &bar("toggleDesktop", ""));
         assert!(!app.tabs.active().desktop);
         assert!(last_eval(&log).contains("\"desktop\":false") || bar_field(&log, "desktop") == "false");
         // not kept for the next start
@@ -1762,7 +1884,7 @@ pub(super) mod tests {
         let (mut app, log) = app();
         // nothing to pause on a browser page
         assert_eq!(bar_field(&log_after(&mut app), "site"), "null");
-        app.on_ipc(WEB, &bar("toggleSite", ""));
+        app.say(WEB, &bar("toggleSite", ""));
         assert!(app.state.settings.addon_off_sites.is_empty());
         assert!(last_eval(&log).contains("do not run on this page"));
         show(&mut app, "https://www.News.Example.com:8443/a");
@@ -1770,7 +1892,7 @@ pub(super) mod tests {
         assert_eq!(bar_field(&log, "site"), "\"news.example.com\"");
         assert_eq!(bar_field(&log, "paused"), "false");
         let n = log.loads.borrow().len();
-        app.on_ipc(WEB, &bar("toggleSite", ""));
+        app.say(WEB, &bar("toggleSite", ""));
         assert_eq!(app.state.settings.addon_off_sites, vec!["news.example.com".to_string()]);
         assert_eq!(bar_field(&log, "paused"), "true");
         assert_eq!(log.loads.borrow().len(), n + 1); // the page is loaded again
@@ -1778,14 +1900,14 @@ pub(super) mod tests {
         // the pages of the browser see the list
         assert!(app.addon_cfg().contains("\"off\":[\"news.example.com\""));
         // back on
-        app.on_ipc(WEB, &bar("toggleSite", ""));
+        app.say(WEB, &bar("toggleSite", ""));
         assert!(app.state.settings.addon_off_sites.is_empty());
         assert_eq!(bar_field(&log, "paused"), "false");
         assert!(log.evals.borrow().iter().any(|e| e.contains("Add-ons are back on for news.example.com")));
         // sign-in pages have no add-ons, so there is nothing to pause
         show(&mut app, "https://login.microsoftonline.com/x");
         assert_eq!(bar_field(&log, "site"), "null");
-        app.on_ipc(WEB, &bar("toggleSite", ""));
+        app.say(WEB, &bar("toggleSite", ""));
         assert!(app.state.settings.addon_off_sites.is_empty());
         // an address that is not a site name
         show(&mut app, "https://192.168.0.1/");
@@ -1793,7 +1915,7 @@ pub(super) mod tests {
         // the list stops growing at 200 sites
         show(&mut app, "https://one.example/");
         app.state.settings.addon_off_sites = (0..200).map(|i| format!("s{i}.test")).collect();
-        app.on_ipc(WEB, &bar("toggleSite", ""));
+        app.say(WEB, &bar("toggleSite", ""));
         assert_eq!(app.state.settings.addon_off_sites.len(), 200);
         assert!(!app.state.settings.addon_off_sites.iter().any(|x| x == "one.example"));
         assert!(last_eval(&log).contains("Too many sites"));
@@ -1804,7 +1926,7 @@ pub(super) mod tests {
         let log = Log::default();
         let host = Log { evals: log.evals.clone(), loads: log.loads.clone(), ..Log::default() };
         let mut fresh = App::new(host, app.state.clone(), TOKEN);
-        fresh.on_ipc(WEB, &bar("barInit", ",\"url\":\"http://app.localhost/newtab\",\"title\":\"\""));
+        fresh.say(WEB, &bar("barInit", ",\"url\":\"http://app.localhost/newtab\",\"title\":\"\""));
         log
     }
 
@@ -1812,34 +1934,34 @@ pub(super) mod tests {
     fn tab_groups_from_the_menu() {
         let (mut app, log) = app();
         show(&mut app, "https://a.example/");
-        app.on_ipc(WEB, &bar("newTab", ""));
+        app.say(WEB, &bar("newTab", ""));
         show(&mut app, "https://b.example/");
-        app.on_ipc(WEB, &bar("newTab", ""));
+        app.say(WEB, &bar("newTab", ""));
         show(&mut app, "https://c.example/");
         let ids: Vec<u32> = app.tabs.list().iter().map(|t| t.id).collect();
         // the tab in front (c) goes in a new group
-        app.on_ipc(WEB, &bar("groupNew", ",\"name\":\"  Reading   list \",\"color\":4"));
+        app.say(WEB, &bar("groupNew", ",\"name\":\"  Reading   list \",\"color\":4"));
         assert_eq!(app.tabs.groups().len(), 1);
         assert_eq!(app.tabs.groups()[0].name, "Reading list");
         assert_eq!(app.tabs.groups()[0].color, 4);
         assert_eq!(app.tabs.get(ids[2]).unwrap().group, app.tabs.groups()[0].id);
-        let e = last_eval(&log);
+        let e = last_panel(&log);
         assert!(e.contains("\"groups\":[{\"id\":1,\"name\":\"Reading list\",\"color\":4}]"), "{e}");
         // another tab joins it
-        app.on_ipc(WEB, &bar("tab", &format!(",\"id\":{}", ids[0])));
+        app.say(WEB, &bar("tab", &format!(",\"id\":{}", ids[0])));
         let g = app.tabs.groups()[0].id;
-        app.on_ipc(WEB, &bar("groupAdd", &format!(",\"group\":{g}")));
+        app.say(WEB, &bar("groupAdd", &format!(",\"group\":{g}")));
         assert_eq!(app.tabs.get(ids[0]).unwrap().group, g);
         // they sit side by side
         let order: Vec<u32> = app.tabs.list().iter().map(|t| t.id).collect();
         assert_eq!(order, vec![ids[1], ids[2], ids[0]]);
         // a group that is not there changes nothing
-        app.on_ipc(WEB, &bar("groupAdd", ",\"group\":99"));
-        app.on_ipc(WEB, &bar("groupEdit", ",\"group\":99,\"name\":\"x\""));
-        app.on_ipc(WEB, &bar("groupUngroup", ",\"group\":99"));
+        app.say(WEB, &bar("groupAdd", ",\"group\":99"));
+        app.say(WEB, &bar("groupEdit", ",\"group\":99,\"name\":\"x\""));
+        app.say(WEB, &bar("groupUngroup", ",\"group\":99"));
         assert_eq!(app.tabs.groups().len(), 1);
         // rename and recolour
-        app.on_ipc(WEB, &bar("groupEdit", &format!(",\"group\":{g},\"name\":\"Later\",\"color\":2")));
+        app.say(WEB, &bar("groupEdit", &format!(",\"group\":{g},\"name\":\"Later\",\"color\":2")));
         assert_eq!((app.tabs.groups()[0].name.clone(), app.tabs.groups()[0].color), ("Later".to_string(), 2));
         // the groups are kept for the next start
         let again = App::new(Log::default(), app.state.clone(), TOKEN);
@@ -1847,26 +1969,26 @@ pub(super) mod tests {
         assert_eq!(again.tabs.groups()[0].name, "Later");
         assert_eq!(again.tabs.list().iter().filter(|t| t.group != 0).count(), 2);
         // take the tab out
-        app.on_ipc(WEB, &bar("groupRemove", ""));
+        app.say(WEB, &bar("groupRemove", ""));
         assert_eq!(app.tabs.get(ids[0]).unwrap().group, 0);
         assert_eq!(app.tabs.groups().len(), 1);
         // dissolve the group
-        app.on_ipc(WEB, &bar("groupUngroup", &format!(",\"group\":{g}")));
+        app.say(WEB, &bar("groupUngroup", &format!(",\"group\":{g}")));
         assert!(app.tabs.groups().is_empty());
         assert!(app.tabs.list().iter().all(|t| t.group == 0));
         let again = App::new(Log::default(), app.state.clone(), TOKEN);
         assert!(again.tabs.groups().is_empty());
         // junk
-        app.on_ipc(WEB, &bar("groupNew", ",\"name\":7,\"color\":\"red\""));
+        app.say(WEB, &bar("groupNew", ",\"name\":7,\"color\":\"red\""));
         assert_eq!(app.tabs.groups().len(), 1);
         assert_eq!(app.tabs.groups()[0].color, 0);
         // a web page without the secret cannot do any of this
         let before = app.tabs.groups().len();
-        app.on_ipc(WEB, "{\"cmd\":\"groupUngroup\",\"group\":2}");
-        app.on_ipc(WEB, "{\"cmd\":\"newPrivateTab\"}");
-        app.on_ipc(WEB, "{\"cmd\":\"toggleDesktop\"}");
-        app.on_ipc(WEB, "{\"cmd\":\"toggleSite\"}");
-        app.on_ipc(WEB, "{\"cmd\":\"translate\",\"code\":\"bn\"}");
+        app.say(WEB, "{\"cmd\":\"groupUngroup\",\"group\":2}");
+        app.say(WEB, "{\"cmd\":\"newPrivateTab\"}");
+        app.say(WEB, "{\"cmd\":\"toggleDesktop\"}");
+        app.say(WEB, "{\"cmd\":\"toggleSite\"}");
+        app.say(WEB, "{\"cmd\":\"translate\",\"code\":\"bn\"}");
         assert_eq!(app.tabs.groups().len(), before);
         assert!(app.tabs.list().iter().all(|t| !t.private && !t.desktop));
     }
@@ -1875,16 +1997,16 @@ pub(super) mod tests {
     fn translating_a_page() {
         let (mut app, log) = app();
         // nothing to translate on a browser page
-        app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
+        app.say(WEB, &bar("translate", ",\"code\":\"bn\""));
         assert!(last_eval(&log).contains("Only web pages can be translated"));
         show(&mut app, "https://www.example.com/news/a?id=7");
         assert_eq!(bar_field(&log, "translated"), "false");
         // text a page sends by itself, with no translation asked for, goes nowhere
         let batch = |run: u32| format!("rmtx:{{\"pid\":\"p1\",\"run\":{run},\"id\":1,\"q\":[\"Hello\"]}}");
-        app.on_ipc(WEB, &batch(app.tr.run));
+        app.say(WEB, &batch(app.tr.run));
         assert_eq!(log.jobs.borrow().len(), 0);
         let loads = log.loads.borrow().len();
-        app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
+        app.say(WEB, &bar("translate", ",\"code\":\"bn\""));
         let run = app.tr.run;
         // the script goes into the page and is started; the page is not left
         assert!(log
@@ -1895,19 +2017,19 @@ pub(super) mod tests {
         assert_eq!(log.loads.borrow().len(), loads);
         assert_eq!(bar_field(&log, "translated"), "true");
         // its text is asked for
-        app.on_ipc(WEB, &batch(run));
+        app.say(WEB, &batch(run));
         assert_eq!(log.jobs.borrow().len(), 1);
         // an old number and a browser page are not listened to
-        app.on_ipc(WEB, &batch(run.wrapping_sub(1)));
-        app.on_ipc("http://app.localhost/newtab", &batch(run));
+        app.say(WEB, &batch(run.wrapping_sub(1)));
+        app.say("http://app.localhost/newtab", &batch(run));
         assert_eq!(log.jobs.borrow().len(), 1);
         // the answer goes back into the page
         app.on_done(backup::Done::Translated { run, id: 1, out: vec!["h\u{e9}llo \"x\"".into()] });
         assert_eq!(last_eval(&log), format!("window.__rmTr&&window.__rmTr.done({run},1,[\"h\u{e9}llo \\\"x\\\"\"])"));
-        app.on_ipc(WEB, &format!("rmts:{{\"pid\":\"p1\",\"run\":{run},\"s\":\"idle\"}}"));
+        app.say(WEB, &format!("rmts:{{\"pid\":\"p1\",\"run\":{run},\"s\":\"idle\"}}"));
         assert_eq!(app.tr.phase, translate::Phase::Done);
         // back to the original, where it is
-        app.on_ipc(WEB, &bar("showOriginal", ""));
+        app.say(WEB, &bar("showOriginal", ""));
         assert!(log.evals.borrow().iter().any(|e| e.contains(&format!("restore({})", run + 1))));
         assert_eq!(bar_field(&log, "translated"), "false");
         assert_eq!(log.loads.borrow().len(), loads);
@@ -1916,38 +2038,38 @@ pub(super) mod tests {
         app.on_done(backup::Done::Translated { run, id: 1, out: vec!["x".into()] });
         assert_eq!(log.evals.borrow().len(), n);
         // failing says why and puts the page back
-        app.on_ipc(WEB, &bar("translate", ",\"code\":\"he\""));
+        app.say(WEB, &bar("translate", ",\"code\":\"he\""));
         let run = app.tr.run;
         app.on_done(backup::Done::TranslateFailed { run, error: "Could not reach Google Translate.".into() });
         let evals = log.evals.borrow().join("\n");
         assert!(evals.contains(&format!("fail({run})")) && evals.contains("Could not reach"));
         assert_eq!(bar_field(&log, "translated"), "false");
         // another page: the translation is forgotten
-        app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
+        app.say(WEB, &bar("translate", ",\"code\":\"bn\""));
         show(&mut app, "https://other.example/");
         assert_eq!(bar_field(&log, "translated"), "false");
         // a language that is not on the list, and codes that try to add to the script
         let n = log.evals.borrow().len();
         for bad in ["", "xx", "bn&x=1", "../..", "bn\");alert(1)//", "<b>"] {
-            app.on_ipc(WEB, &bar("translate", &format!(",\"code\":{}", rules::json_string(bad))));
+            app.say(WEB, &bar("translate", &format!(",\"code\":{}", rules::json_string(bad))));
         }
         assert!(log.evals.borrow().iter().skip(n).all(|e| !e.contains("__rmTr.start(")));
         assert_eq!(app.tr.phase, translate::Phase::Idle);
         // pages of the local network are not sent to Google
         show(&mut app, "http://192.168.0.1/");
-        app.on_ipc(WEB, &bar("translate", ",\"code\":\"bn\""));
+        app.say(WEB, &bar("translate", ",\"code\":\"bn\""));
         assert!(last_eval(&log).contains("public web"));
         // a page left by an earlier version at Google's translation address still goes back to its own
         show(&mut app, "https://www-example-com.translate.goog/a?_x_tr_tl=bn");
-        app.on_ipc(WEB, &bar("showOriginal", ""));
+        app.say(WEB, &bar("showOriginal", ""));
         assert_eq!(log.loads.borrow().last().unwrap(), "https://www.example.com/a");
     }
     #[test]
     fn the_list_of_languages_for_the_translate_panel() {
         let (mut app, log) = app();
         app.state.settings.languages = vec!["bn-BD".to_string(), "en-US".to_string(), "en".to_string()];
-        app.on_ipc(WEB, &bar("translatePanel", ""));
-        let e = last_eval(&log);
+        app.say(WEB, &bar("translatePanel", ""));
+        let e = last_panel(&log);
         assert!(e.contains("\"type\":\"langs\""));
         // the preferred languages first, without doubles
         assert!(
@@ -1962,21 +2084,21 @@ pub(super) mod tests {
         assert!(!e.contains("\"c\":\"en-US\""));
         // the chosen target
         app.state.settings.translate_target = "fr".to_string();
-        app.on_ipc(WEB, &bar("translatePanel", ""));
-        assert!(last_eval(&log).contains("\"target\":\"fr\""));
+        app.say(WEB, &bar("translatePanel", ""));
+        assert!(last_panel(&log).contains("\"target\":\"fr\""));
     }
 
     #[test]
     fn what_the_menu_needs_to_know_about_the_page() {
         let (mut app, log) = app();
-        app.on_ipc(WEB, &bar("barInit", ",\"url\":\"http://app.localhost/newtab\",\"title\":\"\""));
+        app.say(WEB, &bar("barInit", ",\"url\":\"http://app.localhost/newtab\",\"title\":\"\""));
         assert_eq!(bar_field(&log, "web"), "false");
         show(&mut app, "https://example.com/a");
         assert_eq!(bar_field(&log, "web"), "true");
-        app.on_ipc(WEB, &bar("openPage", ",\"page\":\"settings#extensions\""));
+        app.say(WEB, &bar("openPage", ",\"page\":\"settings#extensions\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/settings#extensions");
         assert_eq!(bar_field(&log, "web"), "false");
-        app.on_ipc(WEB, &bar("openPage", ",\"page\":\"settings#privacy\""));
+        app.say(WEB, &bar("openPage", ",\"page\":\"settings#privacy\""));
         assert_eq!(log.loads.borrow().last().unwrap(), "http://app.localhost/settings#privacy");
     }
 
@@ -1984,5 +2106,58 @@ pub(super) mod tests {
     fn the_pages_know_this_is_the_rust_version() {
         let (app, _) = app();
         assert!(app.state_json().contains("\"rustPhone\":true"));
+    }
+
+    #[test]
+    fn a_web_page_gets_no_saved_things_and_cannot_run_the_panels_commands() {
+        let (mut app, log) = app();
+        app.state.push_history("https://secret-history.example/", "x");
+        app.state.bookmarks.push(Bookmark { title: "b".into(), url: "https://secret-bookmark.example/".into() });
+        show(&mut app, "https://secret-tab.example/");
+        app.say(WEB, &bar("newTab", ""));
+        show(&mut app, "https://example.com/a");
+        let tabs = app.tabs.list().len();
+        log.evals.borrow_mut().clear();
+        log.asks.borrow_mut().clear();
+        // what the toolbar in a page may say, with the secret: none of it brings anything saved
+        app.on_ipc(WEB, &bar("barInit", ""));
+        app.on_ipc(WEB, &bar("openPanel", ",\"panel\":\"tabs\""));
+        app.on_ipc(WEB, &bar("openPanel", ",\"panel\":\"editor\""));
+        // and what it may not
+        for cmd in ["editor", "typed", "tab", "closeTab", "closeAll", "openPage", "toggleSite", "translatePanel"] {
+            app.on_ipc(WEB, &bar(cmd, ",\"id\":1,\"page\":\"settings\""));
+        }
+        assert_eq!(app.tabs.list().len(), tabs);
+        let seen = log.evals.borrow().join("\n");
+        assert!(!seen.contains("secret-"), "{seen}");
+        assert!(last_panel(&log).contains("\"panel\":\"editor\""));
+    }
+
+    #[test]
+    fn the_address_alone_does_not_make_a_message_the_browsers_own() {
+        let (mut app, _log) = app();
+        let theme = app.state.settings.theme.clone();
+        let msg = "{\"cmd\":\"setSetting\",\"key\":\"theme\",\"value\":\"Dark\"}";
+        app.on_ipc(PAGE, msg);
+        app.on_ipc(PAGE, &msg.replace('}', ",\"pt\":\"guess\"}"));
+        assert_eq!(app.state.settings.theme, theme);
+        app.say(PAGE, msg);
+        assert_eq!(app.state.settings.theme, "Dark");
+    }
+
+    #[test]
+    fn the_panel_opens_over_the_page_and_closes_again() {
+        let (mut app, log) = app();
+        show(&mut app, "https://example.com/a");
+        app.say(WEB, &bar("openPanel", ",\"panel\":\"menu\",\"back\":true,\"y\":40"));
+        assert_eq!(app.tabs.active().scroll, 40);
+        assert!(last_panel(&log).contains("\"back\":true"));
+        app.say(WEB, &bar("pageDo", ",\"what\":\"find\""));
+        assert!(last_eval(&log).contains("\"what\":\"find\""));
+        assert!(log.asks.borrow().iter().any(|a| a.contains("keyboard")));
+        // closed: nothing more goes to it
+        let n = log.asks.borrow().len();
+        app.on_ipc(WEB, &bar("barInit", ""));
+        assert_eq!(log.asks.borrow().len(), n);
     }
 }

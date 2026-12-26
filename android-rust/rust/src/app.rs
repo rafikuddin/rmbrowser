@@ -97,7 +97,18 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         // newtab, settings, history, bookmarks, ...
         _ => ("text/html; charset=utf-8", PAGES_HTML.as_bytes()),
     };
-    Response::builder().header("Content-Type", kind).body(Cow::Borrowed(body)).unwrap()
+    // the pages get the secret that their commands need; no web page can read them, or put them in a frame
+    let body = if body.as_ptr() == PAGES_HTML.as_ptr() {
+        Cow::Owned(PAGES_HTML.replace("__RM_PAGE_TOKEN__", rules::page_token()).into_bytes())
+    } else {
+        Cow::Borrowed(body)
+    };
+    Response::builder()
+        .header("Content-Type", kind)
+        .header("X-Frame-Options", "DENY")
+        .header("Cross-Origin-Resource-Policy", "same-origin")
+        .body(body)
+        .unwrap()
 }
 
 /// The web view, as the logic reaches it. It is put in the cell once it exists.
@@ -167,6 +178,11 @@ fn run() {
     let mut app = App::new(WebHost { view: cell.clone() }, state, &token);
     let start = app.start_url();
 
+    // the panel's copy of the toolbar script has no secret in it and no page around it
+    let panel_html = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         </head><body style=\"margin:0;background:transparent\"><script>window.__RM_PANEL=true;\n{BAR_JS}\n</script></body></html>"
+    );
     let bar_js = BAR_JS.replace("/*__RM_READER__*/ null", &format!("({READER_JS}\n)")).replace("__RM_TOKEN__", &token);
     let addons_js = format!(
         "window.__RM_CFG={};window.__RM_LIST={};\n{}",
@@ -195,6 +211,7 @@ fn run() {
     *cell.borrow_mut() = Some(webview);
     log(4, "web view created");
     app.start_phone();
+    app.load_panel(&panel_html);
 
     let keep = window;
     event_loop.run(move |event, _, control_flow| {

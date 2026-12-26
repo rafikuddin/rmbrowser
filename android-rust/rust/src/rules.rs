@@ -4,6 +4,12 @@
 /// Where the browser's own pages live. The custom protocol "app" is served at this address on Android.
 pub const ORIGIN: &str = "http://app.localhost";
 
+/// The secret of this run that only the browser's own pages are given (app.rs puts it into them).
+pub fn page_token() -> &'static str {
+    static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TOKEN.get_or_init(|| format!("{:032x}", rand::random::<u128>()))
+}
+
 /// The browser's own pages.
 pub const ROUTES: [&str; 10] =
     ["newtab", "settings", "history", "bookmarks", "downloads", "help", "welcome", "private", "passwords", "addresses"];
@@ -689,6 +695,11 @@ impl Tabs {
     }
 
     /// What the bar and the tab list on the page need.
+    /// How many tabs of one kind (private or not) are open.
+    pub fn count(&self, private: bool) -> usize {
+        self.tabs.iter().filter(|t| t.private == private).count()
+    }
+
     pub fn json(&self) -> String {
         let mut s = format!("{{\"active\":{},\"tabs\":[", self.active);
         for (i, t) in self.tabs.iter().enumerate() {

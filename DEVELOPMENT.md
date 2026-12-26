@@ -74,20 +74,30 @@ to **replace the Java app**, and the Java app is now removed. It installs as `ap
 view only (its `build_as_child` is the same as a normal web view and `set_bounds` does nothing), so tabs are a list of addresses
 and the toolbar is drawn on top of pages.
 
+**Keeping saved things away from web pages.** The bar inside a web page shares that page's JavaScript world, so a hostile page
+could read whatever the app sent to it. The tab list, history, bookmarks and recent searches are therefore never sent there.
+They are shown in the **panel**: a second web view made by `Panel.java`, outside wry, which never loads a web page and is shown
+over the page only while the address box, tab list, menu or Translate is open. The same `phone-bar.js` runs in both places
+(`window.__RM_PANEL` tells it which). The page's copy asks for the panel and does what only the page can (find, listen,
+Reading mode, back). `logic.rs` takes only a few harmless commands from a web page (`PAGE_CMDS`), and the browser's own pages
+must send a token that is put into them when they are served. A web page can still hide or cover its copy of the bar and press
+its few buttons, and can read which sites have the add-ons paused.
+
 **How it is built**
 
 ```
 android-rust/rust/src/rules.rs   addresses, search, and the list of tabs (standard library only, tested on its own)
 android-rust/rust/src/logic.rs   what happens for each message of a page or of the bar (no Android in it; tested)
 android-rust/rust/src/app.rs     the window, the web view, the event loop and the connection to wry (Android only)
-android-rust/ui/phone-bar.js     the address bar, tab list and menu, drawn into every page
+android-rust/ui/phone-bar.js     the address bar (in every page); tab list and menu (in the panel)
+android-rust/app/.../Panel.java  the web view of the panel, which no web page is loaded into
 android-rust/app/                the Gradle project: manifest, theme, MainActivity.kt, icons
 android-rust/smoke.sh            starts the app on an emulator in the GitHub build and reads its log
 src/state.rs, translate.rs             the desktop files, used as they are (saved data, languages)
 ui/pages.html                    the same new tab, settings, history and bookmarks pages as the other versions
 ```
 
-wry shows **one** web view on Android. So there are no separate views for the toolbar and the tabs. Instead the bar is a small
+wry shows **one** web view on Android, so the tabs have no views of their own, and the bar over a page is a small
 script (`phone-bar.js`) that wry puts into every page; it draws the bar at the top in a shadow tree and moves the page down
 52 px. A tab is an entry in a list in Rust (address, title); changing tab loads that address in the one web view. The Rust
 program is a library (`librm_phone.so`) built by `cargo-ndk`; wry writes a few Kotlin files while it is built
@@ -196,8 +206,7 @@ data, Settings, Help and About. The menu scrolls when the screen is short. What 
   (the panel says so). Text that appears later is translated too. Only public web pages; leaving or reloading the page shows the
   original again. There is no automatic offer on the phone.
 - **Add to Home screen** is shown dimmed and says it is not in the Rust version yet: it needs Android's shortcut manager.
-Tests: `phone-menu-test.js` (a real Chromium, 139 checks), `phone-bar-test.js` (106), the `logic.rs` tests, and `phonecore-test.rs`
-for the tab and group rules.
+Tests: the `logic.rs` tests (including what a web page is refused), and `phonecore-test.rs` for the tab and group rules.
 
 **The add-ons in the Rust app.** It uses the same `ui/addons.js` and `ui/blocklist.txt` as the computer version, in a "live" mode
 (`live:true` in the settings it starts with). A web view of wry takes its start-up scripts once, so they cannot be changed after

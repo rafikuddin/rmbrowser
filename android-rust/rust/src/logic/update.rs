@@ -294,20 +294,20 @@ mod tests {
         assert_eq!(status(&app)["status"], "ready");
         assert!(asked(&log, "updateReady"));
         assert!(!asked(&log, "install") && !asked(&log, "installQuiet")); // not while the app is on screen
-        app.on_ipc(ABOUT, r#"{"cmd":"installUpdate"}"#);
+        app.say(ABOUT, r#"{"cmd":"installUpdate"}"#);
         assert!(asked(&log, "install"));
 
         // leaving the app installs by itself, but not with the switch off or a private tab open
-        app.on_ipc(ABOUT, r#"{"cmd":"setUpdateAuto","value":false}"#);
+        app.say(ABOUT, r#"{"cmd":"setUpdateAuto","value":false}"#);
         app.on_android(r#"{"ev":"hidden"}"#);
         assert!(!asked(&log, "installQuiet"));
-        app.on_ipc(ABOUT, r#"{"cmd":"setUpdateAuto","value":true}"#);
+        app.say(ABOUT, r#"{"cmd":"setUpdateAuto","value":true}"#);
         let normal = app.tabs.active_id();
-        app.on_ipc(PAGE_OF_APP, &bar("newPrivateTab", ""));
+        app.say(PAGE_OF_APP, &bar("newPrivateTab", ""));
         app.on_android(r#"{"ev":"hidden"}"#);
         assert!(!asked(&log, "installQuiet"));
         let private = app.tabs.active_id();
-        app.on_ipc(PAGE_OF_APP, &bar("closeTab", &format!(",\"id\":{private}")));
+        app.say(PAGE_OF_APP, &bar("closeTab", &format!(",\"id\":{private}")));
         assert_eq!(app.tabs.active_id(), normal);
         app.on_android(r#"{"ev":"hidden"}"#);
         assert!(asked(&log, "installQuiet"));
@@ -319,7 +319,7 @@ mod tests {
         let (mut app, log) = app();
         app.on_done(checked(Ok(Some(found(true))), true));
         assert_eq!(status(&app)["status"], "blocked");
-        app.on_ipc(ABOUT, r#"{"cmd":"downloadUpdate"}"#);
+        app.say(ABOUT, r#"{"cmd":"downloadUpdate"}"#);
         app.on_android(r#"{"ev":"netFree"}"#);
         assert!(log.jobs.borrow().is_empty());
         assert!(!asked(&log, "netAsk"));
@@ -340,13 +340,13 @@ mod tests {
     #[test]
     fn a_build_made_by_hand_has_no_updates_and_a_web_page_cannot_ask_for_one() {
         let (mut app, log) = app();
-        app.on_ipc("https://example.com/", r#"{"cmd":"checkUpdate"}"#);
-        app.on_ipc("https://example.com/", r#"{"cmd":"installUpdate"}"#);
+        app.say("https://example.com/", r#"{"cmd":"checkUpdate"}"#);
+        app.say("https://example.com/", r#"{"cmd":"installUpdate"}"#);
         assert!(log.jobs.borrow().is_empty() && !asked(&log, "install"));
         // The rest is about a build made by hand. GitHub's build sets RM_UPDATE_REPO, for the tests too.
         if update::repo().is_none() {
             app.on_android(r#"{"ev":"resume"}"#);
-            app.on_ipc(ABOUT, r#"{"cmd":"checkUpdate"}"#);
+            app.say(ABOUT, r#"{"cmd":"checkUpdate"}"#);
             assert_eq!(status(&app)["status"], "off");
             assert!(log.jobs.borrow().is_empty());
         }

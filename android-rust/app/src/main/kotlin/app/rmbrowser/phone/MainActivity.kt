@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.system.Os
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import java.util.function.Consumer
 
 /**
@@ -13,6 +14,7 @@ import java.util.function.Consumer
  */
 class MainActivity : WryActivity() {
     private var bridge: Bridge? = null
+    private var panelBack: OnBackPressedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The Rust program saves bookmarks, history and settings in the folder XDG_DATA_HOME names (like the
@@ -35,6 +37,10 @@ class MainActivity : WryActivity() {
                     done.accept(r?.takeIf { it.resultCode == Activity.RESULT_OK }?.data)
                 }
             }
+
+            override fun panelShown(on: Boolean) {
+                panelBack?.isEnabled = on
+            }
         })
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) bridge?.intent(intent)
@@ -42,6 +48,14 @@ class MainActivity : WryActivity() {
 
     override fun onWebViewCreate(webView: WebView) {
         bridge?.attach(webView)
+        // Back closes the panel first. Added after wry's own callback, so this one is asked before it.
+        val back = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                bridge?.panelBack()
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, back)
+        panelBack = back
     }
 
     /** Called by the Rust program (app.rs) through JNI. */

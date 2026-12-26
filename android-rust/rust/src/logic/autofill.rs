@@ -498,7 +498,7 @@ mod tests {
     }
 
     fn page(app: &mut App<Log>, body: Value) {
-        app.on_ipc(PAGE, &body.to_string());
+        app.say(PAGE, &body.to_string());
     }
 
     fn evals(log: &Log) -> String {
@@ -566,8 +566,8 @@ mod tests {
         app.on_android(&json!({"ev": "web", "origin": SITE, "main": false, "body": body}).to_string());
         web(&mut app, SITE, json!({"t": "loaded", "pw": false}));
         assert!(last_ask(&log, "askSave").is_none());
-        app.on_ipc(WEB, r#"{"cmd":"pwReveal","id":1}"#);
-        app.on_ipc(WEB, r#"{"cmd":"vaultReset"}"#);
+        app.say(WEB, r#"{"cmd":"pwReveal","id":1}"#);
+        app.say(WEB, r#"{"cmd":"vaultReset"}"#);
         assert!(!evals(&log).contains("pwSecret"));
     }
 

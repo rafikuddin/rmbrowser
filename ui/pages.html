@@ -257,7 +257,8 @@ details.how a{color:var(--accent)}
 // ---------------------------------------------------------------- basics
 const $ = s => document.querySelector(s);
 const app = $('#app');
-const post = m => window.ipc.postMessage(JSON.stringify(m));
+// the app gives these pages a secret of this run (put in where they are served): a web page cannot send commands as them
+const post = m => window.ipc.postMessage(JSON.stringify({ ...m, pt: '__RM_PAGE_TOKEN__' }));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ico = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const I = {
