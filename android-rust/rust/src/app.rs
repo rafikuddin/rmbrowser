@@ -25,6 +25,8 @@ use wry::{
 
 /// The pages of the browser (new tab, settings, history, ...): the same file the other versions use.
 const PAGES_HTML: &str = include_str!("../../../ui/pages.html");
+/// Settings > Legal information > Open source licenses (made by packaging/licenses.py).
+const LICENSES_JS: &str = include_str!("../../../ui/licenses.js");
 const LOGO_PNG: &[u8] = include_bytes!("../../../assets/mark-256.png");
 /// The address bar, tab list and menu, drawn into every page. `__RM_TOKEN__` is replaced by the secret of this run.
 const BAR_JS: &str = include_str!("../../ui/phone-bar.js");
@@ -91,6 +93,7 @@ fn log(prio: i32, msg: &str) {
 fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let (kind, body): (&str, &'static [u8]) = match req.uri().path() {
         "/logo.png" => ("image/png", LOGO_PNG),
+        "/licenses.js" => ("text/javascript; charset=utf-8", LICENSES_JS.as_bytes()),
         // newtab, settings, history, bookmarks, ...
         _ => ("text/html; charset=utf-8", PAGES_HTML.as_bytes()),
     };

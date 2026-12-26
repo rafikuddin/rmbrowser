@@ -152,6 +152,11 @@ body:has(.sp){background:var(--bg)}
 .xb:hover{background:var(--hover);color:var(--fg)}
 .sbox.flt{width:100%;margin-bottom:12px}
 .row.b:disabled{opacity:.5;cursor:default}
+.ldoc{padding:0 20px 24px;line-height:1.55;overflow-wrap:anywhere}
+.ldoc h2{font-size:16px;margin:20px 0 4px}
+.ldoc p{margin:8px 0}
+.lic{padding:4px 16px 12px;font-size:13px;overflow-wrap:anywhere}
+.lic pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.45;color:var(--muted);border-top:1px solid var(--line);padding-top:8px}
 .set main{min-width:0}
 .sbox.pill{height:54px;width:min(584px,100%);padding:0 22px;border-color:transparent;border-radius:27px;box-shadow:0 1px 6px rgba(32,33,36,.28)}
 .sbox.pill:focus-within{border-color:var(--accent);box-shadow:0 2px 10px rgba(32,33,36,.3)}
@@ -832,7 +837,7 @@ function showSecret(m) {
 }
 
 // ---------------------------------------------------------------- settings
-const ALL_SECTIONS = [['appearance', 'Appearance'], ['shortcut', 'Toolbar shortcut'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['notifications', 'Notifications'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['about', 'About RM Browser']];
+const ALL_SECTIONS = [['appearance', 'Appearance'], ['shortcut', 'Toolbar shortcut'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['notifications', 'Notifications'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['legal', 'Legal information'], ['about', 'About RM Browser']];
 const isAndroid = () => OS === 'android';
 // The phone's Settings has no Default browser section: the ⋮ menu has "Make RM Browser default".
 // On the phone, notifications are a switch in the phone's own settings (a row of the settings list), not a section.
@@ -1149,10 +1154,11 @@ const permDefault = k => S.settings['perm_' + k] === 'block' ? 'block' : 'ask';
 const siteChoice = (host, i) => { const v = i === 3 ? notifSites()[host] : (sitePerms()[host] || [])[i]; return v === 1 || v === 2 ? v : 0; };
 const subPath = () => {
   const h = (location.hash || '').slice(1).split('/');
-  return h[0] === 'sites' ? h.slice(1).map(x => { try { return decodeURIComponent(x); } catch (e) { return ''; } }) : [];
+  return h[0] === 'sites' || h[0] === 'legal' ? h.slice(1).map(x => { try { return decodeURIComponent(x); } catch (e) { return ''; } }) : [];
 };
 const subTitle = () => {
   const [a, b] = subPath();
+  if (section() === 'legal') return (LEGAL_PAGES.find(x => x[0] === a) || ['', 'Legal information'])[1];
   if (a === 'all') return 'All sites';
   if (a === 'cookies') return 'Third-party cookies';
   if (a === 'desktop') return 'Desktop site';
@@ -1160,7 +1166,10 @@ const subTitle = () => {
   const p = permList().find(x => x[0] === a);
   return p ? p[1] : 'Site settings';
 };
-const goSub = v => { history.pushState({ rmsub: 1 }, '', '#sites' + (v ? '/' + v : '')); render(); window.scrollTo(0, 0); };
+// Site settings and Legal information have pages of their own inside them.
+const subRoot = () => section() === 'legal' ? 'legal' : 'sites';
+const hasSub = sec => (sec === 'sites' || sec === 'legal') && subPath().length > 0;
+const goSub = v => { history.pushState({ rmsub: 1 }, '', '#' + subRoot() + (v ? '/' + v : '')); render(); window.scrollTo(0, 0); };
 function siteFromInput(raw) {
   let v = (raw || '').trim().toLowerCase();
   if (!v) return '';
@@ -1254,7 +1263,81 @@ function secSites() {
     `<p class="note">Not listed: notifications, pop-ups, JavaScript, sound and the other Chrome rows. Android’s web view has no way to change them, so they would do nothing here.</p>`;
 }
 
-const sectionBody = sec => ({ appearance: secAppearance, shortcut: secShortcut, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, sites: secSites, notifications: secNotifications, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
+// ---------------------------------------------------------------- legal information
+/* legal-text:start — packaging/legal-pages.js makes docs/terms.html and docs/privacy.html out of this part */
+const LEGAL_DATE = '26 December 2026';
+const LEGAL_CONTACT = 'https://github.com/rafikuddin/rmbrowser/issues';
+const LEGAL = {
+  terms: [
+    ['', ['These terms are for RM Browser, made by the RM Browser project. By using it you accept them.']],
+    ['Free and open source', ['RM Browser is free software under the Apache License 2.0. These terms take away no right that the license gives you.']],
+    ['Your use', ['Use RM Browser in a lawful way. You are responsible for what you do with it and for the files you download.']],
+    ['Websites and other services', ['Websites, search engines, Google Translate and OneDrive belong to others and have their own terms. The RM Browser project does not control or check them.']],
+    ['Your data', ['Keep copies of anything you cannot afford to lose. A forgotten backup password cannot be recovered by anyone.']],
+    ['Blocking and updates', ['Ad and tracker blocking can stop parts of some websites from working. The app may download updates, and features can change or be removed.']],
+    ['No warranty', ['RM Browser is provided "as is", without warranty of any kind. As far as the law allows, its makers are not liable for any loss or damage that comes from using it.']],
+    ['Changes and contact', ['These terms can change with a new version. The date at the top shows the latest change.']],
+  ],
+  privacy: [
+    ['', ['RM Browser needs no RM Browser account, shows no ads of its own and collects no usage statistics. The project runs no server that receives your data. Some features send data to other companies, listed here.']],
+    ['Kept on your device', ['History, bookmarks, open tabs, the downloads list, settings, site permissions, and saved passwords and addresses. Passwords and addresses are encrypted, with a key held by the Android Keystore or your computer’s keychain. Private tabs are not added to history.']],
+    ['Websites you visit', ['They receive what any browser sends, such as your IP address, browser details, preferred languages and their own cookies.']],
+    ['Search', ['Your search engine (Google, Bing, DuckDuckGo or Ecosia) receives your searches. With search suggestions on, it also receives what you type in the address bar as you type it, except in private tabs. You can turn suggestions off in Settings, under Search.']],
+    ['Translation', ['When a page is translated, its text or address is sent to Google Translate. This also happens automatically for languages you chose to always translate.']],
+    ['OneDrive backup', ['Only if you sign in. The items you choose, with your device’s name, are saved to an app folder in your own OneDrive. Your account name or email address is read to show which account is connected, and the sign-in is kept on your device. Saved passwords are included only if you switch that on, and are locked with your backup password.']],
+    ['Updates', ['The app checks GitHub for new versions and downloads them from there. GitHub sees your IP address.']],
+    ['On phones', ['Voice search is done by another app on your phone, such as the Google app or the phone maker’s. "Listen to this page" uses your phone’s text-to-speech engine. Share passes the address to the app you pick. Those apps follow their own privacy policies.']],
+    ['The web engine', ['Pages are shown by your system’s engine (Android System WebView, Microsoft WebView2 or WebKit). It can have its own safety checks and diagnostics that send data to its maker, under the maker’s policy.']],
+    ['Permissions', ['A website gets your location, camera or microphone only after you allow it. You can change this in Settings, under Site settings.']],
+    ['Deleting your data', ['Clear history in Settings, delete passwords on the Passwords page, and delete backups under Backup and Sync. Removing the Android app removes its data. On a computer, the browser’s data folder can stay behind after uninstalling. Cookies and site data are kept by the web engine.']],
+    ['Changes and contact', ['This policy can change with a new version. The date at the top shows the latest change.']],
+  ],
+};
+const LEGAL_PAGES = [['licenses', 'Open source licenses', 'The free software RM Browser is built with'],
+  ['terms', 'Terms of Service', 'The rules for using RM Browser'],
+  ['privacy', 'Privacy Policy', 'What stays on your device and what is sent']];
+/* legal-text:end */
+
+// The license list is big (ui/licenses.js), so it is only loaded when it is opened.
+let licAsked = false, licFailed = false;
+function loadLicenses() {
+  if (window.RM_LICENSES || licAsked) return;
+  licAsked = true;
+  const tag = document.createElement('script');
+  tag.src = '/licenses.js';
+  tag.onload = () => render();
+  tag.onerror = () => { licFailed = true; render(); };
+  document.head.appendChild(tag);
+}
+
+function licensesPage() {
+  loadLicenses();
+  const L = window.RM_LICENSES;
+  if (!L) return `<p class="note">${licFailed ? 'The list of licenses could not be loaded.' : 'Loading…'}</p>`;
+  const own = `<div class="grp"><button class="row b" data-a="go" data-u="https://github.com/rafikuddin/rmbrowser/blob/main/LICENSE"><div class="tx">RM Browser<div class="sub">Apache License 2.0</div></div></button></div>`;
+  return own + `<div class="gl">Built with</div><div class="grp">` + L.packages.map((p, i) => {
+    const open = F.lic === i;
+    return `<button class="row b" data-a="lic" data-i="${i}" aria-expanded="${open}"><div class="tx">${esc(p.n)}<div class="sub">${esc([p.v, p.l].filter(Boolean).join(' · '))}</div></div></button>` +
+      (open ? `<div class="lic">${p.a ? `<p>By ${esc(p.a)}</p>` : ''}<p><button class="lnk" data-a="go" data-u="${esc(p.u)}">${esc(p.u)}</button></p>` +
+        p.t.map(t => `<pre>${esc(L.texts[t])}</pre>`).join('') + `</div>` : '');
+  }).join('') + `</div>`;
+}
+
+function legalDoc(which) {
+  return `<article class="ldoc"><p class="sub">Last updated ${LEGAL_DATE}</p>` +
+    LEGAL[which].map(([h, ps]) => (h ? `<h2>${h}</h2>` : '') + ps.map(t => `<p>${esc(t)}</p>`).join('')).join('') +
+    `<p><button class="lnk" data-a="go" data-u="${LEGAL_CONTACT}">Ask a question on GitHub</button> (what you write there is public).</p></article>`;
+}
+
+function secLegal() {
+  const [a] = subPath();
+  if (a === 'licenses') return licensesPage();
+  if (a === 'terms' || a === 'privacy') return legalDoc(a);
+  return `<div class="grp">` + LEGAL_PAGES.map(p =>
+    `<button class="row b" data-a="sv" data-v="${p[0]}"><div class="tx">${p[1]}<div class="sub">${p[2]}</div></div></button>`).join('') + `</div>`;
+}
+
+const sectionBody = sec => ({ legal: secLegal, appearance: secAppearance, shortcut: secShortcut, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, sites: secSites, notifications: secNotifications, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
 
 // Chrome for Android's Settings: a "Search settings" bar and rounded rows (title and one line under it). Tapping a row
 // opens that section under a header with a back arrow. Only sections the phone app really has are listed.
@@ -1276,6 +1359,7 @@ function phoneRows() {
       ['sites', 'Site settings', 'Location, camera, microphone, cookies', 'site sites permission permissions location camera microphone cookies third-party desktop'],
       ['languages', 'Languages', langName((s.languages || ['en-US'])[0]) + ' · Google Translate ' + (s.use_translate ? 'on' : 'off'), 'language languages translate translation google spell check spelling preferred'],
       ['downloads', 'Downloads', 'Saved to the Downloads folder on this phone', 'download downloads files folder'],
+      ['legal', 'Legal information', 'Licenses, terms and privacy', 'legal information open source licenses terms of service privacy policy'],
       ['about', 'About RM Browser', U && U.version ? 'Version ' + U.version : 'Version and page engine', 'version update about engine webview'],
     ]],
   ];
@@ -1284,8 +1368,8 @@ function phoneRows() {
 function pageSettingsPhone() {
   const sec = section();
   if (sec !== 'home') {
-    const inner = sec === 'sites' && subPath().length > 0;
-    return `<div class="sp"><header class="sh"><button class="bk" data-a="${inner ? 'sback' : 'shome'}" aria-label="${inner ? 'Back to Site settings' : 'Back to Settings'}">${PI.back}</button>` +
+    const inner = hasSub(sec);
+    return `<div class="sp"><header class="sh"><button class="bk" data-a="${inner ? 'sback' : 'shome'}" aria-label="${inner ? 'Back to ' + (sec === 'legal' ? 'Legal information' : 'Site settings') : 'Back to Settings'}">${PI.back}</button>` +
       `<h1>${esc(inner ? subTitle() : sections().find(x => x[0] === sec)[1])}</h1></header><div class="sbody">${sectionBody(sec)}</div></div>`;
   }
   const words = (F.sq || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -1307,8 +1391,8 @@ function pageSettings() {
   const body = sectionBody(sec);
   return `<div class="set"><nav class="snav" aria-label="Settings sections">` +
     sections().map(s => `<button data-a="sec" data-s="${s[0]}"${s[0] === sec ? ' aria-current="true"' : ''}>${s[1]}</button>`).join('') +
-    `</nav><main>` + (sec === 'sites' && subPath().length
-      ? `<button class="sbtn" data-a="sback">Back to Site settings</button><h1>${esc(subTitle())}</h1>`
+    `</nav><main>` + (hasSub(sec)
+      ? `<button class="sbtn" data-a="sback">Back to ${sec === 'legal' ? 'Legal information' : 'Site settings'}</button><h1>${esc(subTitle())}</h1>`
       : `<h1>${sections().find(s => s[0] === sec)[1]}</h1>`) + `${body}</main></div>`;
 }
 
@@ -1417,7 +1501,8 @@ function act(a, d) {
     case 'fresh': post({ cmd: 'startFresh' }); break;
     case 'sec': F.pushed = true; location.hash = d.s; break;
     case 'sv': goSub(d.v); break;
-    case 'sback': if (history.state && history.state.rmsub) history.back(); else location.replace('#sites'); break;
+    case 'lic': F.lic = F.lic === Number(d.i) ? -1 : Number(d.i); render(); break;
+    case 'sback': if (history.state && history.state.rmsub) history.back(); else location.replace('#' + subRoot()); break;
     case 'notif': post({ cmd: 'notifSettings' }); break;
     case 'appSettings': post({ cmd: 'appSettings' }); break;
     case 'c3p': post({ cmd: 'setSetting', key: 'cookies_3p', value: d.v }); break;

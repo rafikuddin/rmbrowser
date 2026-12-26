@@ -287,16 +287,29 @@ final class Bridge {
         }
     }
 
-    /** The phone's own "speak now" screen (usually Google's). It listens, so RM Browser needs no microphone for it. */
+    private static final String GOOGLE_APP = "com.google.android.googlequicksearchbox";
+
+    /**
+     * The "speak now" screen of another app, which does the listening, so RM Browser needs no microphone for it.
+     * Google's is asked for by name when the phone has it: the maker's own (XiaoAi on Xiaomi phones) can be the
+     * one Android picks, and it fails with an error until it has been given its permissions.
+     */
     private void voiceSearch() {
         Intent ask = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search");
+        Intent google = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).setPackage(GOOGLE_APP);
+        boolean useGoogle = act.getPackageManager().resolveActivity(google, 0) != null;
+        if (useGoogle) ask.setPackage(GOOGLE_APP);
         try {
             host.forResult(ask, answer -> {
                 ArrayList<String> heard =
                         answer == null ? null : answer.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-                if (heard != null && !heard.isEmpty()) send(msg("heard", "text", heard.get(0)));
+                if (heard != null && !heard.isEmpty()) {
+                    send(msg("heard", "text", heard.get(0)));
+                } else if (!useGoogle) {
+                    toast("Nothing was heard. Allow the microphone for your phone's voice app, or install the Google app.");
+                }
             });
         } catch (RuntimeException e) {
             toast("This phone has no voice search. Install or turn on the Google app.");

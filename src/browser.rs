@@ -35,6 +35,8 @@ const MENU_HTML: &str = include_str!("../ui/menu.html");
 const TABSEARCH_HTML: &str = include_str!("../ui/tabsearch.html");
 const BUBBLE_HTML: &str = include_str!("../ui/bubble.html");
 const PAGES_HTML: &str = include_str!("../ui/pages.html");
+/// Settings > Legal information > Open source licenses (made by packaging/licenses.py).
+const LICENSES_JS: &str = include_str!("../ui/licenses.js");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
 /// The built-in add-ons (ad blocker and the others) run inside every web page. See ui/addons.js.
 const ADDONS_JS: &str = include_str!("../ui/addons.js");
@@ -381,6 +383,7 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/pwpopup" => ("text/html; charset=utf-8", PWPOPUP_HTML.as_bytes()),
         "/omnibox" => ("text/html; charset=utf-8", OMNIBOX_HTML.as_bytes()),
         "/logo.png" => ("image/png", LOGO_PNG),
+        "/licenses.js" => ("text/javascript; charset=utf-8", LICENSES_JS.as_bytes()),
         // newtab, settings, history, bookmarks, downloads, help, welcome
         _ => ("text/html; charset=utf-8", PAGES_HTML.as_bytes()),
     };
