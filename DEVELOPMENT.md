@@ -353,6 +353,7 @@ src/netblock.rs  stops those requests in WebView2 (Windows)
 src/dlctl.rs     Pause, Resume and Cancel of running downloads (Windows)
 src/video.rs     fetches the video the Download button asked for (computers)
 src/videolink.rs what that button may ask for and what the file is called (also used by Android)
+src/hls.rs       reads an HLS playlist and joins its pieces into one file (also used by Android)
 src/files.rs     the Downloads page's file checks, Open file, Open containing folder and Rename (standard library only)
 src/sites.rs     computers: what a website may use (location, camera, microphone, notifications)
 src/permissions.rs  computers: puts those rules in front of each web view
@@ -604,8 +605,15 @@ losing the download.
 
 **Download button on videos** (`ui/video.js`, injected in every frame). A frame hands its request to the top page. A
 video that is one `http(s)` file is fetched by the browser (`src/video.rs`; on Android by the download manager); a video
-the page holds as a whole `blob:` is saved by the page itself (computers). Streams (Media Source, HLS, DASH) and
-protected video are not saved, on purpose. Any script of a page can send the same message, so: only `http(s)`
+the page holds as a whole `blob:` is saved by the page itself (computers).
+
+**Streams.** For a Media Source or `.m3u8` video the script sends the playlists the page has loaded. `src/hls.rs` picks
+the longest, then the best quality that carries its own sound, and joins the pieces into a `.ts` or `.mp4` file. On
+Android this runs in the app (keep it open until it ends) and the file is then copied to Downloads. Not saved, on
+purpose: YouTube and anything encrypted (any `EXT-X-KEY`). Not saved yet: live streams, sound in a separate playlist,
+DASH (`.mpd`), and pages whose playlist address does not contain `.m3u8`.
+
+Any script of a page can send the same message, so: only `http(s)`
 addresses, always a video file name, one request a second, and on computers the answer must be a video. Cookies go only
 to the video's own host.
 
@@ -681,6 +689,9 @@ entries. Nothing is blocked by a whole-site rule such as `google.com` or `youtub
 - Skipping YouTube ads is best effort. YouTube changes its page often, so it may stop working until the script is updated.
 - Dark pages is a colour trick (invert, then flip the hues back, with pictures and video turned the right way again).
   It is fine for text pages and looks odd on some sites. Turn it off for those with Pause, or switch the add-on off.
+
+**Ad boxes.** `ui/addons.js` also hides a box that says "Ads by Traffic Factory", and the video button is not put on a
+video that is itself a link (adverts usually are).
 
 **Ads on computers.** `src/adblock.rs` decides for both. New tabs a page asks for are refused when they lead to an ad
 network or an ad's landing page; a tab is not taken to a pop-up network's serving address (an address that is only the
@@ -907,6 +918,8 @@ shape depends on the `wry` / `tao` version:
   after the file is complete, a paused one shown as failed, and Resume on sites that need a sign-in
 - **Download button on videos**: run on Linux against test pages, and the script in Chromium. Never run on Windows, macOS
   or a phone, and not tried on real video sites. There is no setting to turn the button off
+- **Stream saving** (`src/hls.rs`) and the Traffic Factory box rule: run on Linux against a test stream and test pages
+  only. Never run on Windows, macOS or a phone, or on the sites they were reported on
 - Downloads **Rename** (computers only): the ⋮ menu of a finished file. The name rules and the "never write over another
   file" check are in `src/files.rs` with unit tests; it has not been run on a real Windows or macOS system
 - Downloads settings (new): the Rust is not compiled, and the windows were only tested on Linux against fake `zenity` and

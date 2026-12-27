@@ -304,6 +304,48 @@
     if (cosmetic.length) whenRoot(function () { addStyle(cosmetic.join('\n')); });
   }
 
+  // ---------------------------------------------------------------- advert boxes that say so themselves
+  // Traffic Factory puts its adverts into the page from the page's own site, so no address gives them away. Each box
+  // carries the words "Ads by TrafficFactory": the box around those words is hidden.
+  var LABEL = /ads\s+by\s+traffic\s*factory/i;
+  function boxOf(el) {
+    // up to the line that holds the whole label
+    for (var i = 0; el && i < 3 && !LABEL.test(el.textContent || ''); i++) el = el.parentElement;
+    if (!el || !LABEL.test(el.textContent || '')) return null;
+    // then up to what also holds the adverts, without ever taking a large part of the page
+    for (var j = 0; el && j < 6; j++, el = el.parentElement) {
+      if (el === D.body || el === D.documentElement || (el.textContent || '').length > 300) return null;
+      var media = el.querySelectorAll('img,video,iframe').length;
+      if (media > 8) return null;
+      if (media) return el;
+    }
+    return null;
+  }
+  function hideLabelled() {
+    if (!on('ads') || !D.body) return;
+    var walk = D.createTreeWalker(D.body, 4), node, found = [];
+    while ((node = walk.nextNode())) {
+      if (/traffic\s*factory/i.test(node.nodeValue) && node.parentElement) found.push(node.parentElement);
+    }
+    found.forEach(function (el) {
+      var box = boxOf(el);
+      if (box && box.style.display !== 'none') {
+        box.style.setProperty('display', 'none', 'important');
+        hit();
+      }
+    });
+  }
+  if (LIVE || on('ads')) {
+    var labelWait = 0;
+    var lookSoon = function () {
+      if (!labelWait) labelWait = setTimeout(function () { labelWait = 0; safe(hideLabelled); }, 600);
+    };
+    whenRoot(function () {
+      new MutationObserver(lookSoon).observe(D.documentElement, { childList: true, subtree: true });
+      lookSoon();
+    });
+  }
+
   // ---------------------------------------------------------------- page zoom (live mode: the phone app's text size)
   // On the <body>, not the <html> element, because the phone app draws its own bar on the <html> element.
   function zoomCss() {

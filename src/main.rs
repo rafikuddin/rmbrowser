@@ -11,6 +11,7 @@ mod defaultbrowser;
 mod dialogs;
 mod dlctl;
 mod files;
+mod hls;
 mod launch;
 mod netblock;
 mod oauth;

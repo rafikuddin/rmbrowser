@@ -1,6 +1,7 @@
 //! What the phone tells the browser (through `Bridge.java`) and what the browser asks of the phone: links from other
 //! apps, the default browser, downloads and what websites may use. The rules are here; Java only makes Android's calls.
 
+use super::backup::Done;
 use super::{web, App, Host};
 use crate::rules;
 use crate::state::{self, DownloadItem};
@@ -96,6 +97,7 @@ impl<H: Host> App<H> {
             "suggestClosed" => self.hide_suggestions(),
             "saveAnswer" => self.save_answer(&v),
             "toast" => self.toast(v["text"].as_str().unwrap_or("")),
+            "videoStream" => self.video_stream(&v),
             "download" => self.download_started(v["name"].as_str().unwrap_or(""), v["id"].as_i64().unwrap_or(0)),
             "downloadDone" => self.download_done(v["name"].as_str().unwrap_or(""), v["ok"].as_bool().unwrap_or(false)),
             "perm" => {
@@ -144,7 +146,52 @@ impl<H: Host> App<H> {
 
     // ------------------------------------------------------------ downloads
 
-    fn download_started(&mut self, name: &str, phone_id: i64) {
+    /// A video that streams in pieces. Java has added where the app may write and the cookies of the site; the
+    /// pieces are fetched and joined on a thread of their own (see video.rs and hls.rs).
+    fn video_stream(&mut self, v: &Value) {
+        let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let Some(wanted) = crate::videolink::parse(&s("ask")) else { return };
+        let (dir, cookie) = (s("dir"), s("cookie"));
+        if dir.is_empty() {
+            return;
+        }
+        self.host.spawn(Box::new(move |tell| {
+            let dir = std::path::PathBuf::from(dir).join("video");
+            // what an earlier run left half done
+            if let Ok(old) = std::fs::read_dir(&dir) {
+                for f in old.flatten() {
+                    let stale = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+                    if stale.is_some_and(|age| age.as_secs() > 24 * 3600) {
+                        let _ = std::fs::remove_file(f.path());
+                    }
+                }
+            }
+            let _ = std::fs::create_dir_all(&dir);
+            let started = crate::video::blocking(0, &wanted, &cookie, &|note| match note {
+                crate::video::Note::Found(_, _, name, answer) => {
+                    let _ = answer.send(Some(crate::video::place(&dir, &name)));
+                    tell(Done::VideoFound { name });
+                }
+                crate::video::Note::Refused(_, why) => tell(Done::VideoRefused {
+                    why: match why {
+                        crate::hls::Why::Protected => "protected",
+                        crate::hls::Why::Live => "live",
+                        crate::hls::Why::SeparateSound => "streamed",
+                        crate::hls::Why::Failed => "failed",
+                    },
+                }),
+                crate::video::Note::Done(_, _, path, ok) => {
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("video.ts").to_string();
+                    tell(Done::VideoSaved { path: path.to_string_lossy().into_owned(), name, ok });
+                }
+            });
+            if !started {
+                tell(Done::VideoRefused { why: "failed" });
+            }
+        }));
+    }
+
+    pub(super) fn download_started(&mut self, name: &str, phone_id: i64) {
         if name.is_empty() {
             return;
         }
@@ -170,7 +217,7 @@ impl<H: Host> App<H> {
         self.refresh_page();
     }
 
-    fn download_done(&mut self, name: &str, ok: bool) {
+    pub(super) fn download_done(&mut self, name: &str, ok: bool) {
         // the oldest one of that name that is still running
         if let Some(d) = self.state.downloads.iter_mut().rev().find(|d| d.name == name && d.status == "downloading") {
             d.status = if ok { "done" } else { "failed" }.to_string();

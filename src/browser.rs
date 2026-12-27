@@ -3,7 +3,7 @@
 use crate::{
     adblock,
     cloud::{self, Payload},
-    defaultbrowser, dialogs, dlctl, files, launch, netblock,
+    defaultbrowser, dialogs, dlctl, files, hls, launch, netblock,
     oauth::{self, Provider},
     passwords, permissions, secrets, sites,
     state::{now_human, now_iso, DownloadItem, Settings, State},
@@ -1461,7 +1461,15 @@ impl Browser {
                 let _ = answer.send(Some(target));
                 self.video_say(tab, "started");
             }
-            video::Note::Refused(tab) => self.video_say(tab, "failed"),
+            video::Note::Refused(tab, why) => self.video_say(
+                tab,
+                match why {
+                    hls::Why::Protected => "protected",
+                    hls::Why::Live => "live",
+                    hls::Why::SeparateSound => "streamed",
+                    hls::Why::Failed => "failed",
+                },
+            ),
             video::Note::Done(tab, op, path, ok) => {
                 if !ok {
                     self.video_say(tab, "failed");

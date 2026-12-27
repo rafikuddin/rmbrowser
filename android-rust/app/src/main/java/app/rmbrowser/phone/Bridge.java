@@ -1,6 +1,12 @@
 package app.rmbrowser.phone;
 
 import android.app.Activity;
+import java.io.OutputStream;
+import java.io.InputStream;
+import java.io.FileInputStream;
+import android.provider.MediaStore;
+import android.content.ContentValues;
+import android.content.ContentResolver;
 import android.app.DownloadManager;
 import android.app.role.RoleManager;
 import android.content.BroadcastReceiver;
@@ -193,6 +199,16 @@ final class Bridge {
                 // the Download button on a video: the browser has checked the address and made the name
                 download(o.optString("url"), o.optString("ua"), null, o.optString("mime"), o.optString("name"),
                         o.optString("referer"));
+                break;
+            case "videoStream": {
+                // a streamed video: add where the app may write and what the site knows the browser by
+                String cookie = CookieManager.getInstance().getCookie(o.optString("url"));
+                send(msg("videoStream", "ask", o.optString("ask"), "dir", act.getCacheDir().getAbsolutePath(),
+                        "cookie", cookie == null ? "" : cookie));
+                break;
+            }
+            case "videoStore":
+                storeVideo(new File(o.optString("path")), o.optString("name"), o.optString("mime"));
                 break;
             case "downloadOpen":
                 openDownload(o.optLong("id"), o.optString("name"));
@@ -524,6 +540,53 @@ final class Bridge {
         }
     }
 
+    /** Moves a finished video from the app's own folder into the phone's Downloads. */
+    private void storeVideo(File from, String name, String mime) {
+        new Thread(() -> {
+            ContentResolver files = act.getContentResolver();
+            Uri to = null;
+            boolean ok = false;
+            try (InputStream in = new FileInputStream(from)) {
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                v.put(MediaStore.Downloads.MIME_TYPE, mime);
+                v.put(MediaStore.Downloads.IS_PENDING, 1);
+                to = files.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                try (OutputStream out = files.openOutputStream(to)) {
+                    byte[] piece = new byte[65536];
+                    for (int n = in.read(piece); n > 0; n = in.read(piece)) out.write(piece, 0, n);
+                }
+                v.clear();
+                v.put(MediaStore.Downloads.IS_PENDING, 0);
+                files.update(to, v, null, null);
+                ok = true;
+            } catch (Exception e) {
+                if (to != null) files.delete(to, null, null);
+            }
+            from.delete();
+            boolean done = ok;
+            act.runOnUiThread(() -> send(msg("downloadDone", "name", name, "ok", done)));
+        }).start();
+    }
+
+    /** A file in the phone's Downloads that this app put there itself (a streamed video), by name. */
+    private boolean openStored(String name) {
+        try (Cursor c = act.getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                new String[] {MediaStore.Downloads._ID, MediaStore.Downloads.MIME_TYPE},
+                MediaStore.Downloads.DISPLAY_NAME + "=?", new String[] {name},
+                MediaStore.Downloads._ID + " DESC")) {
+            if (c == null || !c.moveToFirst()) return false;
+            Intent view = new Intent(Intent.ACTION_VIEW);
+            view.setDataAndType(Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    String.valueOf(c.getLong(0))), c.getString(1));
+            view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            open(view, "No app on this phone can open this file.");
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     /** "Open file": by Android's number for the download, or by name for entries from before that was kept. */
     private void openDownload(long id, String name) {
         try {
@@ -535,6 +598,7 @@ final class Bridge {
                 file = id > 0 ? dm.getUriForDownloadedFile(id) : null;
             }
             if (file == null) {
+                if (openStored(name)) return;
                 toast("That file is not there any more.");
                 return;
             }

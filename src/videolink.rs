@@ -17,6 +17,18 @@ pub struct Wanted {
     pub ua: String,
     /// The origin of the page (or frame) that shows the video, for servers that want to know where it is played.
     pub referer: Option<String>,
+    /// For a video that streams in pieces: the playlists the page has loaded (see hls.rs). `url` is the first.
+    pub playlists: Vec<Url>,
+    /// The title of the page, which names a video that has no file name of its own.
+    pub title: String,
+}
+
+/// YouTube does not allow its videos to be downloaded, so none are.
+pub fn refused_host(u: &Url) -> bool {
+    let host = u.host_str().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
+    ["youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com"]
+        .iter()
+        .any(|d| host == *d || host.strip_suffix(d).is_some_and(|rest| rest.ends_with('.')))
 }
 
 fn web_url(s: &str) -> Option<Url> {
@@ -29,12 +41,26 @@ fn web_url(s: &str) -> Option<Url> {
 /// Reads what follows PREFIX.
 pub fn parse(json: &str) -> Option<Wanted> {
     let v: Value = serde_json::from_str(json).ok()?;
-    let url = web_url(v["u"].as_str()?)?;
+    let playlists: Vec<Url> = v["h"]
+        .as_array()
+        .map(|a| a.iter().take(8).filter_map(|p| p.as_str().and_then(web_url)).collect())
+        .unwrap_or_default();
+    let url = match v["u"].as_str() {
+        Some(u) => web_url(u)?,
+        None => playlists.first()?.clone(),
+    };
+    if refused_host(&url) || playlists.iter().any(refused_host) {
+        return None;
+    }
+    if v["r"].as_str().and_then(web_url).is_some_and(|r| refused_host(&r)) {
+        return None;
+    }
+    let title: String = v["t"].as_str().unwrap_or("").chars().take(120).collect();
     let ua = v["ua"].as_str().unwrap_or("");
     let ua =
         if ua.len() < 512 && ua.chars().all(|c| (' '..='~').contains(&c)) { ua.to_string() } else { String::new() };
     let referer = v["r"].as_str().and_then(web_url).map(|r| format!("{}/", r.origin().ascii_serialization()));
-    Some(Wanted { url, ua, referer })
+    Some(Wanted { url, ua, referer, playlists, title })
 }
 
 fn ending_of(name: &str) -> Option<&'static str> {
@@ -91,6 +117,16 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// A file name made from the title of the page.
+pub fn title_name(title: &str, ending: &str) -> String {
+    let cleaned: String =
+        title.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { ' ' } else { c }).collect();
+    let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let stem: String = cleaned.chars().take(80).collect();
+    let stem = stem.trim_matches([' ', '.']);
+    format!("{}.{ending}", if stem.is_empty() { "video" } else { stem })
+}
+
 /// A file name for the video at this address, always with a video ending. `ending` is what the server said it is,
 /// when that is known.
 pub fn file_name(url: &Url, ending: Option<&str>) -> String {
@@ -119,6 +155,7 @@ pub fn mime_of(name: &str) -> &'static str {
         Some("mov") => "video/quicktime",
         Some("mkv") => "video/x-matroska",
         Some("avi") => "video/x-msvideo",
+        _ if name.ends_with(".ts") => "video/mp2t",
         Some("3gp") => "video/3gpp",
         _ => "video/mp4",
     }
@@ -141,6 +178,21 @@ mod tests {
         let w = parse(r#"{"u":"https://a.test/v","ua":"a\r\nCookie: x","r":"https://b.test/page?q=1"}"#).unwrap();
         assert_eq!(w.ua, "");
         assert_eq!(w.referer.as_deref(), Some("https://b.test/"));
+    }
+
+    #[test]
+    fn streams_are_named_after_the_page_and_youtube_is_refused() {
+        let w = parse(r#"{"h":["https://a.test/m.m3u8","file:///x"],"t":"My film: part 1 | Site"}"#).unwrap();
+        assert_eq!(w.playlists.len(), 1);
+        assert_eq!(title_name(&w.title, "ts"), "My film part 1 Site.ts");
+        assert_eq!(mime_of("a.ts"), "video/mp2t");
+        for no in [
+            r#"{"u":"https://rr1.googlevideo.com/videoplayback"}"#,
+            r#"{"h":["https://manifest.googlevideo.com/api/x.m3u8"]}"#,
+            r#"{"h":["https://cdn.test/x.m3u8"],"r":"https://m.youtube.com/watch"}"#,
+        ] {
+            assert!(parse(no).is_none(), "{no}");
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! told to play such a file, so the browser fetches it itself: with the cookies of the site (only for the site's own
 //! address, never after a redirect to somewhere else), and only when the answer really is a video file.
 
+use crate::hls::{self, Why};
 use crate::videolink::{self, Wanted};
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -52,25 +53,29 @@ pub fn cancel(op: u64) -> Option<u32> {
 pub enum Note {
     /// The address leads to a video with this name. The answer is where to save it; None means do not.
     Found(u32, u64, String, Sender<Option<PathBuf>>),
-    /// The address does not lead to a video file, or cannot be reached.
-    Refused(u32),
+    /// The address does not lead to a video that may be saved, or cannot be reached.
+    Refused(u32, Why),
     /// The download ended: well or not.
     Done(u32, u64, PathBuf, bool),
 }
 
+/// Takes a place in the list of running downloads. None when too many are running already.
+fn register(tab: u32) -> Option<(u64, Arc<Control>)> {
+    let mut all = running();
+    if all.len() >= AT_ONCE {
+        return None;
+    }
+    let op = NEXT.fetch_add(1, Ordering::SeqCst);
+    let c = Arc::new(Control { tab, paused: AtomicBool::new(false), cancelled: AtomicBool::new(false) });
+    all.insert(op, c.clone());
+    Some((op, c))
+}
+
 /// Starts a download on a thread of its own. `cookie` is what the web view would send to this address.
 /// False when too many are running already.
+#[allow(dead_code)] // computers
 pub fn start(tab: u32, wanted: Wanted, cookie: String, tell: impl Fn(Note) + Send + 'static) -> bool {
-    let (op, control) = {
-        let mut all = running();
-        if all.len() >= AT_ONCE {
-            return false;
-        }
-        let op = NEXT.fetch_add(1, Ordering::SeqCst);
-        let c = Arc::new(Control { tab, paused: AtomicBool::new(false), cancelled: AtomicBool::new(false) });
-        all.insert(op, c.clone());
-        (op, c)
-    };
+    let Some((op, control)) = register(tab) else { return false };
     std::thread::spawn(move || {
         run(op, &control, &wanted, &cookie, &tell);
         running().remove(&op);
@@ -78,9 +83,24 @@ pub fn start(tab: u32, wanted: Wanted, cookie: String, tell: impl Fn(Note) + Sen
     true
 }
 
-/// Asks for the video from byte `from` on, following redirects by hand.
-fn ask(agent: &ureq::Agent, wanted: &Wanted, cookie: &str, from: u64) -> Option<(Url, ureq::Response)> {
-    let mut url = wanted.url.clone();
+/// The same on the thread that calls, for Android, which has threads of its own.
+#[allow(dead_code)] // Android
+pub fn blocking(tab: u32, wanted: &Wanted, cookie: &str, tell: &dyn Fn(Note)) -> bool {
+    let Some((op, control)) = register(tab) else { return false };
+    run(op, &control, wanted, cookie, tell);
+    running().remove(&op);
+    true
+}
+
+/// Asks for an address, or a `Range` of it, following redirects by hand.
+fn ask(
+    agent: &ureq::Agent,
+    wanted: &Wanted,
+    cookie: &str,
+    address: &Url,
+    range: Option<String>,
+) -> Option<(Url, ureq::Response)> {
+    let mut url = address.clone();
     for _ in 0..10 {
         let mut r = agent.request_url("GET", &url).set("Accept", "*/*").set("Accept-Encoding", "identity");
         if !wanted.ua.is_empty() {
@@ -92,8 +112,8 @@ fn ask(agent: &ureq::Agent, wanted: &Wanted, cookie: &str, from: u64) -> Option<
         if !cookie.is_empty() && url.origin() == wanted.url.origin() {
             r = r.set("Cookie", cookie);
         }
-        if from > 0 {
-            r = r.set("Range", &format!("bytes={from}-"));
+        if let Some(range) = &range {
+            r = r.set("Range", range);
         }
         let resp = r.call().ok()?;
         if !(300..400).contains(&resp.status()) {
@@ -132,12 +152,15 @@ fn run(op: u64, control: &Control, wanted: &Wanted, cookie: &str, tell: &dyn Fn(
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(60))
         .build();
-    let found = ask(&agent, wanted, cookie, 0).and_then(|(url, resp)| {
+    if !wanted.playlists.is_empty() {
+        return stream(op, control, &agent, wanted, cookie, tell);
+    }
+    let found = ask(&agent, wanted, cookie, &wanted.url, None).and_then(|(url, resp)| {
         let ending = videolink::ending_for_answer(resp.header("Content-Type").unwrap_or(""), &url)?;
         (resp.status() == 200).then(|| (videolink::file_name(&wanted.url, Some(ending)), resp))
     });
     let Some((name, first)) = found else {
-        tell(Note::Refused(tab));
+        tell(Note::Refused(tab, Why::Failed));
         return;
     };
     let (answer, chosen) = channel();
@@ -149,6 +172,63 @@ fn run(op: u64, control: &Control, wanted: &Wanted, cookie: &str, tell: &dyn Fn(
         let _ = std::fs::remove_file(&tmp);
     }
     if !control.cancelled.load(Ordering::SeqCst) {
+        tell(Note::Done(tab, op, target, ok));
+    }
+}
+
+/// The most one playlist or piece of a stream may weigh.
+const MOST_PIECE: u64 = 64 << 20;
+
+/// A video that streams in pieces: see hls.rs.
+fn stream(op: u64, control: &Control, agent: &ureq::Agent, wanted: &Wanted, cookie: &str, tell: &dyn Fn(Note)) {
+    let tab = control.tab;
+    let stopped = || control.cancelled.load(Ordering::SeqCst);
+    let get = |url: &Url, range: hls::Range| {
+        let header = range.map(|(first, n)| format!("bytes={first}-{}", first.saturating_add(n).saturating_sub(1)));
+        let (_, resp) = ask(agent, wanted, cookie, url, header)?;
+        let status = resp.status();
+        let told = length(&resp);
+        if !(status == 200 || status == 206) {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        resp.into_reader().take(MOST_PIECE + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > MOST_PIECE || told.is_some_and(|t| (bytes.len() as u64) < t) {
+            return None;
+        }
+        match range {
+            // the server sent the whole file instead of the part
+            Some((first, n)) if status == 200 => {
+                bytes.get(first as usize..first.checked_add(n)? as usize).map(<[u8]>::to_vec)
+            }
+            Some((_, n)) => (bytes.len() as u64 == n).then_some(bytes),
+            None => Some(bytes),
+        }
+    };
+    let plan = match hls::find(&get, &wanted.playlists) {
+        Ok(plan) => plan,
+        Err(why) => return tell(Note::Refused(tab, why)),
+    };
+    let (answer, chosen) = channel();
+    tell(Note::Found(tab, op, videolink::title_name(&wanted.title, plan.ending()), answer));
+    let Ok(Some(target)) = chosen.recv() else { return };
+    let tmp = part(&target);
+    let go_on = || {
+        while control.paused.load(Ordering::SeqCst) && !stopped() {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        !stopped()
+    };
+    let ok = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .is_ok_and(|mut file| hls::save(&get, &plan, &mut file, &go_on))
+        && std::fs::rename(&tmp, &target).is_ok();
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    if !stopped() {
         tell(Note::Done(tab, op, target, ok));
     }
 }
@@ -184,15 +264,17 @@ fn fetch(
         }
         let resp = match answer.take() {
             Some(r) => Some(r),
-            None => ask(agent, wanted, cookie, done).map(|(_, r)| r).filter(|r| match r.status() {
-                206 => r.header("Content-Range").is_some_and(|v| v.starts_with(&format!("bytes {done}-"))),
-                // the whole file again: what is here already is thrown away
-                200 => {
-                    done = 0;
-                    file.set_len(0).and_then(|_| std::io::Seek::rewind(&mut file)).is_ok()
-                }
-                _ => false,
-            }),
+            None => ask(agent, wanted, cookie, &wanted.url, (done > 0).then(|| format!("bytes={done}-")))
+                .map(|(_, r)| r)
+                .filter(|r| match r.status() {
+                    206 => r.header("Content-Range").is_some_and(|v| v.starts_with(&format!("bytes {done}-"))),
+                    // the whole file again: what is here already is thrown away
+                    200 => {
+                        done = 0;
+                        file.set_len(0).and_then(|_| std::io::Seek::rewind(&mut file)).is_ok()
+                    }
+                    _ => false,
+                }),
         };
         if let Some(resp) = resp {
             let mut body = resp.into_reader();
@@ -345,7 +427,7 @@ mod tests {
 
         // not a video, whatever the address says
         let rx = begin(format!("http://127.0.0.1:{port}/page.mp4"), "");
-        assert!(matches!(rx.recv_timeout(wait), Ok(Note::Refused(7))));
+        assert!(matches!(rx.recv_timeout(wait), Ok(Note::Refused(7, Why::Failed))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

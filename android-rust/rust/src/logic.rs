@@ -318,6 +318,12 @@ impl<H: Host> App<H> {
         }
         let Some(w) = videolink::parse(json) else { return };
         self.video_asked = Some(std::time::Instant::now());
+        if !w.playlists.is_empty() {
+            // Java adds the folder and the cookies, then video_stream takes over
+            let ask = serde_json::json!({ "do": "videoStream", "ask": json, "url": w.url.as_str() });
+            self.host.android(&ask.to_string());
+            return;
+        }
         let name = videolink::file_name(&w.url, None);
         let ask = serde_json::json!({
             "do": "videoDownload",
@@ -1305,6 +1311,21 @@ pub(super) mod tests {
         assert_eq!(v["name"], "a b.webm");
         assert_eq!(v["mime"], "video/webm");
         assert_eq!(v["referer"], "https://site.test/");
+    }
+
+    #[test]
+    fn a_streamed_video_is_fetched_on_its_own_thread() {
+        let (mut app, log) = app();
+        let ask = r#"rmvid:{"h":["https://cdn.test/m.m3u8"],"t":"Clip","r":"https://site.test/w"}"#;
+        app.say("https://site.test/w", ask);
+        let asked = log.asks.borrow().iter().find(|a| a.contains("videoStream")).cloned().unwrap();
+        let v: Value = serde_json::from_str(&asked).unwrap();
+        assert_eq!(v["url"], "https://cdn.test/m.m3u8");
+        let back = serde_json::json!({ "ev": "videoStream", "ask": v["ask"], "dir": "/tmp", "cookie": "" });
+        app.on_android(&back.to_string());
+        assert_eq!(log.jobs.borrow().len(), 1);
+        app.on_done(backup::Done::VideoSaved { path: "/x/Clip.ts".into(), name: "Clip.ts".into(), ok: true });
+        assert!(log.asks.borrow().iter().any(|a| a.contains("videoStore") && a.contains("video/mp2t")));
     }
 
     #[test]

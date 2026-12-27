@@ -140,6 +140,7 @@ t.co/i/adsct
 
 # Pop-up and redirect networks: blocked like [ads], and on Android a page cannot send the tab to them either.
 [popups]
+trafficfactory.biz
 popads.net
 popcash.net
 popmyads.com

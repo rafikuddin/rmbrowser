@@ -42,6 +42,12 @@ mod update;
 // what the Download button on a video asks for (see ui/video.js)
 #[path = "../../../src/videolink.rs"]
 mod videolink;
+// videos that stream in pieces, and fetching them (the computers' downloader; only parts of it are used here)
+#[path = "../../../src/hls.rs"]
+mod hls;
+#[allow(dead_code)]
+#[path = "../../../src/video.rs"]
+mod video;
 
 #[path = "../../../src/vault.rs"]
 mod vault;

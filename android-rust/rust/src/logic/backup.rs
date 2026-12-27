@@ -27,6 +27,20 @@ pub enum Done {
         run: u32,
         error: String,
     },
+    /// A streamed video was found and is being fetched under this name.
+    VideoFound {
+        name: String,
+    },
+    /// It is in the app's own folder, complete, or it could not be fetched.
+    VideoSaved {
+        path: String,
+        name: String,
+        ok: bool,
+    },
+    /// It may not or cannot be saved; `why` is what ui/video.js is told.
+    VideoRefused {
+        why: &'static str,
+    },
     /// The sign-in page to show (`seq` says which press of the button it belongs to).
     SignInPage {
         seq: u32,
@@ -291,6 +305,24 @@ impl<H: Host> App<H> {
         match done {
             Done::Suggest { seq, typed, list } => {
                 self.on_suggest(seq, &typed, &list);
+                return;
+            }
+            Done::VideoFound { name } => {
+                self.download_started(&name, 0);
+                return;
+            }
+            Done::VideoSaved { path, name, ok } => {
+                if ok {
+                    // Java moves it into the phone's Downloads and then says how that went
+                    let mime = crate::videolink::mime_of(&name);
+                    self.phone(json!({ "do": "videoStore", "path": path, "name": name, "mime": mime }));
+                } else {
+                    self.download_done(&name, false);
+                }
+                return;
+            }
+            Done::VideoRefused { why } => {
+                self.host.eval(&format!("window.__rmVideoSay&&window.__rmVideoSay('{why}')"));
                 return;
             }
             Done::Translated { run, id, out } => {
