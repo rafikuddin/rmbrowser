@@ -614,7 +614,12 @@ function dlList() {
     const tile = DLC.find(c => c[0] === dlKind(d.name))[2];
     let sub, btns = '', menu = '';
     if (d.removed) sub = 'Removed';
-    else if (st === 'downloading') sub = 'Downloading…<span class="prog" role="progressbar" aria-label="Downloading"><i></i></span>';
+    else if (st === 'downloading') {
+      sub = d.paused ? 'Paused' : 'Downloading…<span class="prog" role="progressbar" aria-label="Downloading"><i></i></span>';
+      // only the Windows browser can pause (it gives such a download a number)
+      if (!phone && d.op) btns = `<div class="dlb"><button class="sbtn" data-a="${d.paused ? 'dlResume' : 'dlPause'}" data-i="${i}">${d.paused ? 'Resume' : 'Pause'}</button>` +
+        `<button class="sbtn" data-a="dlCancel" data-i="${i}">Cancel</button></div>`;
+    }
     else if (st === 'failed') sub = '<span class="dlbad">Download failed</span>';
     else {
       sub = esc(dlTime(d.time) + (d.folder ? ' · ' + d.folder : ''));
@@ -1609,6 +1614,12 @@ function act(a, d) {
       const el = $('#dlnew');
       // the name is selected without its ending, so typing keeps the file type
       if (el) { el.focus(); const dot = it.name.lastIndexOf('.'); el.setSelectionRange(0, dot > 0 ? dot : it.name.length); }
+      break;
+    }
+    case 'dlPause': case 'dlResume': case 'dlCancel': {
+      const it = S.downloads[+d.i];
+      const cmd = { dlPause: 'downloadPause', dlResume: 'downloadResume', dlCancel: 'downloadCancel' }[a];
+      if (it) post({ cmd, op: it.op });
       break;
     }
     case 'dlRenNo': F.dlRen = null; dlRedraw(); break;

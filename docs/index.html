@@ -46,6 +46,8 @@ h1{position:relative;font-size:clamp(40px,9vw,72px);line-height:1.05;letter-spac
 
 /* ---- the computer and phone pictures as two slabs at different depths */
 figure{margin:0}
+.shot{margin-top:28px}
+.shot img{display:block;width:100%;max-width:900px;height:auto;margin:0 auto;border:1px solid #35507f;border-radius:14px;box-shadow:0 24px 50px rgba(0,0,0,.55)}
 .stage{perspective:1300px;padding:30px 0 20px}
 .rig{position:relative;transform-style:preserve-3d;transform:rotateX(var(--rx,10deg)) rotateY(var(--ry,-12deg));padding-bottom:9%}
 .rig img{display:block;width:100%;height:auto;border-radius:14px}
@@ -156,13 +158,29 @@ footer .wrap{padding-block:20px 32px;display:flex;gap:16px;flex-wrap:wrap}
   </div>
 </div></section>
 
+<section id="new"><div class="wrap">
+  <h2>What's new in December 2026</h2>
+  <div class="grid four">
+    <div class="card"><h3>Stronger ad blocker</h3><p>On Android, requests to about 86,000 ad and tracker domains are stopped before they are sent. No blocker catches every ad.</p></div>
+    <div class="card"><h3>More control of downloads</h3><p>On computers, the &#8942; menu of a file opens, renames or deletes it. On Windows, a running download can be paused and resumed.</p></div>
+    <div class="card"><h3>No more blank tabs</h3><p>On computers, a tab a site opens only to download a file closes by itself.</p></div>
+    <div class="card"><h3>9 languages</h3><p lang="mul">English, বাংলা, हिन्दी, العربية, Español, Français, Português, Русский, 中文. Menus and main screens.</p></div>
+  </div>
+  <figure class="shot">
+    <img src="downloads.png" width="1800" height="860" loading="lazy" alt="The Downloads page with the menu of one file open: Open file, Open containing folder, Rename, Delete file">
+    <figcaption>The Downloads page on a computer, with sample files.</figcaption>
+  </figure>
+</div></section>
+
 <section id="features"><div class="wrap">
   <h2>Features</h2>
   <div class="grid">
     <div class="card"><h3>Browsing</h3><ul>
       <li>Tabs and private tabs</li>
       <li>Search suggestions in the address bar</li>
-      <li>Bookmarks, history and downloads</li>
+      <li>Bookmarks and history</li>
+      <li>Downloads page with search; rename and delete on computers, pause and resume on Windows</li>
+      <li>Browser in 9 languages</li>
       <li>Page translation</li>
       <li>Tab groups and reading mode on Android</li>
       <li>Vertical tabs on computers</li>

@@ -8,6 +8,7 @@ mod browser;
 mod cloud;
 mod defaultbrowser;
 mod dialogs;
+mod dlctl;
 mod files;
 mod launch;
 mod oauth;
@@ -41,13 +42,24 @@ pub enum UserEvent {
     /// A tab started (true) or finished loading a page.
     Loading(u32, bool),
     Title(u32, String),
-    OpenTab(String),
+    /// A page asked for a new tab (a target=_blank link or window.open): the tab it came from and the address.
+    OpenTab(u32, String),
+    /// A tab has a page to show (its content has started to arrive).
+    Shown(u32),
+    /// The page of a tab called window.close().
+    PageClose(u32),
     /// The sign-in page of the backup account: opens in a tab that closes itself when the sign-in is over.
     SignInTab(String),
-    /// A download started: the file name and the folder it goes to.
-    Download(String, String),
-    /// A download ended: the path of the file (if the web view says) and whether the whole file was saved.
-    DownloadDone(Option<String>, bool),
+    /// A download started: the tab it came from, the file name and the folder it goes to.
+    Download(u32, String, String),
+    /// The person closed the "Save As" window: that download of the tab does not happen.
+    DownloadCancelled(u32),
+    /// Windows: the download that was just started can be paused by this number; the path its file goes to.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    DownloadControl(u64, String),
+    /// A download ended: its tab, its number (Windows), the path of the file (if the web view says) and whether
+    /// the whole file was saved.
+    DownloadDone(u32, Option<u64>, Option<String>, bool),
     /// A web page wrote about a login or an address: the tab, the address of the page that sent it and the message.
     WebPw(u32, String, String),
     /// A web page told which language it is in: the tab, the address of the page that sent it and the message.

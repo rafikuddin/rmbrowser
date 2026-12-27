@@ -32,6 +32,11 @@ pub struct DownloadItem {
     /// Phone only: the number Android's download manager knows the file by (0: none), for "Open file".
     #[serde(default)]
     pub phone_id: i64,
+    /// Windows only: the number to pause, resume or cancel a running download by (0: none, see dlctl).
+    #[serde(default)]
+    pub op: u64,
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// A download folder is kept only as a full path (it may be on a drive that is not plugged in right now, so it

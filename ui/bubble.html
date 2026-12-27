@@ -57,11 +57,13 @@ function downloads() {
   $('#h').textContent = 'Recent downloads';
   $('#list').innerHTML = data.items.map((d, i) => {
     const running = d.status === 'downloading', failed = d.status === 'failed';
-    const sub = running ? 'Downloading…' : failed ? 'Failed' : d.removed ? 'Removed' : esc(d.time);
+    const sub = running ? (d.paused ? 'Paused' : 'Downloading…') : failed ? 'Failed' : d.removed ? 'Removed' : esc(d.time);
     const can = !running && !failed && !d.removed;
     const warn = asked === i;
     return `<div class="row"><div class="tx${d.removed ? ' gone' : ''}"><b translate="no" title="${esc(d.name)}">${esc(d.name)}</b>` +
-      `<span>${warn ? 'This file can run a program.' : sub}</span>${running ? '<div class="bar"><i></i></div>' : ''}</div>` +
+      `<span>${warn ? 'This file can run a program.' : sub}</span>${running && !d.paused ? '<div class="bar"><i></i></div>' : ''}</div>` +
+      (running && d.op ? `<button class="act" data-ctl="${d.paused ? 'dlResume' : 'dlPause'}" data-n="${i}">${d.paused ? 'Resume' : 'Pause'}</button>` +
+        `<button class="act" data-ctl="dlCancel" data-n="${i}">Cancel</button>` : '') +
       (can ? `<button class="act${warn ? ' warn' : ''}" data-open="${i}">${warn ? 'Open anyway' : 'Open'}</button>` +
         `<button class="act" data-show="${i}">Folder</button>` : '') + `</div>`;
   }).join('') || '<div class="empty">Nothing has been downloaded.</div>';
@@ -94,6 +96,8 @@ document.addEventListener('click', e => {
   }
   const show = e.target.closest('[data-show]');
   if (show) return post({ cmd: 'dlShow', ...key(data.items[+show.dataset.show]) });
+  const ctl = e.target.closest('[data-ctl]');
+  if (ctl) return post({ cmd: ctl.dataset.ctl, op: data.items[+ctl.dataset.n].op });
   if (e.target.closest('[data-all]')) return post({ cmd: 'dlAll' });
   const k = e.target.closest('[data-k]');
   if (k) {

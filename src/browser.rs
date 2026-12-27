@@ -2,7 +2,7 @@
 
 use crate::{
     cloud::{self, Payload},
-    defaultbrowser, dialogs, files, launch,
+    defaultbrowser, dialogs, dlctl, files, launch,
     oauth::{self, Provider},
     passwords, permissions, secrets, sites,
     state::{now_human, now_iso, DownloadItem, Settings, State},
@@ -67,7 +67,11 @@ const DISMISS: &str = r#"{"cmd":"dismissMenu"}"#;
 const NEXT_TAB: &str = r#"{"cmd":"nextTab"}"#;
 const PREV_TAB: &str = r#"{"cmd":"prevTab"}"#;
 const KEY_JS: &str = r#"window.addEventListener('keydown',function(e){if(e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key==='Tab'){e.preventDefault();try{window.ipc.postMessage(e.shiftKey?'{"cmd":"prevTab"}':'{"cmd":"nextTab"}')}catch(x){}}},true);"#;
-const PAGE_JS: &str = r#"window.addEventListener('pointerdown',function(){try{window.ipc.postMessage('{"cmd":"dismissMenu"}')}catch(e){}},true);window.addEventListener('keydown',function(e){if(e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key==='Tab'){e.preventDefault();try{window.ipc.postMessage(e.shiftKey?'{"cmd":"prevTab"}':'{"cmd":"nextTab"}')}catch(x){}}},true);"#;
+/// A page called window.close() (see PAGE_JS).
+const PAGE_CLOSE: &str = r#"{"cmd":"pageClose"}"#;
+/// The web view's own window.close() empties the tab and leaves it there, so the browser is told instead and closes
+/// the tab properly (only a tab that a page opened).
+const PAGE_JS: &str = r#"window.close=function(){try{window.ipc.postMessage('{"cmd":"pageClose"}')}catch(e){}};window.addEventListener('pointerdown',function(){try{window.ipc.postMessage('{"cmd":"dismissMenu"}')}catch(e){}},true);window.addEventListener('keydown',function(e){if(e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key==='Tab'){e.preventDefault();try{window.ipc.postMessage(e.shiftKey?'{"cmd":"prevTab"}':'{"cmd":"nextTab"}')}catch(x){}}},true);"#;
 
 const TAB_H: f64 = 40.0;
 const BAR_H: f64 = 48.0;
@@ -482,11 +486,19 @@ struct Tab {
     tr: translate::TabTr,
     /// Since when a page has been on its way: the toolbar shows Stop and the tab a spinner (see is_loading).
     loading: Option<Instant>,
+    /// The tab whose page opened this one (a target=_blank link or window.open).
+    opener: Option<u32>,
+    /// This tab has had a page to show. A tab a page opened only to hand over a file never has.
+    shown: bool,
+    /// Downloads of this tab that are still running.
+    downloads: u32,
 }
 
 // Fields drop in this order: web views first, then the window they live in.
 pub struct Browser {
     tabs: Vec<Tab>,
+    /// Tabs taken out of the tab row whose web view has to stay a while (see park_tab), and since when.
+    parked: Vec<(Tab, Instant)>,
     chrome: WebView,
     /// Only exists while the menu (or the tab search list) is open (see open_popup).
     menu: Option<WebView>,
@@ -555,6 +567,11 @@ impl Browser {
         }
         // Nothing can still be downloading when the browser starts: those downloads were cut off.
         let mut cut_off = false;
+        for d in state.downloads.iter_mut() {
+            // the numbers for Pause and Resume belong to one run of the browser
+            d.op = 0;
+            d.paused = false;
+        }
         for d in state.downloads.iter_mut().filter(|d| d.status == "downloading") {
             d.status = "failed".into();
             cut_off = true;
@@ -596,6 +613,7 @@ impl Browser {
 
         let mut b = Browser {
             tabs: vec![],
+            parked: Vec::new(),
             chrome,
             menu: None,
             menu_kind: MenuKind::Main,
@@ -899,6 +917,9 @@ impl Browser {
             blocked: 0,
             tr: translate::TabTr::default(),
             loading: None,
+            opener: None,
+            shown: false,
+            downloads: 0,
         });
         self.select(id);
         id
@@ -923,6 +944,9 @@ impl Browser {
             blocked: 0,
             tr: translate::TabTr::default(),
             loading: None,
+            opener: None,
+            shown: false,
+            downloads: 0,
         });
         // layout() hides every tab that is not the active one.
         self.layout();
@@ -964,14 +988,10 @@ impl Browser {
 
     /// Makes the web view of one tab: for a new tab, and again when a tab has to be remade (see rebuild_tab).
     fn build_view(&self, id: u32, url: String, private: bool, bounds: Rect, zoom: f64) -> WebView {
-        let (p_ipc, p_title, p_url, p_win, p_dl, p_done) = (
-            self.proxy.clone(),
-            self.proxy.clone(),
-            self.proxy.clone(),
-            self.proxy.clone(),
-            self.proxy.clone(),
-            self.proxy.clone(),
-        );
+        #[cfg(not(windows))]
+        let p_done = self.proxy.clone();
+        let (p_ipc, p_title, p_url, p_win, p_dl) =
+            (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
         let dl_prefs = self.dl_prefs.clone();
         let addons = self.addon_script();
         let lang = self.lang_script();
@@ -997,6 +1017,9 @@ impl Browser {
                             }
                             PREV_TAB => {
                                 let _ = p_ipc.send_event(UserEvent::TabKey(id, true));
+                            }
+                            PAGE_CLOSE => {
+                                let _ = p_ipc.send_event(UserEvent::PageClose(id));
                             }
                             // The add-ons report a count: only a short message with a plain number is read.
                             body if body.starts_with(BLOCKED_PREFIX) && body.len() < 48 => {
@@ -1034,11 +1057,14 @@ impl Browser {
                     *shown.lock().unwrap_or_else(|e| e.into_inner()) = u.clone();
                     let started = matches!(event, PageLoadEvent::Started);
                     let _ = p_url.send_event(UserEvent::Loading(id, started && !is_internal(&u)));
+                    if started && !u.is_empty() && u != "about:blank" {
+                        let _ = p_url.send_event(UserEvent::Shown(id));
+                    }
                     let _ = p_url.send_event(UserEvent::Url(id, u));
                 })
                 // target=_blank links and window.open open a new tab.
                 .with_new_window_req_handler(move |u, _| {
-                    let _ = p_win.send_event(UserEvent::OpenTab(u));
+                    let _ = p_win.send_event(UserEvent::OpenTab(id, u));
                     NewWindowResponse::Deny
                 })
                 // The web view suggests a file name; the folder is the one in the settings. With "ask where to save" a
@@ -1060,7 +1086,10 @@ impl Browser {
                         match dialogs::pick_save(&folder, &name) {
                             Ok(Some(chosen)) => target = chosen,
                             // The Save As window was closed: no download.
-                            Ok(None) => return false,
+                            Ok(None) => {
+                                let _ = p_dl.send_event(UserEvent::DownloadCancelled(id));
+                                return false;
+                            }
                             // No window could be shown: save in the folder instead of losing the download.
                             Err(_) => {}
                         }
@@ -1068,12 +1097,15 @@ impl Browser {
                     let file = target.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
                     let saved_in = target.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
                     *path = target;
-                    let _ = p_dl.send_event(UserEvent::Download(file, saved_in));
+                    let _ = p_dl.send_event(UserEvent::Download(id, file, saved_in));
                     true
-                })
-                .with_download_completed_handler(move |_u: String, p: Option<PathBuf>, ok: bool| {
-                    let _ = p_done.send_event(UserEvent::DownloadDone(p.map(|p| p.to_string_lossy().to_string()), ok));
                 });
+        // Windows says how a download ended in dlctl instead: there a pause would look like a failure to this one.
+        #[cfg(not(windows))]
+        let builder = builder.with_download_completed_handler(move |_u: String, p: Option<PathBuf>, ok: bool| {
+            let path = p.map(|p| p.to_string_lossy().to_string());
+            let _ = p_done.send_event(UserEvent::DownloadDone(id, None, path, ok));
+        });
         // Windows says "started" only once the answer arrives; this says it as soon as the address is asked for.
         #[cfg(windows)]
         let builder = {
@@ -1085,6 +1117,7 @@ impl Browser {
         };
         let view = attach(builder, &self.window, &self.surface);
         permissions::after_build(&view, self.site_rules.clone(), private, self.proxy.clone());
+        dlctl::watch(&view, id, self.proxy.clone());
         if (zoom - 1.0).abs() > 0.001 {
             let _ = view.zoom(zoom);
         }
@@ -1095,6 +1128,9 @@ impl Browser {
     /// (Private tabs are left alone: remaking one could end its private session.)
     fn rebuild_tab(&mut self, id: u32, url: Option<String>) {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        if url.is_none() && self.tabs[i].downloads > 0 {
+            return;
+        }
         let url = url.unwrap_or_else(|| self.tabs[i].url.clone());
         let (x, y, cw, ch) = self.content_rect();
         let (private, zoom) = (self.tabs[i].private, self.tabs[i].zoom);
@@ -1185,6 +1221,12 @@ impl Browser {
 
     fn close_tab(&mut self, id: u32) {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        if self.tabs[i].downloads > 0 {
+            // a download may need the web view: the tab leaves the row, its page stops, the view stays for now
+            let _ = self.tabs[i].view.load_url("about:blank");
+            self.park_tab(id);
+            return;
+        }
         self.tabs.remove(i);
         if self.tabs.is_empty() {
             self.new_tab_with(internal("newtab"), false);
@@ -1193,6 +1235,86 @@ impl Browser {
             self.select(next);
         } else {
             self.push_chrome();
+        }
+    }
+
+    /// Takes a tab out of the tab row without closing its web view yet: a download it started could be cancelled
+    /// with it. The view is hidden, and dropped when its downloads have ended (or, without one, a minute later).
+    fn park_tab(&mut self, id: u32) {
+        let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let tab = self.tabs.remove(i);
+        let _ = tab.view.set_visible(false);
+        let opener = tab.opener;
+        self.parked.push((tab, Instant::now()));
+        if self.tabs.is_empty() {
+            self.new_tab_with(internal("newtab"), false);
+        } else if self.active == id {
+            // back to the page the person was on
+            let next = opener
+                .filter(|o| self.tabs.iter().any(|t| t.id == *o))
+                .unwrap_or_else(|| self.tabs[i.min(self.tabs.len() - 1)].id);
+            self.select(next);
+        } else {
+            self.push_chrome();
+        }
+    }
+
+    /// A download of this tab started. A tab that was opened just for it (nothing was ever shown in it) goes.
+    fn tab_download_started(&mut self, id: u32) {
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            t.downloads += 1;
+            if t.opener.is_some() && !t.shown {
+                self.park_tab(id);
+            }
+        } else if let Some((t, _)) = self.parked.iter_mut().find(|(t, _)| t.id == id) {
+            t.downloads += 1;
+        }
+    }
+
+    fn tab_download_ended(&mut self, id: u32) {
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            t.downloads = t.downloads.saturating_sub(1);
+        } else if let Some(i) = self.parked.iter().position(|(t, _)| t.id == id) {
+            let left = self.parked[i].0.downloads.saturating_sub(1);
+            self.parked[i].0.downloads = left;
+            if left == 0 {
+                self.parked.remove(i);
+            }
+        }
+    }
+
+    /// Pause, Resume or Cancel of a running download (Windows, see dlctl). False: it could not be done.
+    fn control_download(&mut self, action: &str, v: &Value) -> bool {
+        let op = v["op"].as_u64().unwrap_or(0);
+        let Some(i) = self.state.downloads.iter().position(|d| op > 0 && d.op == op && d.status == "downloading")
+        else {
+            return true; // it has ended meanwhile
+        };
+        match action {
+            "pause" if dlctl::pause(op) => self.state.downloads[i].paused = true,
+            "resume" if dlctl::resume(op) => self.state.downloads[i].paused = false,
+            "cancel" => {
+                if let Some(tab) = dlctl::cancel(op) {
+                    self.state.downloads.remove(i);
+                    self.tab_download_ended(tab);
+                    self.state.save();
+                }
+            }
+            _ => return false,
+        }
+        self.push_all_pages();
+        self.push_chrome();
+        self.refresh_bubble();
+        true
+    }
+
+    /// A paused download that leaves the list is cancelled: nothing could resume it any more.
+    fn drop_paused(&mut self, i: usize) {
+        let d = &self.state.downloads[i];
+        if d.paused {
+            if let Some(tab) = dlctl::cancel(d.op) {
+                self.tab_download_ended(tab);
+            }
         }
     }
 
@@ -1475,14 +1597,35 @@ impl Browser {
                 }
                 self.push_chrome();
             }
-            UserEvent::OpenTab(u) => {
-                self.new_tab_with(u, false);
+            UserEvent::OpenTab(from, u) => {
+                // a page in a private tab opens private tabs
+                let private = self.tabs.iter().any(|t| t.id == from && t.private);
+                let id = self.new_tab_with(u, private);
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    t.opener = Some(from);
+                }
+            }
+            UserEvent::Shown(id) => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    t.shown = true;
+                }
+            }
+            UserEvent::PageClose(id) => {
+                if self.tabs.iter().any(|t| t.id == id && t.opener.is_some()) {
+                    self.park_tab(id);
+                }
+            }
+            UserEvent::DownloadCancelled(id) => {
+                self.set_loading(id, false);
+                if self.tabs.iter().any(|t| t.id == id && t.opener.is_some() && !t.shown) {
+                    self.park_tab(id);
+                }
             }
             UserEvent::SignInTab(u) => {
                 let id = self.new_tab_with(u, false);
                 self.signin_tab = Some(id);
             }
-            UserEvent::Download(name, folder) => {
+            UserEvent::Download(from, name, folder) => {
                 self.state.downloads.insert(
                     0,
                     DownloadItem {
@@ -1492,20 +1635,37 @@ impl Browser {
                         status: "downloading".into(),
                         removed: false,
                         phone_id: 0,
+                        op: 0,
+                        paused: false,
                     },
                 );
                 self.state.downloads.truncate(500);
                 self.state.save();
                 self.push_all_pages();
                 // a link that turns out to be a file leaves the page where it was: nothing is loading any more
-                let id = self.active;
-                self.set_loading(id, false);
+                self.set_loading(from, false);
+                self.tab_download_started(from);
                 self.dl_seq += 1;
                 self.dl_unseen = false;
                 self.push_chrome();
                 self.refresh_bubble();
             }
-            UserEvent::DownloadDone(path, ok) => {
+            UserEvent::DownloadControl(op, path) => {
+                let p = std::path::Path::new(&path);
+                if let (Some(dir), Some(name)) = (p.parent(), p.file_name().and_then(|n| n.to_str())) {
+                    let dir = dir.to_string_lossy();
+                    // the newest entry for this file that has no number yet
+                    if let Some(d) = self.state.downloads.iter_mut().find(|d| {
+                        d.status == "downloading" && d.op == 0 && d.name == name && files::same_folder(&d.folder, &dir)
+                    }) {
+                        d.op = op;
+                        self.push_all_pages();
+                        self.refresh_bubble();
+                    }
+                }
+            }
+            UserEvent::DownloadDone(from, op, path, ok) => {
+                self.tab_download_ended(from);
                 // Which entry ended? The one with this file's name and folder, else the oldest one still running.
                 let by_path = path.as_deref().and_then(|p| {
                     let p = std::path::Path::new(p);
@@ -1514,10 +1674,16 @@ impl Browser {
                         d.status == "downloading" && d.name == name && files::same_folder(&d.folder, &dir)
                     })
                 });
-                let idx = by_path.or_else(|| self.state.downloads.iter().rposition(|d| d.status == "downloading"));
+                let idx = match op {
+                    // the number says which one it is (and says nothing about another if that entry is gone)
+                    Some(op) => self.state.downloads.iter().position(|d| d.op == op),
+                    None => by_path.or_else(|| self.state.downloads.iter().rposition(|d| d.status == "downloading")),
+                };
                 if let Some(i) = idx {
                     let status = if ok { "done" } else { "failed" };
                     self.state.downloads[i].status = status.to_string();
+                    self.state.downloads[i].op = 0;
+                    self.state.downloads[i].paused = false;
                     self.state.save();
                 }
                 // "Show downloads when they're done": the Downloads page opens in a tab in the background.
@@ -1547,7 +1713,10 @@ impl Browser {
             }
             UserEvent::Cloud(m) => self.on_cloud(m),
             UserEvent::Update(m) => self.on_update(m),
-            UserEvent::Tick => self.on_tick(),
+            UserEvent::Tick => {
+                self.parked.retain(|(t, since)| t.downloads > 0 || since.elapsed() < Duration::from_secs(60));
+                self.on_tick();
+            }
         }
         // add-on switches were changed and their panel has closed: the page in front is made again with them
         if self.addons_dirty && !(self.menu.is_some() && self.menu_kind == MenuKind::Addons) {
@@ -1966,6 +2135,15 @@ impl Browser {
         match v["cmd"].as_str().unwrap_or("") {
             "closeMenu" => self.dismiss_menu(),
             "dlOpen" => self.bubble_open(v),
+            "dlPause" => {
+                self.control_download("pause", v);
+            }
+            "dlResume" => {
+                self.control_download("resume", v);
+            }
+            "dlCancel" => {
+                self.control_download("cancel", v);
+            }
             "dlShow" => {
                 if let Some(d) = self.find_download(v).map(|i| self.state.downloads[i].clone()) {
                     match files::file_path(&d.folder, &d.name).filter(|p| !d.removed && p.exists()) {
@@ -2140,6 +2318,7 @@ impl Browser {
             .map(|d| {
                 json!({
                     "name": d.name, "folder": d.folder, "time": d.time, "status": d.status, "removed": d.removed,
+                    "op": d.op, "paused": d.paused,
                     "risky": files::can_run(&d.name),
                 })
             })
@@ -3581,14 +3760,28 @@ impl Browser {
                     }
                 }
             }
+            cmd @ ("downloadPause" | "downloadResume" | "downloadCancel") => {
+                let action = match cmd {
+                    "downloadPause" => "pause",
+                    "downloadResume" => "resume",
+                    _ => "cancel",
+                };
+                if !self.control_download(action, v) {
+                    self.toast(id, "That did not work. You can cancel the download and start it again.");
+                }
+            }
             "downloadRemove" => {
                 if let Some(i) = self.find_download(v) {
+                    self.drop_paused(i);
                     self.state.downloads.remove(i);
                     self.state.save();
                     self.push_all_pages();
                 }
             }
             "downloadsClear" => {
+                for i in 0..self.state.downloads.len() {
+                    self.drop_paused(i);
+                }
                 self.state.downloads.clear();
                 self.state.save();
                 self.push_all_pages();

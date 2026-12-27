@@ -153,6 +153,8 @@ impl<H: Host> App<H> {
             self.state.downloads.insert(
                 0,
                 DownloadItem {
+                    op: 0,
+                    paused: false,
                     name: name.to_string(),
                     time: state::now_iso(),
                     folder: "Downloads".to_string(),

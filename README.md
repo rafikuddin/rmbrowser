@@ -33,11 +33,22 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 
 > The Windows installer is not code-signed yet, so Windows may warn about it or block it.
 
+## What's new (December 2026)
+
+- 🛡️ **Stronger ad blocker on Android** — stops requests to about 86,000 ad and tracker domains before they are sent
+- 📥 **Downloads menu on computers** — ⋮ on a file: open it, open its folder, **rename** or delete it
+- ⏯️ **Pause, resume or cancel** a running download (Windows)
+- 🧹 **No more blank tabs** — a tab a site opens only to download a file closes by itself (computers)
+- 🗣️ **9 languages** for the browser's menus and main screens
+
+<img src="docs/downloads.png" alt="The Downloads page with the menu of one file open: Open file, Open containing folder, Rename, Delete file" width="640">
+
 ## Features
 
-- 🗂️ **Tabs** — private tabs, bookmarks, history and downloads; tab groups on Android
+- 🗂️ **Tabs** — private tabs, bookmarks and history; tab groups on Android
+- 📥 **Downloads** — search and sort by file type, open a file; on computers also rename or delete it; pause and resume on Windows
 - 🔎 **Address bar** — suggestions from your own sites and your search engine (Google, Bing, DuckDuckGo, Ecosia)
-- 🛡️ **Built-in blockers** — ads, trackers, pop-ups and cookie banners, plus dark pages
+- 🛡️ **Built-in blockers** — ads, trackers, pop-ups and cookie banners, plus dark pages. Android blocks the most; no blocker catches every ad
 - 🔑 **Passwords and autofill** — kept encrypted on your device
 - 🌐 **Translate pages** with Google Translate
 - 🗣️ **Browser in 9 languages**: English, বাংলা, हिन्दी, العربية, Español, Français, Português, Русский, 中文 (menus and main screens)
