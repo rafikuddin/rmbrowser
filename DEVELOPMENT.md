@@ -349,6 +349,8 @@ src/state.rs     saved data (JSON)
 src/oauth.rs     sign-in (PKCE, loopback), token refresh
 src/launch.rs    a web link given on the command line, and starting again after a quit (standard library only)
 src/dlctl.rs     Pause, Resume and Cancel of running downloads (Windows)
+src/video.rs     fetches the video the Download button asked for (computers)
+src/videolink.rs what that button may ask for and what the file is called (also used by Android)
 src/files.rs     the Downloads page's file checks, Open file, Open containing folder and Rename (standard library only)
 src/sites.rs     computers: what a website may use (location, camera, microphone, notifications)
 src/permissions.rs  computers: puts those rules in front of each web view
@@ -597,6 +599,13 @@ How the windows are made (`src/dialogs.rs`, no extra crates): Windows runs a sma
 and Save As dialogs, shown on top), macOS asks `osascript` (`choose folder`, `choose file name`), Linux uses `zenity` or, if
 that is missing, `kdialog`. If none can be run, Change shows a message and "ask where to save" saves in the folder instead of
 losing the download.
+
+**Download button on videos** (`ui/video.js`, injected in every frame). A frame hands its request to the top page. A
+video that is one `http(s)` file is fetched by the browser (`src/video.rs`; on Android by the download manager); a video
+the page holds as a whole `blob:` is saved by the page itself (computers). Streams (Media Source, HLS, DASH) and
+protected video are not saved, on purpose. Any script of a page can send the same message, so: only `http(s)`
+addresses, always a video file name, one request a second, and on computers the answer must be a video. Cookies go only
+to the video's own host.
 
 ## Site settings and notifications (computers)
 
@@ -888,6 +897,8 @@ shape depends on the `wry` / `tao` version:
   second `DownloadStarting` handler to reach WebView2's download operation, and on Windows it, not `wry`, says when a
   download has ended (a pause looks like an interruption). Things to look for: a download that stays on *Downloading*
   after the file is complete, a paused one shown as failed, and Resume on sites that need a sign-in
+- **Download button on videos**: run on Linux against test pages, and the script in Chromium. Never run on Windows, macOS
+  or a phone, and not tried on real video sites. There is no setting to turn the button off
 - Downloads **Rename** (computers only): the ⋮ menu of a finished file. The name rules and the "never write over another
   file" check are in `src/files.rs` with unit tests; it has not been run on a real Windows or macOS system
 - Downloads settings (new): the Rust is not compiled, and the windows were only tested on Linux against fake `zenity` and

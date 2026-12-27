@@ -39,6 +39,8 @@ const READER_JS: &str = include_str!("../../../ui/reader.js");
 /// The add-ons (ad, tracker and pop-up blocker, cookie banners, dark pages, text size): the same script the other versions
 /// use, in its "live" mode. The web view takes its start-up scripts once, so the switches are also sent to every page.
 const ADDONS_JS: &str = include_str!("../../../ui/addons.js");
+/// The Download button on videos. See ui/video.js.
+const VIDEO_JS: &str = include_str!("../../../ui/video.js");
 const BLOCKLIST: &str = include_str!("../../../ui/blocklist.txt");
 
 /// What the web view tells the main thread.
@@ -214,12 +216,15 @@ fn run() {
         rules::json_string(BLOCKLIST),
         ADDONS_JS
     );
+    let video_js = format!("window.__RM_VID={};\n{}", app.video_cfg(), VIDEO_JS);
     let (p_ipc, p_page, p_title) = (proxy.clone(), proxy.clone(), proxy.clone());
     let webview = WebViewBuilder::new()
         .with_url(start)
         .with_custom_protocol("app".into(), |_, req| serve(&req))
         .with_initialization_script(bar_js.as_str())
         .with_initialization_script(addons_js.as_str())
+        // in frames too: many videos are embedded players
+        .with_initialization_script_for_main_only(video_js.as_str(), false)
         .with_ipc_handler(move |req: Request<String>| {
             let from = req.uri().to_string();
             let _ = p_ipc.send_event(Ev::Ipc(from, req.into_body()));

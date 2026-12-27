@@ -24,6 +24,8 @@ mod translate;
 mod update;
 mod vault;
 mod vault_key;
+mod video;
+mod videolink;
 
 use tao::{
     dpi::LogicalSize,
@@ -60,6 +62,10 @@ pub enum UserEvent {
     /// A download ended: its tab, its number (Windows), the path of the file (if the web view says) and whether
     /// the whole file was saved.
     DownloadDone(u32, Option<u64>, Option<String>, bool),
+    /// The Download button on a video was pressed: the tab, the address of the page and what it asks for.
+    WebVideo(u32, String, String),
+    /// How the download of such a video goes.
+    Video(video::Note),
     /// A web page wrote about a login or an address: the tab, the address of the page that sent it and the message.
     WebPw(u32, String, String),
     /// A web page told which language it is in: the tab, the address of the page that sent it and the message.

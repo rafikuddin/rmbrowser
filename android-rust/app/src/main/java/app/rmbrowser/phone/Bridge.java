@@ -126,7 +126,7 @@ final class Bridge {
             sites.attach(view);
             AdBlock.attach(view);
             view.setDownloadListener((url, userAgent, contentDisposition, mimeType, length) ->
-                    download(url, userAgent, contentDisposition, mimeType));
+                    download(url, userAgent, contentDisposition, mimeType, null, null));
         });
     }
 
@@ -188,6 +188,11 @@ final class Bridge {
                 break;
             case "defaultMake":
                 makeDefault();
+                break;
+            case "videoDownload":
+                // the Download button on a video: the browser has checked the address and made the name
+                download(o.optString("url"), o.optString("ua"), null, o.optString("mime"), o.optString("name"),
+                        o.optString("referer"));
                 break;
             case "downloadOpen":
                 openDownload(o.optLong("id"), o.optString("name"));
@@ -489,18 +494,21 @@ final class Bridge {
 
     // ------------------------------------------------------------ downloads
 
-    private void download(String url, String userAgent, String contentDisposition, String mimeType) {
+    private void download(String url, String userAgent, String contentDisposition, String mimeType,
+            String fileName, String referer) {
         if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
             toast("This kind of download is not supported yet.");
             return;
         }
         try {
-            String name = URLUtil.guessFileName(url, contentDisposition, mimeType);
+            String name = fileName != null && !fileName.isEmpty()
+                    ? fileName : URLUtil.guessFileName(url, contentDisposition, mimeType);
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
             if (mimeType != null && !mimeType.isEmpty()) r.setMimeType(mimeType);
             String cookie = CookieManager.getInstance().getCookie(url);
             if (cookie != null) r.addRequestHeader("Cookie", cookie);
-            if (userAgent != null) r.addRequestHeader("User-Agent", userAgent);
+            if (userAgent != null && !userAgent.isEmpty()) r.addRequestHeader("User-Agent", userAgent);
+            if (referer != null && !referer.isEmpty()) r.addRequestHeader("Referer", referer);
             r.setTitle(name);
             r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);

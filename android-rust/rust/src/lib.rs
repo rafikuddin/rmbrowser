@@ -37,6 +37,9 @@ mod token_store;
 mod translate;
 #[path = "../../../src/update.rs"]
 mod update;
+// what the Download button on a video asks for (see ui/video.js)
+#[path = "../../../src/videolink.rs"]
+mod videolink;
 
 #[path = "../../../src/vault.rs"]
 mod vault;

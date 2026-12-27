@@ -8,7 +8,7 @@ use crate::{
     state::{now_human, now_iso, DownloadItem, Settings, State},
     suggest, translate,
     update::{self, Status},
-    vault, UserEvent,
+    vault, video, videolink, UserEvent,
 };
 use serde_json::{json, Value};
 use std::{
@@ -40,6 +40,8 @@ const LICENSES_JS: &str = include_str!("../ui/licenses.js");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
 /// The built-in add-ons (ad blocker and the others) run inside every web page. See ui/addons.js.
 const ADDONS_JS: &str = include_str!("../ui/addons.js");
+/// The Download button on videos. See ui/video.js.
+const VIDEO_JS: &str = include_str!("../ui/video.js");
 /// Finds login and address fields in every page and fills them when the browser asks. See ui/autofill.js.
 const AUTOFILL_JS: &str = include_str!("../ui/autofill.js");
 const LANG_JS: &str = include_str!("../ui/lang.js");
@@ -530,6 +532,8 @@ pub struct Browser {
     was_max: bool,
     /// Goes up whenever an add-on setting changes. A tab made with an older number is made again before it is used.
     addons_gen: u32,
+    /// When a video download was last asked for: one a second is enough.
+    video_asked: Option<Instant>,
     /// The Site settings, as the tabs' permission callbacks see them (see sync_dl_prefs).
     site_rules: permissions::SharedRules,
     /// Download folder and "ask where to save", as the tabs' download handlers see them (see sync_dl_prefs).
@@ -639,6 +643,7 @@ impl Browser {
             quit: false,
             was_max: false,
             addons_gen: 0,
+            video_asked: None,
             dl_prefs: Arc::new(Mutex::new(DlPrefs { dir: String::new(), ask: false })),
             site_rules: Default::default(),
             signin_tab: None,
@@ -995,6 +1000,7 @@ impl Browser {
         let dl_prefs = self.dl_prefs.clone();
         let addons = self.addon_script();
         let lang = self.lang_script();
+        let video_js = format!("window.__RM_VID={};\n{}", json!({ "ui": self.state.settings.ui_language }), VIDEO_JS);
         let address: permissions::PageAddress = std::sync::Arc::new(std::sync::Mutex::new(url.clone()));
         let shown = address.clone();
         let builder =
@@ -1026,6 +1032,11 @@ impl Browser {
                                 let n = body[BLOCKED_PREFIX.len()..].trim_end_matches('}').parse::<u32>().unwrap_or(0);
                                 let _ = p_ipc.send_event(UserEvent::Blocked(id, n.min(99_999)));
                             }
+                            // The Download button on a video: what it may ask for is decided by on_web_video.
+                            body if body.starts_with(videolink::PREFIX) && body.len() < videolink::MAX_MESSAGE => {
+                                let _ =
+                                    p_ipc.send_event(UserEvent::WebVideo(id, req.uri().to_string(), body.to_string()));
+                            }
                             // Logins and addresses: what is read is decided by on_web_pw, which also checks which page
                             // sent it (the address comes from the web view, not from the message).
                             body if body.starts_with(passwords::WEB_PREFIX) && body.len() < 4096 => {
@@ -1050,6 +1061,8 @@ impl Browser {
                 .with_initialization_script(lang.as_str())
                 .with_initialization_script(PAGETR_JS)
                 .with_initialization_script(AUTOFILL_JS)
+                // in frames too: many videos are embedded players
+                .with_initialization_script_for_main_only(video_js.as_str(), false)
                 .with_document_title_changed_handler(move |t| {
                     let _ = p_title.send_event(UserEvent::Title(id, t));
                 })
@@ -1291,10 +1304,10 @@ impl Browser {
             return true; // it has ended meanwhile
         };
         match action {
-            "pause" if dlctl::pause(op) => self.state.downloads[i].paused = true,
-            "resume" if dlctl::resume(op) => self.state.downloads[i].paused = false,
+            "pause" if dlctl::pause(op) || video::pause(op) => self.state.downloads[i].paused = true,
+            "resume" if dlctl::resume(op) || video::resume(op) => self.state.downloads[i].paused = false,
             "cancel" => {
-                if let Some(tab) = dlctl::cancel(op) {
+                if let Some(tab) = dlctl::cancel(op).or_else(|| video::cancel(op)) {
                     self.state.downloads.remove(i);
                     self.tab_download_ended(tab);
                     self.state.save();
@@ -1312,8 +1325,112 @@ impl Browser {
     fn drop_paused(&mut self, i: usize) {
         let d = &self.state.downloads[i];
         if d.paused {
-            if let Some(tab) = dlctl::cancel(d.op) {
+            if let Some(tab) = dlctl::cancel(d.op).or_else(|| video::cancel(d.op)) {
                 self.tab_download_ended(tab);
+            }
+        }
+    }
+
+    /// A download began: it goes on top of the list.
+    fn add_download(&mut self, from: u32, name: String, folder: String) {
+        self.state.downloads.insert(
+            0,
+            DownloadItem {
+                name,
+                time: now_human(),
+                folder,
+                status: "downloading".into(),
+                removed: false,
+                phone_id: 0,
+                op: 0,
+                paused: false,
+            },
+        );
+        self.state.downloads.truncate(500);
+        self.state.save();
+        self.push_all_pages();
+        // a link that turns out to be a file leaves the page where it was: nothing is loading any more
+        self.set_loading(from, false);
+        self.tab_download_started(from);
+        self.dl_seq += 1;
+        self.dl_unseen = false;
+        self.push_chrome();
+        self.refresh_bubble();
+    }
+
+    /// The Download button on a video (ui/video.js). The message can come from any script of the page, so it only
+    /// ever leads to a video file being saved (see video.rs), and only for the tab that is being looked at.
+    fn on_web_video(&mut self, tab: u32, uri: &str, body: &str) {
+        if tab != self.active || self.video_asked.is_some_and(|t| t.elapsed().as_millis() < 1000) {
+            return;
+        }
+        let Some(wanted) = body.strip_prefix(videolink::PREFIX).and_then(videolink::parse) else { return };
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
+        let Some(origin) = passwords::site_origin(uri) else { return };
+        if passwords::site_origin(&t.url).as_deref() != Some(origin.as_str()) {
+            return;
+        }
+        self.video_asked = Some(Instant::now());
+        // the cookies the web view would send there, for videos that need the person to be signed in
+        let cookie = t
+            .view
+            .cookies_for_url(wanted.url.as_str())
+            .map(|all| all.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; "))
+            .unwrap_or_default();
+        let p = self.proxy.clone();
+        let tell = move |note| {
+            let _ = p.send_event(UserEvent::Video(note));
+        };
+        if !video::start(tab, wanted, cookie, tell) {
+            self.video_say(tab, "failed");
+        }
+    }
+
+    /// Shows "started" or "failed" on the page itself (the browser's own notes only appear on its own pages).
+    fn video_say(&self, tab: u32, what: &str) {
+        if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+            let _ = t.view.evaluate_script(&format!("window.__rmVideoSay&&window.__rmVideoSay('{what}')"));
+        }
+    }
+
+    fn on_video(&mut self, note: video::Note) {
+        match note {
+            video::Note::Found(tab, op, name, answer) => {
+                let (dir, ask) = {
+                    let g = self.dl_prefs.lock().unwrap_or_else(|e| e.into_inner());
+                    (g.dir.clone(), g.ask)
+                };
+                let folder = download_folder(&dir);
+                let mut target = video::place(&folder, &name);
+                if ask {
+                    match dialogs::pick_save(&folder, &name) {
+                        Ok(Some(chosen)) => target = chosen,
+                        Ok(None) => {
+                            let _ = answer.send(None);
+                            return;
+                        }
+                        Err(_) => {}
+                    }
+                }
+                let file = target.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
+                let saved_in = target.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+                self.add_download(tab, file, saved_in);
+                // its number, so that it can be paused and cancelled
+                if let Some(d) = self.state.downloads.first_mut() {
+                    d.op = op;
+                }
+                self.push_all_pages();
+                self.refresh_bubble();
+                let _ = answer.send(Some(target));
+                self.video_say(tab, "started");
+            }
+            video::Note::Refused(tab) => self.video_say(tab, "failed"),
+            video::Note::Done(tab, op, path, ok) => {
+                if !ok {
+                    self.video_say(tab, "failed");
+                }
+                let path = path.to_string_lossy().to_string();
+                let _ = self.proxy.send_event(UserEvent::DownloadDone(tab, Some(op), Some(path), ok));
             }
         }
     }
@@ -1625,31 +1742,12 @@ impl Browser {
                 let id = self.new_tab_with(u, false);
                 self.signin_tab = Some(id);
             }
-            UserEvent::Download(from, name, folder) => {
-                self.state.downloads.insert(
-                    0,
-                    DownloadItem {
-                        name,
-                        time: now_human(),
-                        folder,
-                        status: "downloading".into(),
-                        removed: false,
-                        phone_id: 0,
-                        op: 0,
-                        paused: false,
-                    },
-                );
-                self.state.downloads.truncate(500);
-                self.state.save();
-                self.push_all_pages();
-                // a link that turns out to be a file leaves the page where it was: nothing is loading any more
-                self.set_loading(from, false);
-                self.tab_download_started(from);
-                self.dl_seq += 1;
-                self.dl_unseen = false;
-                self.push_chrome();
-                self.refresh_bubble();
+            UserEvent::Download(from, name, folder) => self.add_download(from, name, folder),
+            UserEvent::WebVideo(tab, uri, body) => {
+                self.touch();
+                self.on_web_video(tab, &uri, &body);
             }
+            UserEvent::Video(note) => self.on_video(note),
             UserEvent::DownloadControl(op, path) => {
                 let p = std::path::Path::new(&path);
                 if let (Some(dir), Some(name)) = (p.parent(), p.file_name().and_then(|n| n.to_str())) {

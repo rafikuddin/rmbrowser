@@ -7,6 +7,7 @@
 use crate::rules::{self, Tabs};
 use crate::state::{self, Bookmark, State, SHORTCUTS};
 use crate::translate;
+use crate::videolink;
 use serde_json::Value;
 
 /// What the app needs from the web view.
@@ -96,6 +97,8 @@ pub struct App<H: Host> {
     /// After a load was asked for, until the web view says it started: the page that was shown before may still report
     /// that it finished, which must not be taken for the new page.
     awaiting: bool,
+    /// When a video download was last asked for.
+    video_asked: Option<std::time::Instant>,
     /// "Listen to this page" asked the phone's voice to say something.
     speaking: bool,
     /// The address the web view shows (or was asked to show).
@@ -174,6 +177,7 @@ impl<H: Host> App<H> {
             panel_open: false,
             loading: true,
             awaiting: false,
+            video_asked: None,
             speaking: false,
             shown: first.clone(),
             old_url: String::new(),
@@ -216,6 +220,13 @@ impl<H: Host> App<H> {
         if let Some(rest) = body.strip_prefix(translate::STATUS_PREFIX) {
             if web(from) {
                 self.on_tr_status(rest);
+            }
+            return;
+        }
+        // the Download button on a video (ui/video.js)
+        if let Some(rest) = body.strip_prefix(videolink::PREFIX) {
+            if web(from) && body.len() < videolink::MAX_MESSAGE {
+                self.on_web_video(rest);
             }
             return;
         }
@@ -293,6 +304,33 @@ impl<H: Host> App<H> {
         )
     }
 
+    /// What the script of the Download button reads (`window.__RM_VID`).
+    pub fn video_cfg(&self) -> String {
+        format!("{{\"ui\":{},\"phone\":true}}", rules::json_string(&self.state.settings.ui_language))
+    }
+
+    /// The Download button on a video. The phone's download manager fetches it, under a video file name. The message
+    /// can come from any script of the page, so nothing in it is trusted (see videolink.rs).
+    fn on_web_video(&mut self, json: &str) {
+        // one a second is enough: a page could ask over and over
+        if self.video_asked.is_some_and(|t| t.elapsed().as_millis() < 1000) {
+            return;
+        }
+        let Some(w) = videolink::parse(json) else { return };
+        self.video_asked = Some(std::time::Instant::now());
+        let name = videolink::file_name(&w.url, None);
+        let ask = serde_json::json!({
+            "do": "videoDownload",
+            "url": w.url.as_str(),
+            "name": name,
+            "mime": videolink::mime_of(&name),
+            "ua": w.ua,
+            "referer": w.referer.unwrap_or_default(),
+        });
+        self.host.android(&ask.to_string());
+        self.host.eval("window.__rmVideoSay&&window.__rmVideoSay('started')");
+    }
+
     /// Tells the blocker in the web view itself how the switches are set (see adblock.rs).
     fn sync_blocker(&self) {
         let s = &self.state.settings;
@@ -307,6 +345,8 @@ impl<H: Host> App<H> {
     /// Sends the switches to the web page that is shown (the pages of the browser itself have no add-ons).
     fn push_addons(&self) {
         self.sync_blocker();
+        // the language of the Download button on videos, as it is now
+        self.host.eval(&format!("window.__rmVideo&&(window.__RM_VID={})", self.video_cfg()));
         self.host.eval(&format!("window.__rmCfg&&window.__rmCfg({})", self.addon_cfg()));
     }
 
@@ -1250,6 +1290,21 @@ pub(super) mod tests {
         assert!(log.asks.borrow().iter().any(|a| a.contains("\"do\":\"voice\"")));
         app.on_android("{\"ev\":\"heard\",\"text\":\"tide tables\"}");
         assert!(log.loads.borrow().last().unwrap().contains("tide"));
+    }
+
+    #[test]
+    fn a_video_on_a_web_page_can_be_downloaded() {
+        let (mut app, log) = app();
+        let ask = r#"rmvid:{"u":"https://cdn.test/a%20b.webm?k=1","ua":"UA","r":"https://site.test/watch"}"#;
+        app.say("https://site.test/watch", r#"rmvid:{"u":"file:///sdcard/x"}"#);
+        app.say("https://site.test/watch", ask);
+        app.say("https://site.test/watch", ask); // straight again: ignored
+        let asks: Vec<String> = log.asks.borrow().iter().filter(|a| a.contains("videoDownload")).cloned().collect();
+        assert_eq!(asks.len(), 1, "{asks:?}");
+        let v: Value = serde_json::from_str(&asks[0]).unwrap();
+        assert_eq!(v["name"], "a b.webm");
+        assert_eq!(v["mime"], "video/webm");
+        assert_eq!(v["referer"], "https://site.test/");
     }
 
     #[test]

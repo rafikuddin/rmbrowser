@@ -38,6 +38,7 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 - 🛡️ **Stronger ad blocker on Android** — stops requests to about 86,000 ad and tracker domains before they are sent
 - 📥 **Downloads menu on computers** — ⋮ on a file: open it, open its folder, **rename** or delete it
 - ⏯️ **Pause, resume or cancel** a running download (Windows)
+- 🎬 **Download button on videos** — saves videos that are a single file. Streamed or copy-protected videos (such as YouTube and Netflix) cannot be saved
 - 🧹 **No more blank tabs** — a tab a site opens only to download a file closes by itself (computers)
 - 🗣️ **9 languages** for the browser's menus and main screens
 
@@ -46,7 +47,7 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 ## Features
 
 - 🗂️ **Tabs** — private tabs, bookmarks and history; tab groups on Android
-- 📥 **Downloads** — search and sort by file type, open a file; on computers also rename or delete it; pause and resume on Windows
+- 📥 **Downloads** — search and sort by file type, open a file; on computers also rename or delete it; pause and resume on Windows; a Download button on videos that are a single file
 - 🔎 **Address bar** — suggestions from your own sites and your search engine (Google, Bing, DuckDuckGo, Ecosia)
 - 🛡️ **Built-in blockers** — ads, trackers, pop-ups and cookie banners, plus dark pages. Android blocks the most; no blocker catches every ad
 - 🔑 **Passwords and autofill** — kept encrypted on your device
