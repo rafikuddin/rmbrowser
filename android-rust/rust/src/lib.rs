@@ -13,6 +13,8 @@
 
 #![allow(dead_code)]
 
+// what the ad blocker stops (the computers use it too)
+#[path = "../../../src/adblock.rs"]
 mod adblock;
 mod logic;
 mod rules;

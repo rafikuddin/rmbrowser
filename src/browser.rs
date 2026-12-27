@@ -1,8 +1,9 @@
 //! The browser itself: window layout, tabs, and the bridge between web views and Rust.
 
 use crate::{
+    adblock,
     cloud::{self, Payload},
-    defaultbrowser, dialogs, dlctl, files, launch,
+    defaultbrowser, dialogs, dlctl, files, launch, netblock,
     oauth::{self, Provider},
     passwords, permissions, secrets, sites,
     state::{now_human, now_iso, DownloadItem, Settings, State},
@@ -534,6 +535,8 @@ pub struct Browser {
     addons_gen: u32,
     /// When a video download was last asked for: one a second is enough.
     video_asked: Option<Instant>,
+    /// While a tab a page asked for is being made: the address of that page.
+    popup_from: Option<String>,
     /// The Site settings, as the tabs' permission callbacks see them (see sync_dl_prefs).
     site_rules: permissions::SharedRules,
     /// Download folder and "ask where to save", as the tabs' download handlers see them (see sync_dl_prefs).
@@ -644,6 +647,7 @@ impl Browser {
             was_max: false,
             addons_gen: 0,
             video_asked: None,
+            popup_from: None,
             dl_prefs: Arc::new(Mutex::new(DlPrefs { dir: String::new(), ask: false })),
             site_rules: Default::default(),
             signin_tab: None,
@@ -979,6 +983,23 @@ impl Browser {
         format!("window.__RM_CFG={};window.__RM_LIST={};\n{}", cfg, list, ADDONS_JS)
     }
 
+    /// The add-on settings changed.
+    fn bump_addons(&mut self) {
+        self.addons_gen += 1;
+        self.sync_blocker();
+    }
+
+    /// Tells the blocker outside the page (adblock.rs) how the switches are set.
+    fn sync_blocker(&self) {
+        let s = &self.state.settings;
+        adblock::set(adblock::Switches {
+            ads: s.block_ads,
+            trackers: s.block_trackers,
+            popups: s.block_popups,
+            off: s.addon_off_sites.iter().map(String::as_str).chain(AUTH_HOSTS).map(str::to_lowercase).collect(),
+        });
+    }
+
     /// The language settings as a script: what navigator.language says (only for a list the person changed), whether
     /// text fields are spell checked, and whether the page looks at its own language to offer a translation.
     fn lang_script(&self) -> String {
@@ -997,12 +1018,17 @@ impl Browser {
         let p_done = self.proxy.clone();
         let (p_ipc, p_title, p_url, p_win, p_dl) =
             (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        self.sync_blocker();
         let dl_prefs = self.dl_prefs.clone();
         let addons = self.addon_script();
         let lang = self.lang_script();
         let video_js = format!("window.__RM_VID={};\n{}", json!({ "ui": self.state.settings.ui_language }), VIDEO_JS);
         let address: permissions::PageAddress = std::sync::Arc::new(std::sync::Mutex::new(url.clone()));
         let shown = address.clone();
+        let shown_nav = address.clone();
+        // has this view shown a page of its own yet?
+        let arrived = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let arrived_load = arrived.clone();
         let builder =
             permissions::before_build(with_lang_args(WebViewBuilder::new()), self.site_rules.clone(), address)
                 .with_bounds(bounds)
@@ -1069,6 +1095,9 @@ impl Browser {
                 .with_on_page_load_handler(move |event: PageLoadEvent, u: String| {
                     *shown.lock().unwrap_or_else(|e| e.into_inner()) = u.clone();
                     let started = matches!(event, PageLoadEvent::Started);
+                    if !started && !u.is_empty() && u != "about:blank" {
+                        arrived_load.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     let _ = p_url.send_event(UserEvent::Loading(id, started && !is_internal(&u)));
                     if started && !u.is_empty() && u != "about:blank" {
                         let _ = p_url.send_event(UserEvent::Shown(id));
@@ -1119,18 +1148,26 @@ impl Browser {
             let path = p.map(|p| p.to_string_lossy().to_string());
             let _ = p_done.send_event(UserEvent::DownloadDone(id, None, path, ok));
         });
-        // Windows says "started" only once the answer arrives; this says it as soon as the address is asked for.
-        #[cfg(windows)]
-        let builder = {
-            let p_nav = self.proxy.clone();
-            builder.with_navigation_handler(move |u: String| {
-                let _ = p_nav.send_event(UserEvent::Loading(id, !is_internal(&u)));
-                true
-            })
-        };
+        // Where the tab goes. A tab a page opened is judged by the page that opened it until it has shown its own.
+        // Windows also says "started" only once the answer arrives; this says it as soon as the address is asked for.
+        let (p_nav, here, opener) = (self.proxy.clone(), shown_nav, self.popup_from.clone());
+        let builder = builder.with_navigation_handler(move |u: String| {
+            let from = match &opener {
+                Some(o) if !arrived.load(std::sync::atomic::Ordering::Relaxed) => o.clone(),
+                _ => here.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            };
+            if adblock::blocked_jump(&u, &from) {
+                let _ = p_nav.send_event(UserEvent::PopupBlocked(id));
+                return false;
+            }
+            #[cfg(windows)]
+            let _ = p_nav.send_event(UserEvent::Loading(id, !is_internal(&u)));
+            true
+        });
         let view = attach(builder, &self.window, &self.surface);
         permissions::after_build(&view, self.site_rules.clone(), private, self.proxy.clone());
         dlctl::watch(&view, id, self.proxy.clone());
+        netblock::watch(&view);
         if (zoom - 1.0).abs() > 0.001 {
             let _ = view.zoom(zoom);
         }
@@ -1208,7 +1245,7 @@ impl Browser {
                 list.truncate(200);
             }
         }
-        self.addons_gen += 1;
+        self.bump_addons();
         self.state.save();
         let id = self.active;
         self.rebuild_tab(id, None);
@@ -1714,10 +1751,24 @@ impl Browser {
                 }
                 self.push_chrome();
             }
+            UserEvent::PopupBlocked(id) => {
+                self.set_loading(id, false);
+                // a tab that was opened only for the ad goes again
+                if self.tabs.iter().any(|t| t.id == id && !t.shown && t.opener.is_some()) {
+                    self.park_tab(id);
+                }
+            }
             UserEvent::OpenTab(from, u) => {
+                let page = self.tabs.iter().find(|t| t.id == from).map(|t| t.url.clone()).unwrap_or_default();
+                // an ad asking for a tab of its own gets none
+                if adblock::blocked_popup(&u, &page) {
+                    return;
+                }
+                self.popup_from = Some(page);
                 // a page in a private tab opens private tabs
                 let private = self.tabs.iter().any(|t| t.id == from && t.private);
                 let id = self.new_tab_with(u, private);
+                self.popup_from = None;
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                     t.opener = Some(from);
                 }
@@ -2272,7 +2323,7 @@ impl Browser {
                     "dark_pages" => st.dark_pages = on,
                     _ => return,
                 }
-                self.addons_gen += 1;
+                self.bump_addons();
                 self.addons_dirty = true;
                 self.state.save();
                 self.push_all_pages();
@@ -2516,7 +2567,7 @@ impl Browser {
             self.state.settings = s;
             self.state.settings.download_dir = local.download_dir;
             self.state.settings.migrate();
-            self.addons_gen += 1;
+            self.bump_addons();
             self.apply_page_zoom();
             self.apply_frame();
         }
@@ -3600,7 +3651,7 @@ impl Browser {
                         | "spell_check"
                         | "use_translate"
                 ) {
-                    self.addons_gen += 1;
+                    self.bump_addons();
                 }
                 if key == "system_titlebar" {
                     self.apply_frame();
@@ -3641,7 +3692,7 @@ impl Browser {
                     }
                     _ => st.translate_target = translate::clean_code(&code).unwrap_or_default(),
                 }
-                self.addons_gen += 1;
+                self.bump_addons();
                 self.state.save();
                 self.push_all_pages();
             }
@@ -3671,7 +3722,7 @@ impl Browser {
                             list.push(h);
                         }
                         list.truncate(200);
-                        self.addons_gen += 1;
+                        self.bump_addons();
                         self.state.save();
                         self.push_all_pages();
                     }

@@ -348,6 +348,8 @@ src/browser.rs   tabs, layout, menu, IPC between the pages and Rust
 src/state.rs     saved data (JSON)
 src/oauth.rs     sign-in (PKCE, loopback), token refresh
 src/launch.rs    a web link given on the command line, and starting again after a quit (standard library only)
+src/adblock.rs   what the ad blocker stops (computers and Android)
+src/netblock.rs  stops those requests in WebView2 (Windows)
 src/dlctl.rs     Pause, Resume and Cancel of running downloads (Windows)
 src/video.rs     fetches the video the Download button asked for (computers)
 src/videolink.rs what that button may ask for and what the file is called (also used by Android)
@@ -679,6 +681,12 @@ entries. Nothing is blocked by a whole-site rule such as `google.com` or `youtub
 - Skipping YouTube ads is best effort. YouTube changes its page often, so it may stop working until the script is updated.
 - Dark pages is a colour trick (invert, then flip the hues back, with pictures and video turned the right way again).
   It is fine for text pages and looks odd on some sites. Turn it off for those with Pause, or switch the add-on off.
+
+**Ads on computers.** `src/adblock.rs` decides for both. New tabs a page asks for are refused when they lead to an ad
+network or an ad's landing page; a tab is not taken to a pop-up network's serving address (an address that is only the
+site's name, as typed by a person, still opens). On Windows `src/netblock.rs` also stops ad and tracker requests,
+frames included. Linux and macOS have no request blocking. Run on Linux for pop-ups; the Windows module was only
+type-checked, never run.
 
 ## Logo and icons
 

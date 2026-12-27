@@ -4,6 +4,7 @@
 
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
+mod adblock;
 mod browser;
 mod cloud;
 mod defaultbrowser;
@@ -11,6 +12,7 @@ mod dialogs;
 mod dlctl;
 mod files;
 mod launch;
+mod netblock;
 mod oauth;
 mod passwords;
 mod permissions;
@@ -66,6 +68,8 @@ pub enum UserEvent {
     WebVideo(u32, String, String),
     /// How the download of such a video goes.
     Video(video::Note),
+    /// An ad tried to take this tab somewhere and was stopped.
+    PopupBlocked(u32),
     /// A web page wrote about a login or an address: the tab, the address of the page that sent it and the message.
     WebPw(u32, String, String),
     /// A web page told which language it is in: the tab, the address of the page that sent it and the message.

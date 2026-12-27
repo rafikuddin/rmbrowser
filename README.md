@@ -35,7 +35,7 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 
 ## What's new (December 2026)
 
-- 🛡️ **Stronger ad blocker on Android** — stops requests to about 86,000 ad and tracker domains before they are sent
+- 🛡️ **Stronger ad blocker** — on Android and Windows, stops requests to about 86,000 ad and tracker domains before they are sent; on computers, refuses ad pop-up tabs
 - 📥 **Downloads menu on computers** — ⋮ on a file: open it, open its folder, **rename** or delete it
 - ⏯️ **Pause, resume or cancel** a running download (Windows)
 - 🎬 **Download button on videos** — saves videos that are a single file. Streamed or copy-protected videos (such as YouTube and Netflix) cannot be saved
