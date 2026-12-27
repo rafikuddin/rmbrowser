@@ -1,0 +1,363 @@
+// The browser's own words in other languages: the toolbar, menus and main screens. Web pages are never touched: this only
+// runs on the browser's pages and inside its own toolbar. An English text that is not listed stays English.
+// One function expression, so that it can be put into a page or into the toolbar script.
+function rmI18n() {
+  'use strict';
+  const CODES = ['bn', 'hi', 'ar', 'es', 'fr', 'pt', 'ru', 'zh'];
+  // English|বাংলা|हिन्दी|العربية|Español|Français|Português|Русский|中文   ({} is any part, {#} is a number)
+  const DATA = `
+New tab|নতুন ট্যাব|नया टैब|علامة تبويب جديدة|Nueva pestaña|Nouvel onglet|Nova guia|Новая вкладка|新标签页
+New Incognito tab|নতুন ইনকগনিটো ট্যাব|नया गुप्त टैब|علامة تبويب جديدة للتصفح المتخفي|Nueva pestaña de incógnito|Nouvel onglet de navigation privée|Nova guia anônima|Новая вкладка инкогнито|新的无痕标签页
+New private tab|নতুন প্রাইভেট ট্যাব|नया निजी टैब|علامة تبويب خاصة جديدة|Nueva pestaña privada|Nouvel onglet privé|Nova guia privada|Новая приватная вкладка|新的隐私标签页
+Home|হোম|होम|الصفحة الرئيسية|Inicio|Accueil|Início|Главная|主页
+Back|পেছনে|पीछे|رجوع|Atrás|Retour|Voltar|Назад|后退
+Forward|সামনে|आगे|تقدم|Adelante|Suivant|Avançar|Вперёд|前进
+Reload|রিলোড|फिर से लोड करें|إعادة التحميل|Volver a cargar|Actualiser|Recarregar|Обновить|重新加载
+Stop|থামান|रोकें|إيقاف|Detener|Arrêter|Parar|Остановить|停止
+Stop loading|লোড করা থামান|लोड करना रोकें|إيقاف التحميل|Detener la carga|Arrêter le chargement|Parar de carregar|Остановить загрузку|停止加载
+Menu|মেনু|मेन्यू|القائمة|Menú|Menu|Menu|Меню|菜单
+Tabs|ট্যাব|टैब|علامات التبويب|Pestañas|Onglets|Guias|Вкладки|标签页
+Close|বন্ধ করুন|बंद करें|إغلاق|Cerrar|Fermer|Fechar|Закрыть|关闭
+Close tab|ট্যাব বন্ধ করুন|टैब बंद करें|إغلاق علامة التبويب|Cerrar pestaña|Fermer l’onglet|Fechar guia|Закрыть вкладку|关闭标签页
+Close all tabs|সব ট্যাব বন্ধ করুন|सभी टैब बंद करें|إغلاق كل علامات التبويب|Cerrar todas las pestañas|Fermer tous les onglets|Fechar todas as guias|Закрыть все вкладки|关闭所有标签页
+Clear|মুছুন|साफ़ करें|مسح|Borrar|Effacer|Limpar|Очистить|清除
+Cancel|বাতিল|रद्द करें|إلغاء|Cancelar|Annuler|Cancelar|Отмена|取消
+Done|হয়ে গেছে|हो गया|تم|Listo|OK|Concluído|Готово|完成
+Save|সেভ করুন|सेव करें|حفظ|Guardar|Enregistrer|Salvar|Сохранить|保存
+Update|আপডেট|अपडेट करें|تحديث|Actualizar|Mettre à jour|Atualizar|Обновить|更新
+Delete|ডিলিট|मिटाएँ|حذف|Eliminar|Supprimer|Excluir|Удалить|删除
+Remove|সরান|हटाएँ|إزالة|Quitar|Retirer|Remover|Убрать|移除
+Add|যোগ করুন|जोड़ें|إضافة|Añadir|Ajouter|Adicionar|Добавить|添加
+Open|খুলুন|खोलें|فتح|Abrir|Ouvrir|Abrir|Открыть|打开
+Search|খুঁজুন|खोजें|بحث|Buscar|Rechercher|Pesquisar|Поиск|搜索
+Settings|সেটিংস|सेटिंग|الإعدادات|Configuración|Paramètres|Configurações|Настройки|设置
+History|ইতিহাস|इतिहास|السجل|Historial|Historique|Histórico|История|历史记录
+Bookmarks|বুকমার্ক|बुकमार्क|الإشارات المرجعية|Marcadores|Favoris|Favoritos|Закладки|书签
+Downloads|ডাউনলোড|डाउनलोड|التنزيلات|Descargas|Téléchargements|Downloads|Загрузки|下载内容
+Passwords|পাসওয়ার্ড|पासवर्ड|كلمات المرور|Contraseñas|Mots de passe|Senhas|Пароли|密码
+Addresses|ঠিকানা|पते|العناوين|Direcciones|Adresses|Endereços|Адреса|地址
+Extensions|এক্সটেনশন|एक्सटेंशन|الإضافات|Extensiones|Extensions|Extensões|Расширения|扩展程序
+Help and About|সাহায্য ও পরিচিতি|सहायता और परिचय|المساعدة وحول التطبيق|Ayuda e información|Aide et à propos|Ajuda e sobre|Справка и сведения|帮助与关于
+Make RM Browser default|RM Browser-কে ডিফল্ট করুন|RM Browser को डिफ़ॉल्ट बनाएँ|اجعل RM Browser المتصفح الافتراضي|Usar RM Browser por defecto|Définir RM Browser par défaut|Tornar o RM Browser padrão|Сделать RM Browser по умолчанию|将 RM Browser 设为默认
+Delete browsing data|ব্রাউজিং ডেটা মুছুন|ब्राउज़िंग डेटा मिटाएँ|حذف بيانات التصفح|Borrar datos de navegación|Effacer les données de navigation|Excluir dados de navegação|Удалить данные браузера|删除浏览数据
+Add bookmark|বুকমার্ক যোগ করুন|बुकमार्क जोड़ें|إضافة إشارة مرجعية|Añadir marcador|Ajouter aux favoris|Adicionar favorito|Добавить закладку|添加书签
+Add to bookmarks|বুকমার্কে যোগ করুন|बुकमार्क में जोड़ें|إضافة إلى الإشارات المرجعية|Añadir a marcadores|Ajouter aux favoris|Adicionar aos favoritos|Добавить в закладки|添加到书签
+Remove bookmark|বুকমার্ক সরান|बुकमार्क हटाएँ|إزالة الإشارة المرجعية|Quitar marcador|Retirer le favori|Remover favorito|Удалить закладку|移除书签
+Share…|শেয়ার…|शेयर करें…|مشاركة…|Compartir…|Partager…|Compartilhar…|Поделиться…|分享…
+Share this page|এই পেজ শেয়ার করুন|यह पेज शेयर करें|مشاركة هذه الصفحة|Compartir esta página|Partager cette page|Compartilhar esta página|Поделиться страницей|分享此页面
+Find in page|পেজে খুঁজুন|पेज में ढूँढें|البحث في الصفحة|Buscar en la página|Rechercher dans la page|Localizar na página|Найти на странице|在页面中查找
+Close find in page|খোঁজা বন্ধ করুন|खोज बंद करें|إغلاق البحث في الصفحة|Cerrar búsqueda en la página|Fermer la recherche|Fechar busca na página|Закрыть поиск по странице|关闭页内查找
+Previous match|আগের মিল|पिछला नतीजा|المطابقة السابقة|Coincidencia anterior|Résultat précédent|Resultado anterior|Предыдущее совпадение|上一个匹配项
+Next match|পরের মিল|अगला नतीजा|المطابقة التالية|Coincidencia siguiente|Résultat suivant|Próximo resultado|Следующее совпадение|下一个匹配项
+Translate|অনুবাদ|अनुवाद करें|ترجمة|Traducir|Traduire|Traduzir|Перевести|翻译
+Translate…|অনুবাদ করুন…|अनुवाद करें…|ترجمة…|Traducir…|Traduire…|Traduzir…|Перевести…|翻译…
+Listen to this page|এই পেজটি শুনুন|यह पेज सुनें|الاستماع إلى هذه الصفحة|Escuchar esta página|Écouter cette page|Ouvir esta página|Прослушать страницу|朗读此页面
+Stop listening|শোনা বন্ধ করুন|सुनना बंद करें|إيقاف الاستماع|Dejar de escuchar|Arrêter l’écoute|Parar de ouvir|Остановить прослушивание|停止朗读
+Listening to this page|পেজটি পড়ে শোনানো হচ্ছে|पेज सुनाया जा रहा है|جارٍ قراءة الصفحة|Escuchando esta página|Lecture de la page|Ouvindo esta página|Идёт чтение страницы|正在朗读此页面
+Pause|বিরতি|रोकें|إيقاف مؤقت|Pausar|Pause|Pausar|Пауза|暂停
+Resume|আবার শুরু|फिर शुरू करें|استئناف|Reanudar|Reprendre|Retomar|Продолжить|继续
+Paused|বিরতিতে আছে|रुका हुआ|متوقف مؤقتًا|En pausa|En pause|Pausado|На паузе|已暂停
+Show Reading mode|রিডিং মোড দেখান|रीडिंग मोड दिखाएँ|عرض وضع القراءة|Mostrar modo de lectura|Afficher le mode Lecture|Mostrar modo de leitura|Режим чтения|显示阅读模式
+Exit Reading mode|রিডিং মোড বন্ধ করুন|रीडिंग मोड से बाहर निकलें|الخروج من وضع القراءة|Salir del modo de lectura|Quitter le mode Lecture|Sair do modo de leitura|Выйти из режима чтения|退出阅读模式
+Desktop site|ডেস্কটপ সাইট|डेस्कटॉप साइट|إصدار سطح المكتب|Versión para ordenador|Version ordinateur|Versão para computador|Версия для ПК|桌面版网站
+Add to Home screen|হোম স্ক্রিনে যোগ করুন|होम स्क्रीन पर जोड़ें|إضافة إلى الشاشة الرئيسية|Añadir a la pantalla de inicio|Ajouter à l’écran d’accueil|Adicionar à tela inicial|Добавить на главный экран|添加到主屏幕
+Voice search|ভয়েস সার্চ|आवाज़ से खोजें|البحث الصوتي|Búsqueda por voz|Recherche vocale|Pesquisa por voz|Голосовой поиск|语音搜索
+Search or type web address|খুঁজুন বা ওয়েব ঠিকানা লিখুন|खोजें या वेब पता लिखें|ابحث أو اكتب عنوان ويب|Busca o escribe una dirección web|Rechercher ou saisir une adresse|Pesquise ou digite um endereço|Поиск или ввод адреса|搜索或输入网址
+Type a web address or something to search for.|ওয়েব ঠিকানা বা যা খুঁজতে চান তা লিখুন।|कोई वेब पता या खोजने के लिए कुछ लिखें।|اكتب عنوان ويب أو شيئًا للبحث عنه.|Escribe una dirección web o algo que buscar.|Saisissez une adresse ou une recherche.|Digite um endereço ou algo para pesquisar.|Введите адрес или поисковый запрос.|输入网址或要搜索的内容。
+Address bar|অ্যাড্রেস বার|पता बार|شريط العناوين|Barra de direcciones|Barre d’adresse|Barra de endereço|Адресная строка|地址栏
+Close the address bar|অ্যাড্রেস বার বন্ধ করুন|पता बार बंद करें|إغلاق شريط العناوين|Cerrar la barra de direcciones|Fermer la barre d’adresse|Fechar a barra de endereço|Закрыть адресную строку|关闭地址栏
+New group|নতুন গ্রুপ|नया ग्रुप|مجموعة جديدة|Nuevo grupo|Nouveau groupe|Novo grupo|Новая группа|新建分组
+New tab group|নতুন ট্যাব গ্রুপ|नया टैब ग्रुप|مجموعة علامات تبويب جديدة|Nuevo grupo de pestañas|Nouveau groupe d’onglets|Novo grupo de guias|Новая группа вкладок|新建标签页分组
+Edit group|গ্রুপ সম্পাদনা|ग्रुप में बदलाव करें|تعديل المجموعة|Editar grupo|Modifier le groupe|Editar grupo|Изменить группу|编辑分组
+Add tab to group|ট্যাব গ্রুপে যোগ করুন|टैब को ग्रुप में जोड़ें|إضافة علامة التبويب إلى مجموعة|Añadir pestaña a un grupo|Ajouter l’onglet à un groupe|Adicionar guia ao grupo|Добавить вкладку в группу|将标签页添加到分组
+Add tab to new group|নতুন গ্রুপে ট্যাব যোগ করুন|टैब को नए ग्रुप में जोड़ें|إضافة إلى مجموعة جديدة|Añadir a un grupo nuevo|Ajouter à un nouveau groupe|Adicionar a um novo grupo|Добавить в новую группу|添加到新分组
+Remove tab from group|গ্রুপ থেকে ট্যাব সরান|ग्रुप से टैब हटाएँ|إزالة من المجموعة|Quitar del grupo|Retirer du groupe|Remover do grupo|Убрать из группы|从分组中移除
+Ungroup|গ্রুপ ভাঙুন|ग्रुप हटाएँ|فك التجميع|Desagrupar|Dissocier|Desagrupar|Разгруппировать|取消分组
+Group name|গ্রুপের নাম|ग्रुप का नाम|اسم المجموعة|Nombre del grupo|Nom du groupe|Nome do grupo|Название группы|分组名称
+Name|নাম|नाम|الاسم|Nombre|Nom|Nome|Название|名称
+Colour|রং|रंग|اللون|Color|Couleur|Cor|Цвет|颜色
+Group without a name|নামহীন গ্রুপ|बिना नाम का ग्रुप|مجموعة بلا اسم|Grupo sin nombre|Groupe sans nom|Grupo sem nome|Группа без названия|未命名分组
+1 tab|১টি ট্যাব|1 टैब|علامة تبويب واحدة|1 pestaña|1 onglet|1 guia|1 вкладка|1 个标签页
+{#} tabs|{#}টি ট্যাব|{#} टैब|علامات التبويب: {#}|{#} pestañas|{#} onglets|{#} guias|Вкладок: {#}|{#} 个标签页
+Incognito tabs ({})|ইনকগনিটো ট্যাব ({})|गुप्त टैब ({})|علامات التصفح المتخفي ({})|Pestañas de incógnito ({})|Onglets privés ({})|Guias anônimas ({})|Вкладки инкогнито ({})|无痕标签页（{}）
+Translate this page to|এই পেজ অনুবাদ করুন|इस पेज का अनुवाद करें|ترجمة هذه الصفحة إلى|Traducir esta página a|Traduire cette page en|Traduzir esta página para|Перевести страницу на|将此页面翻译为
+Show original|মূল লেখা দেখান|मूल पेज दिखाएँ|عرض النص الأصلي|Mostrar original|Afficher l’original|Mostrar original|Показать оригинал|显示原文
+One moment…|একটু অপেক্ষা করুন…|एक पल…|لحظة واحدة…|Un momento…|Un instant…|Um momento…|Подождите…|请稍候…
+Your languages|আপনার ভাষা|आपकी भाषाएँ|لغاتك|Tus idiomas|Vos langues|Seus idiomas|Ваши языки|您的语言
+All languages|সব ভাষা|सभी भाषाएँ|كل اللغات|Todos los idiomas|Toutes les langues|Todos os idiomas|Все языки|所有语言
+No matches|কিছু পাওয়া যায়নি|कोई मिलान नहीं|لا توجد نتائج|Sin resultados|Aucun résultat|Nenhum resultado|Ничего не найдено|无匹配结果
+The text of the page is sent to Google to be translated. The page stays at its own address.|অনুবাদের জন্য পেজের লেখা Google-এ পাঠানো হয়। পেজটি নিজের ঠিকানাতেই থাকে।|अनुवाद के लिए पेज का टेक्स्ट Google को भेजा जाता है। पेज अपने पते पर ही रहता है।|يُرسَل نص الصفحة إلى Google لترجمته. وتبقى الصفحة على عنوانها.|El texto de la página se envía a Google para traducirlo. La página sigue en su dirección.|Le texte de la page est envoyé à Google pour traduction. La page garde son adresse.|O texto da página é enviado ao Google para tradução. A página continua no mesmo endereço.|Текст страницы отправляется в Google для перевода. Адрес страницы не меняется.|页面文字会发送给 Google 进行翻译，页面网址保持不变。
+There is nothing on this page to read aloud.|এই পেজে পড়ে শোনানোর কিছু নেই।|इस पेज पर पढ़कर सुनाने के लिए कुछ नहीं है।|لا يوجد في هذه الصفحة ما يُقرأ.|No hay nada que leer en voz alta en esta página.|Il n’y a rien à lire sur cette page.|Não há nada para ler em voz alta nesta página.|На странице нечего читать вслух.|此页面没有可朗读的内容。
+There is no article on this page to show in Reading mode.|রিডিং মোডে দেখানোর মতো কোনো লেখা এই পেজে নেই।|रीडिंग मोड में दिखाने के लिए इस पेज पर कोई लेख नहीं है।|لا توجد مقالة لعرضها في وضع القراءة.|No hay ningún artículo para el modo de lectura.|Aucun article à afficher en mode Lecture.|Não há artigo para mostrar no modo de leitura.|Нет статьи для режима чтения.|此页面没有可在阅读模式中显示的文章。
+Light|লাইট|हल्का|فاتح|Claro|Clair|Claro|Светлая|浅色
+Dark|ডার্ক|गहरा|داكن|Oscuro|Sombre|Escuro|Тёмная|深色
+System|সিস্টেম|सिस्टम|النظام|Sistema|Système|Sistema|Системная|跟随系统
+Theme|থিম|थीम|المظهر|Tema|Thème|Tema|Тема|主题
+Appearance|চেহারা|दिखावट|المظهر|Apariencia|Apparence|Aparência|Внешний вид|外观
+Toolbar|টুলবার|टूलबार|شريط الأدوات|Barra de herramientas|Barre d’outils|Barra de ferramentas|Панель инструментов|工具栏
+Toolbar shortcut|টুলবার শর্টকাট|टूलबार शॉर्टकट|اختصار شريط الأدوات|Atajo de la barra|Raccourci de la barre d’outils|Atalho da barra|Кнопка на панели|工具栏快捷按钮
+Search engine|সার্চ ইঞ্জিন|खोज इंजन|محرك البحث|Buscador|Moteur de recherche|Mecanismo de pesquisa|Поисковая система|搜索引擎
+Default browser|ডিফল্ট ব্রাউজার|डिफ़ॉल्ट ब्राउज़र|المتصفح الافتراضي|Navegador predeterminado|Navigateur par défaut|Navegador padrão|Браузер по умолчанию|默认浏览器
+Autofill and passwords|অটোফিল ও পাসওয়ার্ড|ऑटोफ़िल और पासवर्ड|الملء التلقائي وكلمات المرور|Autocompletar y contraseñas|Saisie automatique et mots de passe|Preenchimento automático e senhas|Автозаполнение и пароли|自动填充和密码
+Privacy|গোপনীয়তা|निजता|الخصوصية|Privacidad|Confidentialité|Privacidade|Конфиденциальность|隐私
+Privacy and security|গোপনীয়তা ও নিরাপত্তা|निजता और सुरक्षा|الخصوصية والأمان|Privacidad y seguridad|Confidentialité et sécurité|Privacidade e segurança|Конфиденциальность и безопасность|隐私和安全
+Site settings|সাইট সেটিংস|साइट सेटिंग|إعدادات المواقع|Configuración de sitios|Paramètres des sites|Configurações do site|Настройки сайтов|网站设置
+Notifications|নোটিফিকেশন|सूचनाएँ|الإشعارات|Notificaciones|Notifications|Notificações|Уведомления|通知
+Languages|ভাষা|भाषाएँ|اللغات|Idiomas|Langues|Idiomas|Языки|语言
+Backup and Sync|ব্যাকআপ ও সিঙ্ক|बैकअप और सिंक|النسخ الاحتياطي والمزامنة|Copia de seguridad y sincronización|Sauvegarde et synchronisation|Backup e sincronização|Резервное копирование|备份和同步
+Legal information|আইনি তথ্য|कानूनी जानकारी|المعلومات القانونية|Información legal|Informations légales|Informações legais|Правовая информация|法律信息
+About RM Browser|RM Browser সম্পর্কে|RM Browser के बारे में|حول RM Browser|Acerca de RM Browser|À propos de RM Browser|Sobre o RM Browser|О браузере RM Browser|关于 RM Browser
+Advanced|উন্নত|ऐडवांस|متقدم|Avanzado|Paramètres avancés|Avançado|Дополнительно|高级
+Basics|সাধারণ|बुनियादी|الأساسيات|Básico|Général|Básico|Основные|基本
+Search settings|সেটিংসে খুঁজুন|सेटिंग में खोजें|البحث في الإعدادات|Buscar en configuración|Rechercher dans les paramètres|Pesquisar configurações|Поиск настроек|搜索设置
+Back to Settings|সেটিংসে ফিরুন|सेटिंग पर वापस जाएँ|العودة إلى الإعدادات|Volver a configuración|Retour aux paramètres|Voltar às configurações|Назад к настройкам|返回设置
+Browser language|ব্রাউজারের ভাষা|ब्राउज़र की भाषा|لغة المتصفح|Idioma del navegador|Langue du navigateur|Idioma do navegador|Язык браузера|浏览器语言
+Display RM Browser in|RM Browser যে ভাষায় দেখাবে|RM Browser इस भाषा में दिखाएँ|عرض RM Browser باللغة|Mostrar RM Browser en|Afficher RM Browser en|Exibir o RM Browser em|Язык интерфейса RM Browser|RM Browser 的显示语言
+Automatic (device language)|স্বয়ংক্রিয় (ডিভাইসের ভাষা)|अपने-आप (डिवाइस की भाषा)|تلقائي (لغة الجهاز)|Automático (idioma del dispositivo)|Automatique (langue de l’appareil)|Automático (idioma do aparelho)|Автоматически (язык устройства)|自动（设备语言）
+Menus and main screens. Some detailed text stays in English.|মেনু ও প্রধান স্ক্রিনগুলো অনুবাদ হয়। কিছু বিস্তারিত লেখা ইংরেজিতেই থাকে।|मेन्यू और मुख्य स्क्रीन। कुछ विस्तृत टेक्स्ट अंग्रेज़ी में रहता है।|القوائم والشاشات الرئيسية. تبقى بعض النصوص التفصيلية بالإنجليزية.|Menús y pantallas principales. Algunos textos detallados siguen en inglés.|Menus et écrans principaux. Certains textes détaillés restent en anglais.|Menus e telas principais. Alguns textos detalhados continuam em inglês.|Меню и основные экраны. Часть подробных текстов остаётся на английском.|菜单和主要页面。部分详细说明仍为英文。
+Preferred languages|পছন্দের ভাষা|पसंदीदा भाषाएँ|اللغات المفضلة|Idiomas preferidos|Langues préférées|Idiomas preferidos|Предпочитаемые языки|首选语言
+Websites in your languages|আপনার ভাষায় ওয়েবসাইট|आपकी भाषाओं में वेबसाइटें|المواقع بلغاتك|Sitios web en tus idiomas|Sites web dans vos langues|Sites nos seus idiomas|Сайты на ваших языках|以您的语言显示网站
+Add languages|ভাষা যোগ করুন|भाषाएँ जोड़ें|إضافة لغات|Añadir idiomas|Ajouter des langues|Adicionar idiomas|Добавить языки|添加语言
+Search languages|ভাষা খুঁজুন|भाषाएँ खोजें|البحث عن لغات|Buscar idiomas|Rechercher des langues|Pesquisar idiomas|Поиск языков|搜索语言
+Spell check|বানান পরীক্ষা|वर्तनी की जाँच|التدقيق الإملائي|Corrector ortográfico|Correcteur orthographique|Verificação ortográfica|Проверка правописания|拼写检查
+Google Translate|Google Translate|Google अनुवाद|ترجمة Google|Traductor de Google|Google Traduction|Google Tradutor|Google Переводчик|Google 翻译
+Use Google Translate|Google Translate ব্যবহার করুন|Google अनुवाद इस्तेमाल करें|استخدام ترجمة Google|Usar el Traductor de Google|Utiliser Google Traduction|Usar o Google Tradutor|Использовать Google Переводчик|使用 Google 翻译
+Translate into this language|এই ভাষায় অনুবাদ করুন|इस भाषा में अनुवाद करें|الترجمة إلى هذه اللغة|Traducir a este idioma|Traduire dans cette langue|Traduzir para este idioma|Переводить на этот язык|翻译成此语言
+Show search suggestions|সার্চ সাজেশন দেখান|खोज के सुझाव दिखाएँ|عرض اقتراحات البحث|Mostrar sugerencias de búsqueda|Afficher les suggestions|Mostrar sugestões de pesquisa|Показывать подсказки поиска|显示搜索建议
+Show home button|হোম বোতাম দেখান|होम बटन दिखाएँ|إظهار زر الصفحة الرئيسية|Mostrar botón de inicio|Afficher le bouton Accueil|Mostrar botão de início|Показывать кнопку «Домой»|显示主页按钮
+Text size|লেখার আকার|टेक्स्ट का साइज़|حجم النص|Tamaño del texto|Taille du texte|Tamanho do texto|Размер текста|文字大小
+Page zoom|পেজ জুম|पेज ज़ूम|تكبير الصفحة|Zoom de página|Zoom des pages|Zoom da página|Масштаб страницы|网页缩放
+Off|বন্ধ|बंद|متوقف|Desactivado|Désactivé|Desativado|Выкл.|关闭
+On|চালু|चालू|مفعّل|Activado|Activé|Ativado|Вкл.|开启
+Security|নিরাপত্তা|सुरक्षा|الأمان|Seguridad|Sécurité|Segurança|Безопасность|安全
+HTTPS only|শুধু HTTPS|सिर्फ़ HTTPS|HTTPS فقط|Solo HTTPS|HTTPS uniquement|Somente HTTPS|Только HTTPS|仅 HTTPS
+Block trackers|ট্র্যাকার ব্লক করুন|ट्रैकर ब्लॉक करें|حظر أدوات التتبع|Bloquear rastreadores|Bloquer les traqueurs|Bloquear rastreadores|Блокировать трекеры|拦截跟踪器
+Browsing data|ব্রাউজিং ডেটা|ब्राउज़िंग डेटा|بيانات التصفح|Datos de navegación|Données de navigation|Dados de navegação|Данные браузера|浏览数据
+Clear browsing history|ব্রাউজিং ইতিহাস মুছুন|ब्राउज़िंग इतिहास मिटाएँ|مسح سجل التصفح|Borrar historial|Effacer l’historique|Limpar histórico|Очистить историю|清除浏览记录
+Search history|ইতিহাসে খুঁজুন|इतिहास में खोजें|البحث في السجل|Buscar en el historial|Rechercher dans l’historique|Pesquisar no histórico|Поиск в истории|搜索历史记录
+Search bookmarks|বুকমার্কে খুঁজুন|बुकमार्क में खोजें|البحث في الإشارات|Buscar en marcadores|Rechercher dans les favoris|Pesquisar favoritos|Поиск в закладках|搜索书签
+No history yet|এখনো কোনো ইতিহাস নেই|अभी कोई इतिहास नहीं|لا يوجد سجل بعد|Aún no hay historial|Aucun historique|Ainda não há histórico|История пуста|暂无历史记录
+No bookmarks yet|এখনো কোনো বুকমার্ক নেই|अभी कोई बुकमार्क नहीं|لا توجد إشارات بعد|Aún no hay marcadores|Aucun favori|Ainda não há favoritos|Закладок пока нет|暂无书签
+No downloads yet|এখনো কোনো ডাউনলোড নেই|अभी कोई डाउनलोड नहीं|لا توجد تنزيلات بعد|Aún no hay descargas|Aucun téléchargement|Ainda não há downloads|Загрузок пока нет|暂无下载内容
+Open file|ফাইল খুলুন|फ़ाइल खोलें|فتح الملف|Abrir archivo|Ouvrir le fichier|Abrir arquivo|Открыть файл|打开文件
+Delete file|ফাইল ডিলিট করুন|फ़ाइल मिटाएँ|حذف الملف|Eliminar archivo|Supprimer le fichier|Excluir arquivo|Удалить файл|删除文件
+Remove from list|তালিকা থেকে সরান|सूची से हटाएँ|إزالة من القائمة|Quitar de la lista|Retirer de la liste|Remover da lista|Убрать из списка|从列表中移除
+All files|সব ফাইল|सभी फ़ाइलें|كل الملفات|Todos los archivos|Tous les fichiers|Todos os arquivos|Все файлы|所有文件
+Documents|ডকুমেন্ট|दस्तावेज़|المستندات|Documentos|Documents|Documentos|Документы|文档
+Images|ছবি|इमेज|الصور|Imágenes|Images|Imagens|Изображения|图片
+Videos|ভিডিও|वीडियो|الفيديوهات|Vídeos|Vidéos|Vídeos|Видео|视频
+Audio|অডিও|ऑडियो|الصوت|Audio|Audio|Áudio|Аудио|音频
+Downloading…|ডাউনলোড হচ্ছে…|डाउनलोड हो रहा है…|جارٍ التنزيل…|Descargando…|Téléchargement…|Baixando…|Загрузка…|正在下载…
+Download failed|ডাউনলোড ব্যর্থ|डाउनलोड नहीं हुआ|فشل التنزيل|Error de descarga|Échec du téléchargement|Falha no download|Ошибка загрузки|下载失败
+Removed|সরানো হয়েছে|हटाया गया|تمت الإزالة|Eliminado|Supprimé|Removido|Удалено|已移除
+Check for updates|আপডেট খুঁজুন|अपडेट देखें|التحقق من التحديثات|Buscar actualizaciones|Rechercher des mises à jour|Verificar atualizações|Проверить обновления|检查更新
+Checking for updates…|আপডেট খোঁজা হচ্ছে…|अपडेट देखे जा रहे हैं…|جارٍ البحث عن تحديثات…|Buscando actualizaciones…|Recherche de mises à jour…|Verificando atualizações…|Проверка обновлений…|正在检查更新…
+RM Browser is up to date.|RM Browser হালনাগাদ আছে।|RM Browser अप-टू-डेट है।|‏RM Browser محدَّث.|RM Browser está actualizado.|RM Browser est à jour.|O RM Browser está atualizado.|Установлена последняя версия RM Browser.|RM Browser 已是最新版本。
+Update automatically|স্বয়ংক্রিয়ভাবে আপডেট|अपने-आप अपडेट करें|التحديث تلقائيًا|Actualizar automáticamente|Mettre à jour automatiquement|Atualizar automaticamente|Обновлять автоматически|自动更新
+Download|ডাউনলোড|डाउनलोड करें|تنزيل|Descargar|Télécharger|Baixar|Скачать|下载
+Install|ইনস্টল|इंस्टॉल करें|تثبيت|Instalar|Installer|Instalar|Установить|安装
+Restart|রিস্টার্ট|रीस्टार्ट करें|إعادة التشغيل|Reiniciar|Redémarrer|Reiniciar|Перезапустить|重新启动
+Restart now|এখনই রিস্টার্ট করুন|अभी रीस्टार्ट करें|إعادة التشغيل الآن|Reiniciar ahora|Redémarrer maintenant|Reiniciar agora|Перезапустить сейчас|立即重启
+Try again|আবার চেষ্টা করুন|फिर कोशिश करें|إعادة المحاولة|Reintentar|Réessayer|Tentar novamente|Повторить|重试
+Version|সংস্করণ|वर्शन|الإصدار|Versión|Version|Versão|Версия|版本
+Password Manager|পাসওয়ার্ড ম্যানেজার|पासवर्ड मैनेजर|مدير كلمات المرور|Gestor de contraseñas|Gestionnaire de mots de passe|Gerenciador de senhas|Менеджер паролей|密码管理器
+No passwords saved|কোনো পাসওয়ার্ড সেভ করা নেই|कोई पासवर्ड सेव नहीं है|لا توجد كلمات مرور محفوظة|No hay contraseñas guardadas|Aucun mot de passe enregistré|Nenhuma senha salva|Нет сохранённых паролей|没有已保存的密码
+Offer to save passwords|পাসওয়ার্ড সেভ করার প্রস্তাব দিন|पासवर्ड सेव करने के लिए पूछें|عرض حفظ كلمات المرور|Preguntar si guardar contraseñas|Proposer d’enregistrer les mots de passe|Oferecer para salvar senhas|Предлагать сохранять пароли|提示保存密码
+Suggest saved passwords|সেভ করা পাসওয়ার্ড সাজেস্ট করুন|सेव किए गए पासवर्ड सुझाएँ|اقتراح كلمات المرور المحفوظة|Sugerir contraseñas guardadas|Suggérer les mots de passe|Sugerir senhas salvas|Подсказывать сохранённые пароли|建议已保存的密码
+Add password|পাসওয়ার্ড যোগ করুন|पासवर्ड जोड़ें|إضافة كلمة مرور|Añadir contraseña|Ajouter un mot de passe|Adicionar senha|Добавить пароль|添加密码
+Edit password|পাসওয়ার্ড সম্পাদনা|पासवर्ड में बदलाव करें|تعديل كلمة المرور|Editar contraseña|Modifier le mot de passe|Editar senha|Изменить пароль|修改密码
+Search passwords|পাসওয়ার্ড খুঁজুন|पासवर्ड खोजें|البحث في كلمات المرور|Buscar contraseñas|Rechercher des mots de passe|Pesquisar senhas|Поиск паролей|搜索密码
+Site|সাইট|साइट|الموقع|Sitio|Site|Site|Сайт|网站
+User name|ইউজার নেম|उपयोगकर्ता नाम|اسم المستخدم|Nombre de usuario|Nom d’utilisateur|Nome de usuário|Имя пользователя|用户名
+Password|পাসওয়ার্ড|पासवर्ड|كلمة المرور|Contraseña|Mot de passe|Senha|Пароль|密码
+Show|দেখান|दिखाएँ|إظهار|Mostrar|Afficher|Mostrar|Показать|显示
+Hide|লুকান|छिपाएँ|إخفاء|Ocultar|Masquer|Ocultar|Скрыть|隐藏
+Full name|পুরো নাম|पूरा नाम|الاسم الكامل|Nombre completo|Nom complet|Nome completo|Полное имя|全名
+Company|প্রতিষ্ঠান|कंपनी|الشركة|Empresa|Société|Empresa|Компания|公司
+Street address|রাস্তার ঠিকানা|गली का पता|عنوان الشارع|Calle y número|Adresse postale|Endereço|Улица, дом|街道地址
+City|শহর|शहर|المدينة|Ciudad|Ville|Cidade|Город|城市
+Country|দেশ|देश|البلد|País|Pays|País|Страна|国家/地区
+Postal code|পোস্টাল কোড|पिन कोड|الرمز البريدي|Código postal|Code postal|CEP|Почтовый индекс|邮政编码
+Phone|ফোন|फ़ोन|الهاتف|Teléfono|Téléphone|Telefone|Телефон|电话
+Email|ইমেইল|ईमेल|البريد الإلكتروني|Correo electrónico|E-mail|E-mail|Эл. почта|电子邮件
+Add address|ঠিকানা যোগ করুন|पता जोड़ें|إضافة عنوان|Añadir dirección|Ajouter une adresse|Adicionar endereço|Добавить адрес|添加地址
+Ad blocker|বিজ্ঞাপন ব্লকার|विज्ञापन ब्लॉकर|مانع الإعلانات|Bloqueador de anuncios|Bloqueur de publicités|Bloqueador de anúncios|Блокировщик рекламы|广告拦截器
+Tracker blocker|ট্র্যাকার ব্লকার|ट्रैकर ब्लॉकर|مانع التتبع|Bloqueador de rastreadores|Bloqueur de traqueurs|Bloqueador de rastreadores|Блокировщик трекеров|跟踪器拦截器
+Pop-up blocker|পপ-আপ ব্লকার|पॉप-अप ब्लॉकर|مانع النوافذ المنبثقة|Bloqueador de ventanas emergentes|Bloqueur de pop-ups|Bloqueador de pop-ups|Блокировщик всплывающих окон|弹出式窗口拦截器
+Hide cookie pop-ups|কুকি পপ-আপ লুকান|कुकी पॉप-अप छिपाएँ|إخفاء نوافذ ملفات الارتباط|Ocultar avisos de cookies|Masquer les bandeaux de cookies|Ocultar avisos de cookies|Скрывать окна о cookie|隐藏 Cookie 弹窗
+Dark pages|ডার্ক পেজ|गहरे रंग वाले पेज|صفحات داكنة|Páginas oscuras|Pages sombres|Páginas escuras|Тёмные страницы|深色网页
+Search extensions|এক্সটেনশন খুঁজুন|एक्सटेंशन खोजें|البحث في الإضافات|Buscar extensiones|Rechercher des extensions|Pesquisar extensões|Поиск расширений|搜索扩展程序
+Location|লোকেশন|जगह की जानकारी|الموقع الجغرافي|Ubicación|Position|Localização|Местоположение|位置信息
+Camera|ক্যামেরা|कैमरा|الكاميرا|Cámara|Caméra|Câmera|Камера|摄像头
+Microphone|মাইক্রোফোন|माइक्रोफ़ोन|الميكروفون|Micrófono|Micro|Microfone|Микрофон|麦克风
+Third-party cookies|থার্ড-পার্টি কুকি|तीसरे पक्ष की कुकी|ملفات ارتباط الطرف الثالث|Cookies de terceros|Cookies tiers|Cookies de terceiros|Сторонние cookie|第三方 Cookie
+All sites|সব সাইট|सभी साइटें|كل المواقع|Todos los sitios|Tous les sites|Todos os sites|Все сайты|所有网站
+Permissions|অনুমতি|अनुमतियाँ|الأذونات|Permisos|Autorisations|Permissões|Разрешения|权限
+Content|কনটেন্ট|कॉन्टेंट|المحتوى|Contenido|Contenu|Conteúdo|Контент|内容
+Ask first|আগে জিজ্ঞেস করুন|पहले पूछें|السؤال أولًا|Preguntar antes|Demander d’abord|Perguntar antes|Сначала спрашивать|先询问
+Allowed|অনুমোদিত|अनुमति है|مسموح|Permitido|Autorisé|Permitido|Разрешено|已允许
+Blocked|ব্লক করা|ब्लॉक है|محظور|Bloqueado|Bloqué|Bloqueado|Заблокировано|已屏蔽
+Add site|সাইট যোগ করুন|साइट जोड़ें|إضافة موقع|Añadir sitio|Ajouter un site|Adicionar site|Добавить сайт|添加网站
+Account|অ্যাকাউন্ট|खाता|الحساب|Cuenta|Compte|Conta|Аккаунт|账号
+Connect|সংযুক্ত করুন|कनेक्ट करें|ربط|Conectar|Connecter|Conectar|Подключить|连接
+Disconnect|সংযোগ বিচ্ছিন্ন করুন|डिसकनेक्ट करें|قطع الاتصال|Desconectar|Déconnecter|Desconectar|Отключить|断开连接
+Not connected|সংযুক্ত নয়|कनेक्ट नहीं है|غير متصل|Sin conexión|Non connecté|Não conectado|Не подключено|未连接
+Connected|সংযুক্ত|कनेक्ट है|متصل|Conectado|Connecté|Conectado|Подключено|已连接
+Back up now|এখনই ব্যাকআপ নিন|अभी बैकअप लें|النسخ الآن|Hacer copia ahora|Sauvegarder maintenant|Fazer backup agora|Создать копию сейчас|立即备份
+Backup is on|ব্যাকআপ চালু|बैकअप चालू है|النسخ الاحتياطي مفعّل|Copia de seguridad activada|Sauvegarde activée|Backup ativado|Резервное копирование включено|备份已开启
+Backup is off|ব্যাকআপ বন্ধ|बैकअप बंद है|النسخ الاحتياطي متوقف|Copia de seguridad desactivada|Sauvegarde désactivée|Backup desativado|Резервное копирование выключено|备份已关闭
+Restore|রিস্টোর|वापस लाएँ|استعادة|Restaurar|Restaurer|Restaurar|Восстановить|恢复
+Schedule|সময়সূচি|शेड्यूल|الجدولة|Programación|Programmation|Programação|Расписание|备份时间
+Daily|প্রতিদিন|हर दिन|يوميًا|Cada día|Tous les jours|Diariamente|Ежедневно|每天
+Weekly|প্রতি সপ্তাহে|हर हफ़्ते|أسبوعيًا|Cada semana|Toutes les semaines|Semanalmente|Еженедельно|每周
+Wi-Fi only|শুধু Wi-Fi|सिर्फ़ वाई-फ़ाई|Wi-Fi فقط|Solo con Wi-Fi|Wi-Fi uniquement|Somente Wi-Fi|Только по Wi-Fi|仅限 Wi-Fi
+Start browsing|ব্রাউজিং শুরু করুন|ब्राउज़ करना शुरू करें|ابدأ التصفح|Empezar a navegar|Commencer à naviguer|Começar a navegar|Начать просмотр|开始浏览
+Welcome to RM Browser|RM Browser-এ স্বাগতম|RM Browser में आपका स्वागत है|مرحبًا بك في RM Browser|Te damos la bienvenida a RM Browser|Bienvenue dans RM Browser|Boas-vindas ao RM Browser|Добро пожаловать в RM Browser|欢迎使用 RM Browser
+You’ve gone Incognito|আপনি ইনকগনিটোতে আছেন|आप गुप्त मोड में हैं|أنت الآن في التصفح المتخفي|Estás en modo incógnito|Vous êtes en navigation privée|Você está no modo anônimo|Вы в режиме инкогнито|您已进入无痕模式
+Set up|সেট আপ করুন|सेट अप करें|إعداد|Configurar|Configurer|Configurar|Настроить|设置
+Terms of Service|ব্যবহারের শর্তাবলি|सेवा की शर्तें|شروط الخدمة|Términos del servicio|Conditions d’utilisation|Termos de Serviço|Условия использования|服务条款
+Privacy Policy|গোপনীয়তা নীতি|निजता नीति|سياسة الخصوصية|Política de privacidad|Règles de confidentialité|Política de Privacidade|Политика конфиденциальности|隐私权政策
+Open source licenses|ওপেন সোর্স লাইসেন্স|ओपन सोर्स लाइसेंस|تراخيص المصدر المفتوح|Licencias de código abierto|Licences open source|Licenças de código aberto|Лицензии открытого ПО|开源许可
+Search tabs|ট্যাব খুঁজুন|टैब खोजें|البحث في علامات التبويب|Buscar pestañas|Rechercher des onglets|Pesquisar guias|Поиск вкладок|搜索标签页
+Minimize|ছোট করুন|छोटा करें|تصغير|Minimizar|Réduire|Minimizar|Свернуть|最小化
+Maximize|বড় করুন|बड़ा करें|تكبير|Maximizar|Agrandir|Maximizar|Развернуть|最大化
+Recent downloads|সাম্প্রতিক ডাউনলোড|हाल के डाउनलोड|التنزيلات الأخيرة|Descargas recientes|Téléchargements récents|Downloads recentes|Недавние загрузки|最近下载
+Show all downloads|সব ডাউনলোড দেখান|सभी डाउनलोड दिखाएँ|عرض كل التنزيلات|Ver todas las descargas|Afficher tous les téléchargements|Mostrar todos os downloads|Все загрузки|显示所有下载内容
+Save password?|পাসওয়ার্ড সেভ করবেন?|पासवर्ड सेव करें?|حفظ كلمة المرور؟|¿Guardar contraseña?|Enregistrer le mot de passe ?|Salvar senha?|Сохранить пароль?|要保存密码吗？
+Update password?|পাসওয়ার্ড আপডেট করবেন?|पासवर्ड अपडेट करें?|تحديث كلمة المرور؟|¿Actualizar contraseña?|Mettre à jour le mot de passe ?|Atualizar senha?|Обновить пароль?|要更新密码吗？
+Not now|এখন না|अभी नहीं|ليس الآن|Ahora no|Pas maintenant|Agora não|Не сейчас|以后再说
+Never for this site|এই সাইটের জন্য কখনো নয়|इस साइट के लिए कभी नहीं|أبدًا لهذا الموقع|Nunca en este sitio|Jamais pour ce site|Nunca para este site|Никогда для этого сайта|永不保存此网站
+Passwords and addresses|পাসওয়ার্ড ও ঠিকানা|पासवर्ड और पते|كلمات المرور والعناوين|Contraseñas y direcciones|Mots de passe et adresses|Senhas e endereços|Пароли и адреса|密码和地址
+HTTPS only, trackers, browsing history|শুধু HTTPS, ট্র্যাকার, ব্রাউজিং ইতিহাস|सिर्फ़ HTTPS, ट्रैकर, ब्राउज़िंग इतिहास|HTTPS فقط وأدوات التتبع وسجل التصفح|Solo HTTPS, rastreadores, historial|HTTPS uniquement, traqueurs, historique|Somente HTTPS, rastreadores, histórico|Только HTTPS, трекеры, история|仅 HTTPS、跟踪器、浏览记录
+{#} add-ons are on|{#}টি অ্যাড-অন চালু|{#} ऐड-ऑन चालू हैं|الإضافات المفعّلة: {#}|{#} complementos activados|{#} modules activés|{#} complementos ativados|Включено дополнений: {#}|已开启 {#} 个插件
+Based on your usage|আপনার ব্যবহার অনুযায়ী|आपके इस्तेमाल के आधार पर|استنادًا إلى استخدامك|Según tu uso|Selon votre utilisation|Com base no seu uso|По вашим действиям|根据您的使用情况
+In your phone’s settings|ফোনের সেটিংসে|फ़ोन की सेटिंग में|في إعدادات هاتفك|En los ajustes del teléfono|Dans les paramètres du téléphone|Nas configurações do telefone|В настройках телефона|在手机设置中
+Theme: {}, text size {}|থিম: {}, লেখার আকার {}|थीम: {}, टेक्स्ट साइज़ {}|المظهر: {}، حجم النص {}|Tema: {}, tamaño del texto {}|Thème : {}, taille du texte {}|Tema: {}, tamanho do texto {}|Тема: {}, размер текста {}|主题：{}，文字大小 {}
+Location, camera, microphone, cookies|লোকেশন, ক্যামেরা, মাইক্রোফোন, কুকি|जगह, कैमरा, माइक्रोफ़ोन, कुकी|الموقع والكاميرا والميكروفون وملفات الارتباط|Ubicación, cámara, micrófono, cookies|Position, caméra, micro, cookies|Localização, câmera, microfone, cookies|Геоданные, камера, микрофон, cookie|位置、摄像头、麦克风、Cookie
+Saved to the Downloads folder on this phone|এই ফোনের Downloads ফোল্ডারে সেভ হয়|इस फ़ोन के Downloads फ़ोल्डर में सेव होती हैं|تُحفظ في مجلد التنزيلات بهذا الهاتف|Se guardan en la carpeta Descargas del teléfono|Enregistrés dans le dossier Téléchargements|Salvos na pasta Downloads deste telefone|Сохраняются в папку загрузок телефона|保存到本机的下载文件夹
+Licenses, terms and privacy|লাইসেন্স, শর্তাবলি ও গোপনীয়তা|लाइसेंस, शर्तें और निजता|التراخيص والشروط والخصوصية|Licencias, términos y privacidad|Licences, conditions et confidentialité|Licenças, termos e privacidade|Лицензии, условия и конфиденциальность|许可、条款和隐私权
+Version {}|সংস্করণ {}|वर्शन {}|الإصدار {}|Versión {}|Version {}|Versão {}|Версия {}|版本 {}
+{} · Google Translate off|{} · Google Translate বন্ধ|{} · Google अनुवाद बंद|{} · ترجمة Google متوقفة|{} · Traductor desactivado|{} · Traduction désactivée|{} · Tradutor desativado|{} · Переводчик выключен|{} · Google 翻译已关闭
+{} · Google Translate on|{} · Google Translate চালু|{} · Google अनुवाद चालू|{} · ترجمة Google مفعّلة|{} · Traductor activado|{} · Traduction activée|{} · Tradutor ativado|{} · Переводчик включён|{} · Google 翻译已开启
+Mode|মোড|मोड|الوضع|Modo|Mode|Modo|Режим|模式
+System follows your phone.|‘সিস্টেম’ ফোনের সেটিং অনুসরণ করে।|‘सिस्टम’ आपके फ़ोन के मुताबिक चलता है।|«النظام» يتبع إعداد هاتفك.|«Sistema» sigue a tu teléfono.|« Système » suit votre téléphone.|“Sistema” acompanha o telefone.|«Системная» — как в телефоне.|“跟随系统”即跟随手机设置。
+A Home button in the address bar.|অ্যাড্রেস বারে হোম বোতাম।|पता बार में होम बटन।|زر الصفحة الرئيسية في شريط العناوين.|Un botón de inicio en la barra de direcciones.|Un bouton Accueil dans la barre d’adresse.|Um botão de início na barra de endereço.|Кнопка «Домой» в адресной строке.|在地址栏显示主页按钮。
+New tab page|নতুন ট্যাব পেজ|नया टैब पेज|صفحة علامة التبويب الجديدة|Página de nueva pestaña|Page Nouvel onglet|Página Nova guia|Страница новой вкладки|新标签页
+Pages|পেজ|पेज|الصفحات|Páginas|Pages|Páginas|Страницы|网页
+{#} saved|{#}টি সেভ করা|{#} सेव हैं|المحفوظة: {#}|{#} guardados|{#} enregistrés|{#} salvos|Сохранено: {#}|已保存 {#} 项
+Contact info|যোগাযোগের তথ্য|संपर्क जानकारी|معلومات الاتصال|Información de contacto|Coordonnées|Dados de contato|Контактные данные|联系信息
+Suggest saved addresses|সেভ করা ঠিকানা সাজেস্ট করুন|सेव किए गए पते सुझाएँ|اقتراح العناوين المحفوظة|Sugerir direcciones guardadas|Suggérer les adresses|Sugerir endereços salvos|Подсказывать сохранённые адреса|建议已保存的地址
+No site has a saved choice|কোনো সাইটের পছন্দ সেভ করা নেই|किसी साइट की पसंद सेव नहीं है|لا توجد خيارات محفوظة لأي موقع|Ningún sitio tiene una opción guardada|Aucun choix enregistré|Nenhum site tem escolha salva|Нет сохранённых настроек сайтов|没有已保存的网站设置
+Third-party cookies are blocked|থার্ড-পার্টি কুকি ব্লক করা|तीसरे पक्ष की कुकी ब्लॉक हैं|ملفات الطرف الثالث محظورة|Cookies de terceros bloqueadas|Cookies tiers bloqués|Cookies de terceiros bloqueados|Сторонние cookie заблокированы|已屏蔽第三方 Cookie
+Phone permissions|ফোনের অনুমতি|फ़ोन की अनुमतियाँ|أذونات الهاتف|Permisos del teléfono|Autorisations du téléphone|Permissões do telefone|Разрешения телефона|手机权限
+Open Downloads folder|Downloads ফোল্ডার খুলুন|Downloads फ़ोल्डर खोलें|فتح مجلد التنزيلات|Abrir carpeta Descargas|Ouvrir le dossier Téléchargements|Abrir a pasta Downloads|Открыть папку загрузок|打开下载文件夹
+Built in|বিল্ট-ইন|पहले से मौजूद|مدمجة|Integrado|Intégré|Integrado|Встроено|内置
+Details|বিস্তারিত|ब्यौरा|التفاصيل|Detalles|Détails|Detalhes|Подробнее|详情
+Sites where add-ons are paused|যেসব সাইটে অ্যাড-অন বন্ধ|जिन साइटों पर ऐड-ऑन रुके हैं|مواقع أُوقفت فيها الإضافات|Sitios con complementos en pausa|Sites où les modules sont en pause|Sites com complementos pausados|Сайты с приостановленными дополнениями|已暂停插件的网站
+None. Every add-on works on every site.|কোনোটি নেই। সব সাইটে সব অ্যাড-অন চলে।|कोई नहीं। हर ऐड-ऑन हर साइट पर चलता है।|لا شيء. كل الإضافات تعمل في كل المواقع.|Ninguno. Todo funciona en todos los sitios.|Aucun. Tous les modules sont actifs partout.|Nenhum. Tudo funciona em todos os sites.|Нет. Все дополнения работают везде.|无。所有插件在所有网站上都生效。
+Private tabs never write to history.|প্রাইভেট ট্যাব ইতিহাসে কিছু লেখে না।|निजी टैब इतिहास में कुछ दर्ज नहीं करते।|علامات التبويب الخاصة لا تُسجَّل في السجل.|Las pestañas privadas no guardan historial.|Les onglets privés n’écrivent rien dans l’historique.|Guias privadas não gravam histórico.|Приватные вкладки не сохраняются в истории.|隐私标签页不会写入历史记录。
+Check for spelling errors when you type text on web pages|ওয়েব পেজে লেখার সময় বানান পরীক্ষা করুন|वेब पेज पर लिखते समय वर्तनी जाँचें|التدقيق الإملائي أثناء الكتابة في صفحات الويب|Revisar la ortografía al escribir en la web|Vérifier l’orthographe lors de la saisie|Verificar a ortografia ao digitar em sites|Проверять правописание при вводе на сайтах|在网页上输入文字时检查拼写
+This language is used when translating pages|পেজ অনুবাদের সময় এই ভাষা ব্যবহার হয়|पेज का अनुवाद इस भाषा में होता है|تُستخدم هذه اللغة عند ترجمة الصفحات|Se usa al traducir páginas|Utilisée pour traduire les pages|Usado ao traduzir páginas|Используется для перевода страниц|翻译网页时使用此语言
+Files are saved to your system Downloads folder.|ফাইল সিস্টেমের Downloads ফোল্ডারে সেভ হয়।|फ़ाइलें सिस्टम के Downloads फ़ोल्डर में सेव होती हैं।|تُحفظ الملفات في مجلد التنزيلات بالنظام.|Los archivos se guardan en Descargas.|Les fichiers vont dans le dossier Téléchargements.|Os arquivos são salvos na pasta Downloads.|Файлы сохраняются в папку загрузок системы.|文件会保存到系统的下载文件夹。
+`;
+
+  let table = null;
+  let patterns = [];
+  let code = '';
+
+  /** The language that is shown: the chosen one, or the device's when nothing is chosen; '' means English. */
+  const pick = wanted => {
+    const raw = String(wanted || (typeof navigator === 'object' && navigator.language) || '');
+    const base = raw.toLowerCase().split(/[-_]/)[0];
+    return CODES.indexOf(base) >= 0 ? base : '';
+  };
+
+  const use = wanted => {
+    const next = pick(wanted);
+    if (table && next === code) return false;
+    code = next;
+    table = new Map();
+    patterns = [];
+    const at = CODES.indexOf(code);
+    if (at < 0) return true;
+    for (const line of DATA.split('\n')) {
+      if (!line) continue;
+      const p = line.split('|');
+      const to = p[at + 1];
+      if (!to) continue;
+      if (/\{#?\}/.test(p[0])) {
+        const src = p[0].split(/(\{#?\})/).map(x => (x === '{}' ? '(.{1,40}?)' : x === '{#}' ? '(\\d+)' : x.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&'))).join('');
+        patterns.push([new RegExp('^' + src + '$'), to]);
+      } else table.set(p[0], to);
+    }
+    return true;
+  };
+
+  /** One text in the chosen language, with its spaces kept. Unknown text comes back as it is. */
+  const tr = text => {
+    if (!code) return text;
+    const parts = /^(\s*)([\s\S]*?)(\s*)$/.exec(String(text));
+    const key = parts[2].replace(/\s+/g, ' ');
+    if (!key) return text;
+    let out = table.get(key);
+    if (out === undefined) {
+      for (const [re, to] of patterns) {
+        const m = re.exec(key);
+        if (m) {
+          let i = 0;
+          out = to.replace(/\{#?\}/g, () => tr(m[++i]));
+          break;
+        }
+      }
+    }
+    return out === undefined ? text : parts[1] + out + parts[3];
+  };
+
+  // What each node said in English, so that another language can be chosen later.
+  const seen = new WeakMap();
+  const swap = (node, slot, now, write) => {
+    let memo = seen.get(node);
+    if (!memo) seen.set(node, (memo = {}));
+    const old = memo[slot];
+    const source = old && old.out === now ? old.src : now;
+    const out = tr(source);
+    memo[slot] = { src: source, out };
+    if (out !== now) write(out);
+  };
+
+  const ATTRS = ['aria-label', 'placeholder', 'title'];
+  // translate="no" marks the person's own words (page titles, names): they are never changed.
+  const skip = el => !!(el && el.closest && el.closest('[translate="no"],script,style,textarea'));
+  const one = n => {
+    if (n.nodeType === 3) {
+      if (!skip(n.parentElement)) swap(n, 'text', n.nodeValue, v => { n.nodeValue = v; });
+    } else if (n.nodeType === 1) {
+      // a marked element keeps its text, but its own label is the browser's ("Remove", "Close tab")
+      for (const a of ATTRS) {
+        if (n.hasAttribute(a) && !(a === 'title' && skip(n))) swap(n, a, n.getAttribute(a), v => n.setAttribute(a, v));
+      }
+    }
+  };
+  const all = top => {
+    one(top);
+    const walk = top.ownerDocument.createTreeWalker(top, 5); // elements and text
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) one(n);
+  };
+
+  /** Keeps everything under `top` in the chosen language as it is drawn again. */
+  const watch = top => {
+    all(top);
+    const observer = new MutationObserver(list => {
+      if (!code) return;
+      for (const m of list) {
+        if (m.type === 'childList') m.addedNodes.forEach(n => { if (n.nodeType === 1 || n.nodeType === 3) all(n); });
+        else one(m.target);
+      }
+    });
+    observer.observe(top, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+    return () => all(top);
+  };
+
+  use('');
+  return { use, tr, watch, pick, rtl: () => code === 'ar', code: () => code, codes: CODES };
+}

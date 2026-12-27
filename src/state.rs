@@ -102,6 +102,8 @@ pub struct Settings {
     /// checked, and Google Translate: on or off, the language to translate into ("" follows the first preferred
     /// language) and the languages that are always or never translated.
     pub languages: Vec<String>,
+    /// The language of the browser's own menus and pages (see ui/i18n.js). "" follows the device.
+    pub ui_language: String,
     pub spell_check: bool,
     /// Phone: what websites may use. A site's own choice for location, camera, microphone (0 ask, 1 allow, 2 block),
     /// what a site without one gets ("ask" or "block"), third-party cookies ("block", "incognito" or "allow") and
@@ -126,6 +128,9 @@ pub struct Settings {
     #[serde(default, skip_serializing)]
     show_bookmarks_bar: Option<bool>,
 }
+
+/// The choices for the browser's own language: "" (the device's), English and the ones ui/i18n.js has.
+pub const UI_LANGUAGES: [&str; 10] = ["", "en", "bn", "hi", "ar", "es", "fr", "pt", "ru", "zh"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -160,6 +165,7 @@ impl Default for Settings {
             autofill_passwords: true,
             autofill_addresses: true,
             languages: crate::translate::default_languages(),
+            ui_language: String::new(),
             spell_check: true,
             site_perms: Default::default(),
             perm_location: "ask".into(),
@@ -214,6 +220,9 @@ impl Settings {
         // The languages end up in the web view's start-up options and in a script: only codes of the list are kept.
         self.languages = crate::translate::clean_languages(&self.languages);
         self.translate_target = crate::translate::clean_code(&self.translate_target).unwrap_or_default();
+        if !UI_LANGUAGES.contains(&self.ui_language.as_str()) {
+            self.ui_language.clear();
+        }
         self.translate_always = crate::translate::clean_list(&self.translate_always);
         self.translate_never = crate::translate::clean_list(&self.translate_never);
     }

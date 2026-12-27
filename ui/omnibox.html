@@ -25,7 +25,7 @@ html,body{margin:0;height:100%;background:var(--surface);color:var(--fg);font:14
 </style>
 </head>
 <body>
-<div class="box" id="box" role="listbox" aria-label="Suggestions"></div>
+<div class="box" id="box" translate="no" role="listbox" aria-label="Suggestions"></div>
 <script>
 const $ = s => document.querySelector(s);
 const post = m => { try { window.ipc.postMessage(JSON.stringify(m)); } catch (_) {} };

@@ -60,7 +60,7 @@ function downloads() {
     const sub = running ? 'Downloading…' : failed ? 'Failed' : d.removed ? 'Removed' : esc(d.time);
     const can = !running && !failed && !d.removed;
     const warn = asked === i;
-    return `<div class="row"><div class="tx${d.removed ? ' gone' : ''}"><b title="${esc(d.name)}">${esc(d.name)}</b>` +
+    return `<div class="row"><div class="tx${d.removed ? ' gone' : ''}"><b translate="no" title="${esc(d.name)}">${esc(d.name)}</b>` +
       `<span>${warn ? 'This file can run a program.' : sub}</span>${running ? '<div class="bar"><i></i></div>' : ''}</div>` +
       (can ? `<button class="act${warn ? ' warn' : ''}" data-open="${i}">${warn ? 'Open anyway' : 'Open'}</button>` +
         `<button class="act" data-show="${i}">Folder</button>` : '') + `</div>`;

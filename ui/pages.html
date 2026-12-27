@@ -29,7 +29,7 @@ h2{margin:0}
 .tile{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 8px;border:0;border-radius:12px;background:transparent}
 .tile:hover{background:var(--hover)}
 .fav{width:44px;height:44px;border-radius:50%;background:var(--tint);color:var(--accent);display:grid;place-items:center;font-weight:700}
-.card{display:flex;align-items:center;gap:14px;width:min(640px,100%);padding:16px;border:1px solid var(--line);border-radius:14px;text-align:left;background:var(--surface)}
+.card{display:flex;align-items:center;gap:14px;width:min(640px,100%);padding:16px;border:1px solid var(--line);border-radius:14px;text-align:start;background:var(--surface)}
 .card .tx,.row .tx{flex:1;min-width:0}
 .sub{color:var(--muted);font-size:13px}
 .badge{width:44px;height:44px;border-radius:12px;background:var(--tint);color:var(--accent);display:grid;place-items:center;flex:none}
@@ -43,19 +43,19 @@ h2{margin:0}
 .head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .li{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 4px;border-top:1px solid var(--line)}
 .li:first-of-type{border-top:0}
-.li .main{flex:1;min-width:0;display:flex;align-items:center;gap:12px;border:0;background:transparent;text-align:left;padding:0}
+.li .main{flex:1;min-width:0;display:flex;align-items:center;gap:12px;border:0;background:transparent;text-align:start;padding:0}
 .li .tx b,.li .tx span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fav.s{width:32px;height:32px;font-size:13px}
 .set{display:grid;grid-template-columns:220px minmax(0,1fr);gap:24px;max-width:1000px;margin:0 auto;padding:24px 20px 56px}
 .snav{display:flex;flex-direction:column;gap:2px;align-self:start}
-.snav button{height:40px;padding:0 12px;border:0;border-radius:8px;background:transparent;text-align:left}
+.snav button{height:40px;padding:0 12px;border:0;border-radius:8px;background:transparent;text-align:start}
 .snav button:hover{background:var(--hover)}
 .snav button[aria-current="true"]{background:var(--tint);color:var(--accent);font-weight:600}
 .gl{font-size:13px;font-weight:600;color:var(--muted);margin:22px 4px 8px}
 .grp{border:1px solid var(--line);border-radius:12px;margin:0 0 8px}
 .row{display:flex;align-items:center;gap:12px;min-height:54px;padding:6px 16px;border-top:1px solid var(--line)}
 .row:first-child{border-top:0}
-.row.b{width:100%;border-width:1px 0 0;border-style:solid;border-color:var(--line);background:transparent;text-align:left}
+.row.b{width:100%;border-width:1px 0 0;border-style:solid;border-color:var(--line);background:transparent;text-align:start}
 .row.b:first-child{border-top:0}
 .row.dng{color:var(--danger);font-weight:500}
 .note{margin:6px 4px 0;color:var(--muted);font-size:13px}
@@ -92,7 +92,7 @@ h2{margin:0}
 #rsform{display:flex;flex-direction:column;gap:10px}
 .err{color:var(--danger)}
 .opts{display:flex;flex-direction:column;gap:10px}
-.opt{display:flex;align-items:flex-start;gap:12px;width:100%;padding:12px 14px;border:2px solid var(--line);border-radius:12px;background:var(--surface);text-align:left}
+.opt{display:flex;align-items:flex-start;gap:12px;width:100%;padding:12px 14px;border:2px solid var(--line);border-radius:12px;background:var(--surface);text-align:start}
 .opt[aria-checked="true"]{border-color:var(--accent)}
 .dot{width:20px;height:20px;border:2px solid var(--muted);border-radius:50%;flex:none;margin-top:2px;display:grid;place-items:center}
 .opt[aria-checked="true"] .dot{border-color:var(--accent)}
@@ -112,7 +112,7 @@ h2{margin:0}
 .sp .sbox.flt:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
 .sp .gl{margin:22px 16px 10px}
 .srows{display:flex;flex-direction:column;gap:3px}
-.srow{display:block;width:100%;min-height:62px;padding:12px 20px;border:0;border-radius:6px;background:var(--surface);text-align:left;color:var(--fg)}
+.srow{display:block;width:100%;min-height:62px;padding:12px 20px;border:0;border-radius:6px;background:var(--surface);text-align:start;color:var(--fg)}
 .srow:first-child{border-radius:24px 24px 6px 6px}
 .srow:last-child{border-radius:6px 6px 24px 24px}
 .srow:only-child{border-radius:24px}
@@ -126,11 +126,11 @@ body:has(.sp){background:var(--bg)}
 .privico{width:72px;height:72px;fill:currentColor;stroke:none;color:var(--accent)}
 .priv .brand-t{margin:0}
 .priv .lead{max-width:560px;margin:0;color:var(--muted);font-size:15px;line-height:1.5}
-.privcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;width:min(760px,100%);text-align:left}
+.privcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;width:min(760px,100%);text-align:start}
 .privcard{background:var(--bg);border-radius:20px;padding:18px 20px}
 .privcard b{display:block;margin-bottom:8px;font-size:15px}
 .privcard ul{margin:0;padding-left:18px;color:var(--muted);font-size:14px;line-height:1.6}
-.privfoot{width:min(760px,100%);margin:0;color:var(--muted);font-size:13px;text-align:left}
+.privfoot{width:min(760px,100%);margin:0;color:var(--muted);font-size:13px;text-align:start}
 .logo{display:block;width:72px;height:72px;object-fit:contain}
 .logo.big{width:96px;height:96px}
 .brand{display:flex;align-items:center;gap:16px;margin-bottom:8px}
@@ -185,7 +185,7 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 .dls h1{margin:0 0 16px}
 .dls .sbox.flt{height:40px;margin-bottom:14px;padding:0 14px}
 .dlcats{display:flex;flex-direction:column;gap:2px}
-.dlcat{display:flex;align-items:center;gap:12px;width:100%;height:40px;padding:0 12px;border:0;border-radius:10px;background:transparent;text-align:left}
+.dlcat{display:flex;align-items:center;gap:12px;width:100%;height:40px;padding:0 12px;border:0;border-radius:10px;background:transparent;text-align:start}
 .dlcat:hover{background:var(--hover)}
 .dlcat[aria-current=true]{background:var(--tint);color:var(--accent);font-weight:600}
 .dlh{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:4px}
@@ -241,7 +241,7 @@ details.how a{color:var(--accent)}
 .lpick{border-top:1px solid var(--line);padding:10px 16px 12px}
 .lpick .inp{width:100%}
 .llist{max-height:260px;overflow:auto;margin-top:8px;border:1px solid var(--line);border-radius:10px}
-.llist button{display:block;width:100%;min-height:40px;padding:0 14px;border:0;border-top:1px solid var(--line);background:transparent;text-align:left}
+.llist button{display:block;width:100%;min-height:40px;padding:0 14px;border:0;border-top:1px solid var(--line);background:transparent;text-align:start}
 .llist button:first-child{border-top:0}
 .llist button:hover{background:var(--tint)}
 .lsent{font-family:ui-monospace,Consolas,monospace;font-size:12px;overflow-wrap:anywhere}
@@ -271,6 +271,17 @@ const I = {
 const route = (location.pathname.replace(/^\/+/, '').split('/')[0]) || 'newtab';
 const TITLES = { newtab: 'New tab', private: 'New private tab', settings: 'Settings', history: 'History', bookmarks: 'Bookmarks', downloads: 'Downloads', passwords: 'Passwords', addresses: 'Addresses', help: 'Help and About', welcome: 'Welcome to RM Browser' };
 document.title = TITLES[route] || 'Browser';
+
+// ui/i18n.js, put in by the app (a page opened on its own has none): the browser's words in other languages.
+const I18N = /*__RM_I18N__*/ null;
+const i18n = I18N ? I18N() : null;
+const retranslate = i18n ? i18n.watch(document.documentElement) : null;
+function applyLanguage() {
+  if (!i18n) return;
+  if (i18n.use(S.settings && S.settings.ui_language)) retranslate();
+  document.documentElement.dir = i18n.rtl() ? 'rtl' : 'ltr';
+  document.documentElement.lang = i18n.code() || 'en';
+}
 
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return u; } };
 const initial = s => (String(s || '?').trim()[0] || '?').toUpperCase();
@@ -395,7 +406,7 @@ const toggle = (a, k, on, label, sub) =>
 
 const select = (a, val, opts, label, sub) =>
   `<div class="row"><div class="tx"><div>${label}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>` +
-  `<select class="sel" data-ch="${a}" aria-label="${esc(label)}">${opts.map(o => `<option${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
+  `<select class="sel" data-ch="${a}" aria-label="${esc(label)}">${opts.map(o => `<option value="${esc(o)}"${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
 
 // Like select, but each option has a value and a label: [['always', 'Always show'], ...]
 const selectKV = (a, val, pairs, label, sub) => {
@@ -444,7 +455,7 @@ function pageNewtab() {
     `<img class="logo big" src="/logo.png" alt="" width="96" height="96"><div class="brand-t">RM Browser</div>` +
     `<form class="sbox pill" id="sf" role="search">${I.search}<input id="q" aria-label="${esc(ph)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false" value="${esc(F.q)}"${isAndroid() ? ' readonly inputmode="none"' : ''}></form>` +
     (tiles.length ? `<div class="tiles">${tiles.map(t =>
-      `<button class="tile" data-a="go" data-u="${esc(t.url)}"><span class="fav" style="background:hsl(${hue(hostOf(t.url))} 42% 38%)">${esc(initial(t.title))}</span><span class="sub">${esc(t.title)}</span></button>`).join('')}</div>` : '') +
+      `<button class="tile" translate="no" data-a="go" data-u="${esc(t.url)}"><span class="fav" style="background:hsl(${hue(hostOf(t.url))} 42% 38%)">${esc(initial(t.title))}</span><span class="sub">${esc(t.title)}</span></button>`).join('')}</div>` : '') +
     `</div></div>`;
 }
 
@@ -485,7 +496,7 @@ function listBookmarks() {
   if (!rows.length) return q ? empty('No matches', 'Try a different word.') : empty('No bookmarks yet', 'Open a page and press the star in the address bar.');
   return rows.map(b =>
     `<div class="li"><button class="main" data-a="go" data-u="${esc(b.url)}"><span class="fav s">${esc(initial(b.title || b.url))}</span>` +
-    `<span class="tx"><b>${esc(b.title || hostOf(b.url))}</b><span class="sub">${esc(b.url)}</span></span></button>` +
+    `<span class="tx" translate="no"><b>${esc(b.title || hostOf(b.url))}</b><span class="sub">${esc(b.url)}</span></span></button>` +
     `<button class="xb" data-a="rmBm" data-u="${esc(b.url)}" aria-label="Remove bookmark ${esc(b.title || b.url)}">${I.x}</button></div>`).join('');
 }
 
@@ -499,7 +510,7 @@ function listHistory() {
     if (d !== day) { day = d; out += `<div class="gl">${esc(d)}</div>`; }
     const when = String(h.time || '').split(',').slice(1).join(',').trim();
     out += `<div class="li"><button class="main" data-a="go" data-u="${esc(h.url)}"><span class="fav s">${esc(initial(h.title || h.url))}</span>` +
-      `<span class="tx"><b>${esc(h.title || hostOf(h.url))}</b><span class="sub">${esc(h.url)}</span></span></button><span class="sub">${esc(when)}</span></div>`;
+      `<span class="tx" translate="no"><b>${esc(h.title || hostOf(h.url))}</b><span class="sub">${esc(h.url)}</span></span></button><span class="sub">${esc(when)}</span></div>`;
   }
   return out;
 }
@@ -578,7 +589,7 @@ function dlList() {
         : `<div class="dlb">${open}<button class="sbtn" data-a="dlShow" data-i="${i}">Open containing folder</button><button class="sbtn" data-a="dlDel" data-i="${i}">Delete file</button></div>`;
     }
     out += `<div class="dc${d.removed ? ' gone' : ''}"><span class="dic" aria-hidden="true">${tile}</span>` +
-      `<div class="dtx"><div class="dn">${esc(d.name)}</div><div class="sub">${sub}</div>${btns}</div>` +
+      `<div class="dtx"><div class="dn" translate="no">${esc(d.name)}</div><div class="sub">${sub}</div>${btns}</div>` +
       (phone ? '' : `<button class="dlx" data-a="dlRm" data-i="${i}" aria-label="Remove ${esc(d.name)} from the list" title="Remove from list">${I.x}</button>`) + `</div>`;
   }
   return out;
@@ -757,7 +768,7 @@ function pwRows() {
   return `<div class="grp">` + rows.map(l => {
     const shown = W.rev && W.rev.id === l.id, asking = F.pwdel === l.id;
     const name = esc(l.host);
-    return `<div class="row pwr"><span class="badge sm">${PI.key}</span><div class="tx"><div class="pwsite">${name}</div><div class="sub">${esc(l.username || '(no user name)')}</div>` +
+    return `<div class="row pwr"><span class="badge sm">${PI.key}</span><div class="tx" translate="no"><div class="pwsite">${name}</div><div class="sub">${esc(l.username || '(no user name)')}</div>` +
       `<div class="sub pwpass">${shown ? esc(W.rev.password) : '••••••••'}</div></div>` +
       (asking
         ? `<button class="btn dng" data-a="pwDelGo" data-id="${l.id}">Delete</button><button class="btn txt" data-a="pwDelNo">Cancel</button>`
@@ -814,7 +825,7 @@ function adrRows() {
   if (!list.length) return empty('No addresses saved', 'Add one, and RM Browser can suggest it under address fields of sites.');
   return `<div class="grp">` + list.map(a => {
     const asking = F.adrdel === a.id;
-    return `<div class="row"><span class="badge sm">${PI.pin}</span><div class="tx"><div class="pwsite">${esc(a.name || a.street || a.email || 'Address')}</div><div class="sub">${esc(adrLine(a))}</div></div>` +
+    return `<div class="row"><span class="badge sm">${PI.pin}</span><div class="tx" translate="no"><div class="pwsite">${esc(a.name || a.street || a.email || 'Address')}</div><div class="sub">${esc(adrLine(a))}</div></div>` +
       (asking
         ? `<button class="btn dng" data-a="adrDelGo" data-id="${a.id}">Delete</button><button class="btn txt" data-a="adrDelNo">Cancel</button>`
         : `<button class="ib" data-a="adrEdit" data-id="${a.id}" aria-label="Edit address">${PI.edit}</button>` +
@@ -955,10 +966,14 @@ function trList(which, title) {
       : `<div class="lrow"><div class="tx sub">No languages added</div></div>`);
 }
 
+// The language of the browser's own words (ui/i18n.js). Each name is written in its own language.
+const UI_LANGS = [['', 'Automatic (device language)'], ['en', 'English'], ['bn', 'বাংলা'], ['hi', 'हिन्दी'], ['ar', 'العربية'], ['es', 'Español'], ['fr', 'Français'], ['pt', 'Português'], ['ru', 'Русский'], ['zh', '中文']];
 function secLanguages() {
   const s = S.settings, L = S.lang || {}, list = s.languages || [];
   const target = s.translate_target ? langBase(s.translate_target) : langBase(list[0] || 'en');
-  let h = `<div class="gl">Preferred languages</div><div class="grp">` +
+  let h = `<div class="gl">Browser language</div><div class="grp">` +
+    selectKV('ui_language', s.ui_language || '', UI_LANGS, 'Display RM Browser in', 'Menus and main screens. Some detailed text stays in English.') + `</div>` +
+    `<div class="gl">Preferred languages</div><div class="grp">` +
     `<div class="row"><div class="tx"><div>Websites in your languages</div><div class="sub">Let websites know the languages you speak. They'll show content in those languages, when possible.</div></div>` +
     `<button class="btn" data-a="lgOpen" data-w="pref">Add languages</button></div>` +
     (F.lgPick === 'pref' ? lgPicker('pref') : '') +
@@ -1475,6 +1490,7 @@ function render() {
   const ae = document.activeElement;
   const refocus = ae && (ae.id === 'q' || ae.id === 'flt' || ae.id === 'dlq' || ae.id === 'xq' || (ae.dataset && ae.dataset.keep)) ? ae.id : null;
   const page = { newtab: pageNewtab, private: pagePrivate, settings: pageSettings, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, passwords: pagePasswords, addresses: pageAddresses, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
+  applyLanguage();
   app.innerHTML = page() + dialogHtml();
   if (refocus) {
     const el = $('#' + refocus);

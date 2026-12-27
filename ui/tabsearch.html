@@ -60,7 +60,7 @@ function draw() {
   $('#list').innerHTML = rows.length ? rows.map((t, i) =>
     `<div class="t${t.active ? ' on' : ''}${i === sel ? ' sel' : ''}" role="option" aria-selected="${i === sel}" data-id="${t.id}">` +
     `<span class="f">${t.private ? 'P' : esc(label(t)[0].toUpperCase())}</span>` +
-    `<span class="tx"><span class="tt">${esc(t.private ? 'Private: ' + label(t) : label(t))}</span><span class="sub">${esc(t.url === 'about:newtab' ? 'New tab' : hostOf(t.url))}</span></span>` +
+    `<span class="tx"><span class="tt"${t.title ? ' translate="no"' : ''}>${esc(t.private ? 'Private: ' + label(t) : label(t))}</span><span class="sub">${esc(t.url === 'about:newtab' ? 'New tab' : hostOf(t.url))}</span></span>` +
     `<button class="x" data-x="${t.id}" aria-label="Close tab">${X}</button></div>`).join('')
     : '<div class="none">No tabs match.</div>';
   const s = document.querySelector('.t.sel'); if (s) s.scrollIntoView({ block: 'nearest' });

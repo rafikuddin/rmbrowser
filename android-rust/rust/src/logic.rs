@@ -821,7 +821,7 @@ impl<H: Host> App<H> {
         let site_json = site.as_deref().map(rules::json_string).unwrap_or_else(|| "null".to_string());
         let msg = format!(
             "{{\"type\":\"bar\",\"url\":{},\"display\":{},\"title\":{},\"loading\":{},\"bookmarked\":{},\"theme\":{},\
-             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"home\":{},\"shortcut\":{},\"count\":{}",
+             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"home\":{},\"shortcut\":{},\"uiLang\":{},\"count\":{}",
             rules::json_string(&t.url),
             rules::json_string(&rules::display(&t.url)),
             rules::json_string(&t.title),
@@ -837,6 +837,7 @@ impl<H: Host> App<H> {
             self.translated(),
             self.state.settings.show_home,
             rules::json_string(&self.shortcut()),
+            rules::json_string(&self.state.settings.ui_language),
             self.tabs.count(t.private)
         );
         // the page is told how many tabs there are; which ones is for the panel only
@@ -1035,6 +1036,7 @@ impl<H: Host> App<H> {
                 "dark_pages" => st.dark_pages = flag,
                 "page_zoom" => st.page_zoom = text.trim().parse::<u32>().unwrap_or(100).clamp(25, 300),
                 "show_home" => st.show_home = flag,
+                "ui_language" if state::UI_LANGUAGES.contains(&text.as_str()) => st.ui_language = text,
                 "toolbar_shortcut_on" => st.toolbar_shortcut_on = flag,
                 "toolbar_shortcut" if text == "auto" || SHORTCUTS.contains(&text.as_str()) => {
                     st.toolbar_shortcut = text
@@ -1607,6 +1609,15 @@ pub(super) mod tests {
 
     fn scrolls(log: &Log) -> Vec<String> {
         log.evals.borrow().iter().filter(|e| e.contains("scrollTo")).cloned().collect()
+    }
+
+    #[test]
+    fn the_browsers_language_is_one_of_the_list() {
+        let (mut app, _log) = app();
+        app.say(PAGE, r#"{"cmd":"setSetting","key":"ui_language","value":"bn"}"#);
+        assert_eq!(app.state.settings.ui_language, "bn");
+        app.say(PAGE, r#"{"cmd":"setSetting","key":"ui_language","value":"xx\"}"}"#);
+        assert_eq!(app.state.settings.ui_language, "bn");
     }
 
     #[test]

@@ -65,6 +65,15 @@ the old one (remove it first, which deletes its data). To install over it, make 
 passwords safe: if you lose them you cannot ship an update over the installed app. Without your own key the app's own
 updating cannot work either (it says so under Settings, About RM Browser).
 
+## The browser's own language
+
+`ui/i18n.js` holds the menus and main screens in Bangla, Hindi, Arabic, Spanish, French, Portuguese, Russian and Chinese,
+one line per English text. It is put into the browser's pages and toolbar, where it replaces text as it is drawn; web pages are
+never touched, and an element marked `translate="no"` (page titles, names the person typed) is left alone. A text that is not
+listed stays English: long explanations, the legal pages, notices from Android itself and most pop-up messages. To add a
+language, add a column to the list, its code to `CODES` and to `UI_LANGUAGES` in `src/state.rs`, and its name to `UI_LANGS`
+in `ui/pages.html`. The translations were written by an AI: ask a native speaker to check them.
+
 ## Android in Rust
 
 `android-rust/` is the phone app written in Rust, as asked ("make the Android version in Rust"). You chose **one web view** and

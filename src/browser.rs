@@ -43,6 +43,10 @@ const ADDONS_JS: &str = include_str!("../ui/addons.js");
 /// Finds login and address fields in every page and fills them when the browser asks. See ui/autofill.js.
 const AUTOFILL_JS: &str = include_str!("../ui/autofill.js");
 const LANG_JS: &str = include_str!("../ui/lang.js");
+/// The browser's own words in other languages (a function), for its pages, toolbar and menus.
+const I18N_JS: &str = include_str!("../ui/i18n.js");
+/// The chosen language ("" follows the device), for the views that are served after it was chosen.
+static UI_LANG: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 const PAGETR_JS: &str = include_str!("../ui/pagetr.js");
 /// The browser's own list of suggestions and its "save this password?" box (drawn outside the page).
 const PWPOPUP_HTML: &str = include_str!("../ui/pwpopup.html");
@@ -401,7 +405,9 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         // newtab, settings, history, bookmarks, downloads, help, welcome
         _ => {
             // no web page can read these pages or put them in a frame, so the secret in them stays theirs
-            let html = PAGES_HTML.replace("__RM_PAGE_TOKEN__", page_token());
+            let html = PAGES_HTML
+                .replace("__RM_PAGE_TOKEN__", page_token())
+                .replace("/*__RM_I18N__*/ null", &format!("({I18N_JS}\n)"));
             return Response::builder()
                 .header("Content-Type", "text/html; charset=utf-8")
                 .header("X-Frame-Options", "DENY")
@@ -410,7 +416,25 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
                 .unwrap();
         }
     };
-    Response::builder().header("Content-Type", kind).body(Cow::Borrowed(body)).unwrap()
+    // the toolbar, menus and boxes get the translations after their own script
+    let body = if kind.starts_with("text/html") {
+        let lang = UI_LANG.lock().map(|l| l.clone()).unwrap_or_default();
+        let mut html = body.to_vec();
+        html.extend_from_slice(translate_view(&lang).as_bytes());
+        Cow::Owned(html)
+    } else {
+        Cow::Borrowed(body)
+    };
+    Response::builder().header("Content-Type", kind).body(body).unwrap()
+}
+
+/// The script that keeps one of the browser's views in the chosen language. `__rmLang` changes it later.
+fn translate_view(lang: &str) -> String {
+    format!(
+        "<script>(()=>{{const i=({I18N_JS}\n)();const again=i.watch(document.documentElement);\
+         window.__rmLang=l=>{{if(i.use(l))again()}};window.__rmLang({})}})()</script>",
+        json!(lang)
+    )
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
@@ -1285,6 +1309,7 @@ impl Browser {
             "frameless": self.frameless(),
             "maximized": self.window.is_maximized(),
             "home": st.show_home,
+            "uiLang": st.ui_language,
             "syncBtn": st.show_sync_button,
             "tabSearch": st.show_tab_search,
             "hover": st.hover_cards && !st.vertical_tabs,
@@ -1298,7 +1323,13 @@ impl Browser {
             },
             "blocked": active.map(|t| t.blocked).unwrap_or(0),
         });
-        let _ = self.chrome.evaluate_script(&format!("window.__state({v})"));
+        if let Ok(mut lang) = UI_LANG.lock() {
+            lang.clone_from(&st.ui_language);
+        }
+        let _ = self.chrome.evaluate_script(&format!(
+            "window.__state({v});window.__rmLang&&window.__rmLang({})",
+            json!(st.ui_language)
+        ));
     }
 
     fn send_page(&self, id: u32, v: Value) {
@@ -3252,6 +3283,7 @@ impl Browser {
                         "hide_cookie_popups" => st.hide_cookie_popups = flag,
                         "dark_pages" => st.dark_pages = flag,
                         "show_home" => st.show_home = flag,
+                        "ui_language" if crate::state::UI_LANGUAGES.contains(&text.as_str()) => st.ui_language = text,
                         "home_url" => st.home_url = text.trim().to_string(),
                         "show_sync_button" => st.show_sync_button = flag,
                         "show_tab_search" => st.show_tab_search = flag,

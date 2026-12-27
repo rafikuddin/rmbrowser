@@ -40,6 +40,7 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 - 🛡️ **Built-in blockers** — ads, trackers, pop-ups and cookie banners, plus dark pages
 - 🔑 **Passwords and autofill** — kept encrypted on your device
 - 🌐 **Translate pages** with Google Translate
+- 🗣️ **Browser in 9 languages**: English, বাংলা, हिन्दी, العربية, Español, Français, Português, Русский, 中文 (menus and main screens)
 - ☁️ **Backup to your own OneDrive**, with passwords locked by a separate backup password
 - 🔄 **Updates** — checks for new builds by itself (on Linux you install them yourself)
 - 📱 **On Android** — reading mode, listen to a page, voice search and a toolbar shortcut

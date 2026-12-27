@@ -35,6 +35,10 @@
   // ui/reader.js as a function (Reading mode and Listen to this page). The app puts it in; a test page that has none gets
   // null, and then those two rows say they cannot do it.
   const READER = /*__RM_READER__*/ null;
+  // ui/i18n.js as a function: the toolbar's words in other languages. Put in by the app, like the reader.
+  const I18N = /*__RM_I18N__*/ null;
+  const i18n = I18N ? I18N() : null;
+  let retranslate = null;
 
   /** A message for the app. */
   const send = (cmd, extra) => {
@@ -179,6 +183,15 @@
   const wrap = doc.createElement('div');
   wrap.className = 't';
   shadow.append(style, wrap);
+  if (i18n) {
+    const again = i18n.watch(shadow);
+    // another language was chosen: say everything again, and read it in that language's direction
+    retranslate = () => {
+      again();
+      wrap.dir = i18n.rtl() ? 'rtl' : 'ltr';
+    };
+    wrap.dir = i18n.rtl() ? 'rtl' : 'ltr';
+  }
 
   // ---------------------------------------------------------------- small helpers
   const ICON = {
@@ -557,6 +570,12 @@
     }).slice(0, 6);
   };
 
+  /** What the person typed, saved or opened is theirs: it is never translated. */
+  const theirs = e => {
+    e.setAttribute('translate', 'no');
+    return e;
+  };
+
   function drawEditorList() {
     if (!editorList) return;
     editorList.textContent = '';
@@ -567,16 +586,16 @@
         return;
       }
       for (const r of S.recents) {
-        editorList.append(rowButton(ICON.history, r, '', () => go(r, true), r));
+        editorList.append(theirs(rowButton(ICON.history, r, '', () => go(r, true), r)));
       }
       return;
     }
-    editorList.append(rowButton(ICON.search, q, '', () => go(q, !looksLikeSite(q)), q));
+    editorList.append(theirs(rowButton(ICON.search, q, '', () => go(q, !looksLikeSite(q)), q)));
     for (const p of sitesFor(q)) {
-      editorList.append(rowButton(p.b ? ICON.star : ICON.globe, p.t || shorten(p.u), shorten(p.u), () => go(p.u), shorten(p.u)));
+      editorList.append(theirs(rowButton(p.b ? ICON.star : ICON.globe, p.t || shorten(p.u), shorten(p.u), () => go(p.u), shorten(p.u))));
     }
     for (const s of suggestionsFor(q)) {
-      editorList.append(rowButton(ICON.search, s, '', () => go(s, true), s));
+      editorList.append(theirs(rowButton(ICON.search, s, '', () => go(s, true), s)));
     }
   }
 
@@ -622,7 +641,7 @@
     if (g) attrs.style = '--gc:' + gcolor(g);
     const card = el('div', attrs);
     card.append(el('div', { class: 'top' },
-      el('span', { class: 'ti', text: name }),
+      el('span', Object.assign({ class: 'ti', text: name }, t.title && !isInternal ? { translate: 'no' } : {})),
       iconBtn(ICON.close, 'Close ' + name, e => { e.stopPropagation(); send('closeTab', { id: t.id }); }),
     ));
     card.append(el('div', { class: 'body', text: isInternal ? '' : shorten(t.url) }));
@@ -631,7 +650,7 @@
 
   const groupHead = (g, count) => {
     const b = el('button', { class: 'ghead', 'aria-label': 'Edit group ' + (g.name || 'without a name'), style: '--gc:' + gcolor(g), on: { click: () => openGroupEditor(g) } });
-    b.append(el('span', { class: 'dot' }), el('span', { class: 'gn', text: g.name || 'Group without a name' }), el('span', { class: 'gc', text: count === 1 ? '1 tab' : count + ' tabs' }));
+    b.append(el('span', { class: 'dot' }), el('span', Object.assign({ class: 'gn', text: g.name || 'Group without a name' }, g.name ? { translate: 'no' } : {})), el('span', { class: 'gc', text: count === 1 ? '1 tab' : count + ' tabs' }));
     return b;
   };
 
@@ -684,7 +703,7 @@
       for (const g of S.tabs.groups) {
         const n = S.tabs.tabs.filter(t => t.g === g.id).length;
         const r = el('button', { class: 'row', style: '--gc:' + gcolor(g), on: { click: () => { send('groupAdd', { group: g.id }); toast('Tab added to ' + (g.name || 'the group')); setPanel(''); } } });
-        r.append(el('span', { class: 'dot' }), el('div', { class: 'col l1', text: g.name || 'Group without a name' }), el('span', { class: 'gc', text: n === 1 ? '1 tab' : n + ' tabs' }));
+        r.append(el('span', { class: 'dot' }), el('div', Object.assign({ class: 'col l1', text: g.name || 'Group without a name' }, g.name ? { translate: 'no' } : {})), el('span', { class: 'gc', text: n === 1 ? '1 tab' : n + ' tabs' }));
         p.append(r);
       }
       p.append(el('button', { class: 'row', on: { click: () => openGroupEditor(null) } }, el('span', { html: ICON.plus }), el('div', { class: 'col', text: 'New group' })));
@@ -1262,6 +1281,7 @@
     if (!m || typeof m !== 'object') return;
     switch (m.type) {
       case 'bar': {
+        if (i18n && typeof m.uiLang === 'string' && i18n.use(m.uiLang) && retranslate) retranslate();
         if (typeof m.url === 'string') S.url = m.url;
         if (typeof m.display === 'string') S.display = m.display;
         if (typeof m.title === 'string') S.title = m.title;

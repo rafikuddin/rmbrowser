@@ -30,6 +30,9 @@ const LICENSES_JS: &str = include_str!("../../../ui/licenses.js");
 const LOGO_PNG: &[u8] = include_bytes!("../../../assets/mark-256.png");
 /// The address bar, tab list and menu, drawn into every page. `__RM_TOKEN__` is replaced by the secret of this run.
 const BAR_JS: &str = include_str!("../../ui/phone-bar.js");
+/// The browser's words in other languages (a function), put into the toolbar and the pages where they say
+/// `/*__RM_I18N__*/ null`.
+const I18N_JS: &str = include_str!("../../../ui/i18n.js");
 /// Reading mode and "Listen to this page": the same script as the other versions (a function), put into the bar's script where
 /// it says `/*__RM_READER__*/ null`.
 const READER_JS: &str = include_str!("../../../ui/reader.js");
@@ -99,7 +102,8 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     };
     // the pages get the secret that their commands need; no web page can read them, or put them in a frame
     let body = if body.as_ptr() == PAGES_HTML.as_ptr() {
-        Cow::Owned(PAGES_HTML.replace("__RM_PAGE_TOKEN__", rules::page_token()).into_bytes())
+        let html = PAGES_HTML.replace("__RM_PAGE_TOKEN__", rules::page_token());
+        Cow::Owned(html.replace("/*__RM_I18N__*/ null", &format!("({I18N_JS}\n)")).into_bytes())
     } else {
         Cow::Borrowed(body)
     };
@@ -179,11 +183,16 @@ fn run() {
     let start = app.start_url();
 
     // the panel's copy of the toolbar script has no secret in it and no page around it
+    let i18n = format!("({I18N_JS}\n)");
+    let panel_js = BAR_JS.replace("/*__RM_I18N__*/ null", &i18n);
     let panel_html = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         </head><body style=\"margin:0;background:transparent\"><script>window.__RM_PANEL=true;\n{BAR_JS}\n</script></body></html>"
+         </head><body style=\"margin:0;background:transparent\"><script>window.__RM_PANEL=true;\n{panel_js}\n</script></body></html>"
     );
-    let bar_js = BAR_JS.replace("/*__RM_READER__*/ null", &format!("({READER_JS}\n)")).replace("__RM_TOKEN__", &token);
+    let bar_js = BAR_JS
+        .replace("/*__RM_READER__*/ null", &format!("({READER_JS}\n)"))
+        .replace("/*__RM_I18N__*/ null", &i18n)
+        .replace("__RM_TOKEN__", &token);
     let addons_js = format!(
         "window.__RM_CFG={};window.__RM_LIST={};\n{}",
         app.addon_cfg(),
