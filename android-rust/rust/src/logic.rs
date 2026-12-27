@@ -166,7 +166,7 @@ impl<H: Host> App<H> {
             }
         }
         let first = tabs.active().url.clone();
-        App {
+        let app = App {
             host,
             state,
             tabs,
@@ -191,7 +191,10 @@ impl<H: Host> App<H> {
             tr: translate::TabTr::default(),
             desktop_on: false,
             upd: update::Upd::new(),
-        }
+        };
+        // before the first page asks for anything
+        app.sync_blocker();
+        app
     }
 
     /// The address the web view starts with.
@@ -290,8 +293,20 @@ impl<H: Host> App<H> {
         )
     }
 
+    /// Tells the blocker in the web view itself how the switches are set (see adblock.rs).
+    fn sync_blocker(&self) {
+        let s = &self.state.settings;
+        crate::adblock::set(crate::adblock::Switches {
+            ads: s.block_ads,
+            trackers: s.block_trackers,
+            popups: s.block_popups,
+            off: s.addon_off_sites.iter().map(String::as_str).chain(AUTH_HOSTS).map(str::to_lowercase).collect(),
+        });
+    }
+
     /// Sends the switches to the web page that is shown (the pages of the browser itself have no add-ons).
     fn push_addons(&self) {
+        self.sync_blocker();
         self.host.eval(&format!("window.__rmCfg&&window.__rmCfg({})", self.addon_cfg()));
     }
 
@@ -748,6 +763,7 @@ impl<H: Host> App<H> {
     /// Remembers the open tabs for the next start: the addresses of the tabs that are not private, the tab groups, and last
     /// which tab was active (see `Tabs::save_lines`).
     fn persist(&mut self) {
+        self.sync_blocker();
         let urls = self.tabs.save_lines();
         if urls != self.state.restore_tabs {
             self.state.restore_tabs = urls;

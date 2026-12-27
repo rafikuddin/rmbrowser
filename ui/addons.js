@@ -243,13 +243,18 @@
     '.taboola', '[id^="taboola-"]', '.trc_rbox_container', '.trc_related_container', '.OUTBRAIN', '.ob-smartfeed-wrapper', '.mgid',
     '.ad-banner', '.ad-container', '.ad-slot', '.ad-unit', '.ad-wrapper', '.ad-leaderboard', '.advertisement', '.advertisements', '.advert',
     '#ad-banner', '#ad-container', '#ad_banner', '#adBanner', '.google-auto-placed', '.gpt-ad', '.dfp-ad',
-    '#carbonads', '.carbon-wrap', '#buysellads'
+    '#carbonads', '.carbon-wrap', '#buysellads',
+    '[data-ad-slot]', '[data-ad-client]', '[data-ad-unit]', '[data-adunit]', '[id^="ad-slot"]', '.ads-container', '.adsbox', '.ad-box',
+    '.ad-placeholder', '.ad_unit', '.ad_wrapper', '.ad_container', '.ad-area', 'iframe[src*="amazon-adsystem.com"]'
   ].join(',') + '{display:none!important}';
   var YT_CSS = [
     '.video-ads', '.ytp-ad-module', '.ytp-ad-overlay-container', '#player-ads', '#masthead-ad',
     'ytd-ad-slot-renderer', 'ytd-in-feed-ad-layout-renderer', 'ytd-promoted-sparkles-web-renderer', 'ytd-promoted-video-renderer',
     'ytd-display-ad-renderer', 'ytd-banner-promo-renderer', 'ytd-statement-banner-renderer', 'ytd-companion-slot-renderer',
-    'ytd-action-companion-ad-renderer', 'ytd-player-legacy-desktop-watch-ads-renderer'
+    'ytd-action-companion-ad-renderer', 'ytd-player-legacy-desktop-watch-ads-renderer',
+    // the phone site (m.youtube.com) has its own names
+    'ad-slot-renderer', 'ytm-ad-slot-renderer', 'ytm-companion-ad-renderer', 'ytm-companion-slot', 'ytm-promoted-video-renderer',
+    'ytm-promoted-sparkles-web-renderer', 'ytm-promoted-sparkles-text-search-renderer'
   ].join(',') + '{display:none!important}';
   var COOKIE_CSS = [
     '#onetrust-consent-sdk', '#onetrust-banner-sdk', '.onetrust-pc-dark-filter', '#CybotCookiebotDialog', '#CybotCookiebotDialogBodyUnderlay',
@@ -366,7 +371,39 @@
     };
   }
 
-  // ---------------------------------------------------------------- YouTube video ads
+  // ---------------------------------------------------------------- YouTube: take the ads out of what the player is told
+  // The video ads come from the same servers as the video, so no block list can stop them. The player learns about them
+  // from the data of the video: without those parts it has no ad to play.
+  if ((LIVE || on('ads')) && isYT) {
+    var AD_PARTS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
+    var drop = function (o) {
+      if (!o || typeof o !== 'object') return;
+      for (var i = 0; i < AD_PARTS.length; i++) if (AD_PARTS[i] in o) delete o[AD_PARTS[i]];
+    };
+    var prune = function (o) {
+      safe(function () { if (on('ads') && o && typeof o === 'object') { drop(o); drop(o.playerResponse); } });
+      return o;
+    };
+    safe(function () {
+      var parse0 = JSON.parse;
+      JSON.parse = function () { return prune(parse0.apply(this, arguments)); };
+    });
+    safe(function () {
+      var json0 = W.Response.prototype.json;
+      W.Response.prototype.json = function () { return json0.apply(this, arguments).then(prune); };
+    });
+    // the first video's data is written into the page itself
+    safe(function () {
+      var first;
+      Object.defineProperty(W, 'ytInitialPlayerResponse', {
+        configurable: true, enumerable: true,
+        get: function () { return first; },
+        set: function (v) { first = prune(v); }
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- YouTube video ads that still show
   // Best effort: click "Skip" when it shows, otherwise jump to the end of the ad. YouTube changes often.
   if ((LIVE || on('ads')) && isYT) {
     var muted = false, wasMuted = false;

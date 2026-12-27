@@ -125,3 +125,5 @@ Early builds. Much of it has not been tried on real devices. Found a problem? [O
 [Privacy Policy](https://rafikuddin.github.io/rmbrowser/privacy.html) · [Terms of Service](https://rafikuddin.github.io/rmbrowser/terms.html) · [Apache License 2.0](LICENSE)
 
 © 2026 The RM Browser Authors
+
+The Android ad blocker uses the domain list of [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT).

@@ -372,6 +372,7 @@ ui/autofill.js   runs in every tab: finds login and address fields, reports a se
 ui/omnibox.html  the list under the address bar (suggestions while typing)
 ui/pwpopup.html  the browser's own list of suggestions, its "Save password?" box and its translate box (like Chrome's)
 ui/blocklist.txt the list of ad and tracker hosts (shared with the Android app)
+ui/adhosts.txt   the big domain list for the Android app's network blocker (made by packaging/adhosts.py)
 assets/          logo files (see below)
 build.rs         Windows icon for the .exe
 packaging/       Windows installer script (Inno Setup), macOS Info.plist, Linux .desktop file, used by the GitHub build
@@ -642,7 +643,15 @@ entries. Nothing is blocked by a whole-site rule such as `google.com` or `youtub
   tags that appear in the page. The settings are put into each tab's start script when the tab is made.
   **Changing a setting reloads your open web pages the next time you switch to them** (the current page reloads at once
   when you pause or resume a site). Private tabs are not rebuilt, so they keep the settings they were opened with.
-- **Phone:** the Rust app runs the same script (see "Android in Rust").
+- **Phone:** the Rust app runs the same script (see "Android in Rust") and also blocks requests themselves, before they
+  are sent. `AdBlock.java` wraps wry's `WebViewClient` (and covers service workers) and asks `adblock.rs` about each
+  request. `adblock.rs` uses `ui/blocklist.txt` plus `ui/adhosts.txt`, about 86,000 domains from
+  [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT). A site's own requests are let through (address rules still
+  apply), and paused sites and the Microsoft sign-in pages are left alone. A page you open yourself is not blocked; a page
+  that redirects by itself to a listed domain, or anything under `[popups]`, is. The list only changes when the app is
+  updated. To refresh it, download the `hosts` and `license.txt` files of that project and run
+  `python3 -I packaging/adhosts.py hosts license.txt`. Requests blocked this way are not counted in the menu.
+- **YouTube:** the script also removes the ad entries from the data the player reads.
 - **Pause on this site** keeps a list of sites (`addon_off_sites` in the saved data). A paused site also covers its
   subdomains. The list is cleaned when it is loaded, because it ends up inside a script.
 - The count in the menu is the number of requests and tags that were stopped on the current page.
@@ -654,8 +663,9 @@ entries. Nothing is blocked by a whole-site rule such as `google.com` or `youtub
   element is removed, but the request may already have gone out, and a static script tag may still run. Ads that load
   later from JavaScript are stopped. A full fix on Windows needs the WebView2
   resource-request hook, which `wry` does not offer yet.
-- It is not as complete as a big list such as uBlock Origin's: the list is about 140 entries. Some ads and some anti-ad-block
-  walls will get through.
+- On computers it is not as complete as a big list such as uBlock Origin's: `ui/blocklist.txt` is small (the large list
+  is used by the Android app only). Some ads and some anti-ad-block walls will get through.
+- Ads served from a site's own address (as on Facebook) cannot be blocked by domain.
 - Skipping YouTube ads is best effort. YouTube changes its page often, so it may stop working until the script is updated.
 - Dark pages is a colour trick (invert, then flip the hues back, with pictures and video turned the right way again).
   It is fine for text pages and looks odd on some sites. Turn it off for those with Pause, or switch the add-on off.

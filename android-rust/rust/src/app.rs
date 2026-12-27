@@ -68,6 +68,21 @@ pub extern "system" fn Java_app_rmbrowser_phone_Bridge_autofillScript(env: JNIEn
 }
 
 /// `Bridge.event(String)`: what the Java side tells the program.
+/// `AdBlock.java` asks, on one of the web view's threads, whether a request is to be stopped.
+#[no_mangle]
+pub extern "system" fn Java_app_rmbrowser_phone_AdBlock_blocked(
+    mut env: JNIEnv,
+    _class: JClass,
+    address: JString,
+    page: JString,
+    navigation: jni::sys::jboolean,
+    by_itself: jni::sys::jboolean,
+) -> jni::sys::jboolean {
+    let Ok(address) = env.get_string(&address).map(String::from) else { return 0 };
+    let page = env.get_string(&page).map(String::from).unwrap_or_default();
+    crate::adblock::blocked(&address, &page, navigation != 0, by_itself != 0).into()
+}
+
 #[no_mangle]
 pub extern "system" fn Java_app_rmbrowser_phone_Bridge_event(mut env: JNIEnv, _class: JClass, json: JString) {
     let text: String = match env.get_string(&json) {

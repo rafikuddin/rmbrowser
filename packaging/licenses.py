@@ -149,6 +149,8 @@ def main():
          "https://kotlinlang.org", [apache]),
         ("Microsoft Edge WebView2 Loader — Windows only", "BSD-3-Clause", "Microsoft Corporation",
          "https://developer.microsoft.com/microsoft-edge/webview2/", [keep(BSD3)]),
+        ("StevenBlack/hosts (ad and tracker domain list) — Android only", "MIT", "Steven Black",
+         "https://github.com/StevenBlack/hosts", [keep(MIT.format(who="Steven Black"))]),
     ]
     rows = [{"n": n, "v": "", "l": l, "a": a, "u": u, "t": t} for n, l, a, u, t in extra] + rows
 

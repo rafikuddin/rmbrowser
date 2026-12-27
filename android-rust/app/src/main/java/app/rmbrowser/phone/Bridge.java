@@ -124,6 +124,7 @@ final class Bridge {
         fill.install(view); // at once: the first page must have it
         view.post(() -> {
             sites.attach(view);
+            AdBlock.attach(view);
             view.setDownloadListener((url, userAgent, contentDisposition, mimeType, length) ->
                     download(url, userAgent, contentDisposition, mimeType));
         });

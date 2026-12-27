@@ -13,6 +13,7 @@
 
 #![allow(dead_code)]
 
+mod adblock;
 mod logic;
 mod rules;
 
