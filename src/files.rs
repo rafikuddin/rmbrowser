@@ -12,6 +12,49 @@ pub fn plain_name(name: &str) -> bool {
         && !name.chars().any(|c| c.is_control())
 }
 
+/// A name a person typed for Rename: the name to use, or None when a file cannot be called that. The rules are
+/// those of Windows (the strictest), on every system.
+pub fn new_name(raw: &str) -> Option<&str> {
+    let name = raw.trim();
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.ends_with(|c: char| ('1'..='9').contains(&c)));
+    (plain_name(name)
+        && !name.contains(['<', '>', '"', '|', '?', '*'])
+        && !name.ends_with('.')
+        && !device
+        && name.len() <= 240)
+        .then_some(name)
+}
+
+/// Why a downloaded file was not renamed.
+#[derive(Debug, PartialEq)]
+pub enum RenameError {
+    /// It is not where it was saved any more.
+    Missing,
+    /// Another file already has the new name.
+    Taken,
+    Failed(String),
+}
+
+/// Renames a file inside its folder. `new` comes from [`new_name`]. Another file is never written over.
+pub fn rename(folder: &str, old: &str, new: &str) -> Result<(), RenameError> {
+    let from = file_path(folder, old).filter(|p| p.is_file()).ok_or(RenameError::Missing)?;
+    let to = file_path(folder, new).ok_or_else(|| RenameError::Failed("not a file name".into()))?;
+    // Windows and macOS see "A.txt" and "a.txt" as one file, so a change of capitals looks for that exact name.
+    let taken = if old.to_lowercase() == new.to_lowercase() {
+        std::fs::read_dir(folder).map_or(true, |mut list| list.any(|e| e.map_or(true, |e| e.file_name() == new)))
+    } else {
+        to.symlink_metadata().is_ok()
+    };
+    if taken {
+        return Err(RenameError::Taken);
+    }
+    std::fs::rename(from, to).map_err(|e| RenameError::Failed(e.to_string()))
+}
+
 /// Could opening this file run a program? The Downloads page asks before opening one of these.
 pub fn can_run(name: &str) -> bool {
     const ENDINGS: &[&str] = &[
@@ -123,5 +166,41 @@ pub fn reveal(path: &Path) -> bool {
         // No portable way to select a file: open its folder.
         let _ = path;
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_names() {
+        assert_eq!(new_name("  Sales Report.xlsx "), Some("Sales Report.xlsx"));
+        assert_eq!(new_name("রিপোর্ট.pdf"), Some("রিপোর্ট.pdf"));
+        for bad in [
+            "", "  ", ".", "..", "a/b", "a\\b", "a:b", "a?b", "a*", "a|b", "<a>", "a\"b", "end.", "CON", "nul.txt",
+            "Com1.log",
+        ] {
+            assert_eq!(new_name(bad), None, "{bad:?}");
+        }
+        assert!(new_name("console.txt").is_some() && new_name("com10").is_some());
+    }
+
+    #[test]
+    fn rename_never_writes_over_another_file() {
+        let dir = std::env::temp_dir().join(format!("rmb-rename-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.to_str().unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        assert_eq!(rename(folder, "a.txt", "b.txt"), Err(RenameError::Taken));
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b");
+        assert_eq!(rename(folder, "a.txt", "c.txt"), Ok(()));
+        assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "a");
+        assert_eq!(rename(folder, "c.txt", "C.txt"), Ok(()));
+        assert!(dir.join("C.txt").exists());
+        assert_eq!(rename(folder, "gone.txt", "d.txt"), Err(RenameError::Missing));
+        assert_eq!(rename(folder, "../a.txt", "d.txt"), Err(RenameError::Missing));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

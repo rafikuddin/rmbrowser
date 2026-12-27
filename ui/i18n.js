@@ -142,6 +142,10 @@ No downloads yet|এখনো কোনো ডাউনলোড নেই|अ�
 Open file|ফাইল খুলুন|फ़ाइल खोलें|فتح الملف|Abrir archivo|Ouvrir le fichier|Abrir arquivo|Открыть файл|打开文件
 Delete file|ফাইল ডিলিট করুন|फ़ाइल मिटाएँ|حذف الملف|Eliminar archivo|Supprimer le fichier|Excluir arquivo|Удалить файл|删除文件
 Remove from list|তালিকা থেকে সরান|सूची से हटाएँ|إزالة من القائمة|Quitar de la lista|Retirer de la liste|Remover da lista|Убрать из списка|从列表中移除
+Open containing folder|ফাইলের ফোল্ডার খুলুন|फ़ाइल वाला फ़ोल्डर खोलें|فتح المجلد المحتوي|Abrir carpeta contenedora|Ouvrir le dossier contenant|Abrir a pasta do arquivo|Открыть папку с файлом|打开所在文件夹
+Rename|নাম বদলান|नाम बदलें|إعادة التسمية|Cambiar nombre|Renommer|Renomear|Переименовать|重命名
+New name|নতুন নাম|नया नाम|الاسم الجديد|Nombre nuevo|Nouveau nom|Novo nome|Новое имя|新名称
+More actions|আরও অপশন|और विकल्प|المزيد من الإجراءات|Más acciones|Plus d’actions|Mais ações|Другие действия|更多操作
 All files|সব ফাইল|सभी फ़ाइलें|كل الملفات|Todos los archivos|Tous les fichiers|Todos os arquivos|Все файлы|所有文件
 Documents|ডকুমেন্ট|दस्तावेज़|المستندات|Documentos|Documents|Documentos|Документы|文档
 Images|ছবি|इमेज|الصور|Imágenes|Images|Imagens|Изображения|图片

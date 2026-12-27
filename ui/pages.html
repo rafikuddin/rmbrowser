@@ -205,6 +205,16 @@ details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
 .sbtn:hover{background:var(--hover)}
 .dlx{flex:none;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--muted)}
 .dlx:hover{background:var(--hover);color:var(--fg)}
+.dlmw{position:relative;flex:none}
+.dlmore{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--muted)}
+.dlmore:hover,.dlmore[aria-expanded=true]{background:var(--hover);color:var(--fg)}
+.dlmore svg{fill:currentColor}
+.dlpop{position:absolute;inset-inline-end:0;top:36px;z-index:5;min-width:220px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:var(--shadow)}
+.dlpop.up{top:auto;bottom:36px}
+.dlpop button{display:block;width:100%;min-height:36px;padding:0 12px;border:0;border-radius:8px;background:transparent;font-size:14px;text-align:start;white-space:nowrap}
+.dlpop button:hover,.dlpop button:focus-visible{background:var(--hover)}
+.dlren{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.dlren input{flex:1 1 220px;min-width:0;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--fg);font:inherit;font-size:13px}
 .dlbad{color:var(--danger)}
 .dlask{flex-basis:100%;font-size:13px}
 .lnk{padding:0;border:0;background:none;color:var(--accent);text-decoration:underline;font:inherit}
@@ -266,6 +276,7 @@ const I = {
   cloud: ico('<path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.2A4.5 4.5 0 0117 18z"/>'),
   cloudOk: ico('<path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.2A4.5 4.5 0 0117 18z"/><path d="M9.5 13l2 2 3.5-3.5"/>'),
   x: ico('<path d="M6 6l12 12M18 6L6 18"/>'),
+  more: ico('<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>'),
 };
 
 const route = (location.pathname.replace(/^\/+/, '').split('/')[0]) || 'newtab';
@@ -563,6 +574,32 @@ const dlTime = t => String(t || '').split(',').slice(1).join(',').trim();
 
 const dlKey = d => JSON.stringify([d.name, d.folder || '', d.time]);
 
+// The ⋮ button of a finished download and its menu.
+function dlMenuHtml(d, i) {
+  const open = F.dlMenu === dlKey(d);
+  const item = (a, label, cls) => `<button role="menuitem"${cls ? ` class="${cls}"` : ''} data-a="${a}" data-i="${i}">${label}</button>`;
+  return `<div class="dlmw"><button class="dlmore" data-a="dlMenu" data-i="${i}" aria-haspopup="menu" aria-expanded="${open}" aria-label="More actions" title="More actions">${I.more}</button>` +
+    (open ? `<div class="dlpop${F.dlUp ? ' up' : ''}" role="menu">` + item('dlOpen', 'Open file') + item('dlShow', 'Open containing folder') +
+      item('dlRen', 'Rename') + item('dlDel', 'Delete file', 'dlbad') + '</div>' : '') + '</div>';
+}
+
+// Only the list is drawn again, so the search box keeps what is typed in it.
+function dlRedraw() {
+  const l = $('#dllist');
+  if (l) l.innerHTML = dlList();
+}
+
+// Opens the menu of one download (above the button when there is no room below), or closes it with null.
+function dlSetMenu(key) {
+  F.dlMenu = key; F.dlUp = false;
+  dlRedraw();
+  const m = $('.dlpop');
+  if (!m) return;
+  const r = m.getBoundingClientRect();
+  if (r.bottom > innerHeight && r.top - r.height - 40 > 0) { F.dlUp = true; m.classList.add('up'); }
+  m.querySelector('button').focus({ preventScroll: true });
+}
+
 function dlList() {
   const where = S.download_path ? 'in ' + S.download_path : 'to your Downloads folder';
   if (!S.downloads.length) return empty('No downloads yet', 'Files you download are saved ' + where + '.');
@@ -575,21 +612,23 @@ function dlList() {
     if (dd !== day) { day = dd; out += `<div class="gl dlday">${esc(dd)}</div>`; }
     const st = d.status || 'done';
     const tile = DLC.find(c => c[0] === dlKind(d.name))[2];
-    let sub, btns = '';
+    let sub, btns = '', menu = '';
     if (d.removed) sub = 'Removed';
     else if (st === 'downloading') sub = 'Downloading…<span class="prog" role="progressbar" aria-label="Downloading"><i></i></span>';
     else if (st === 'failed') sub = '<span class="dlbad">Download failed</span>';
     else {
       sub = esc(dlTime(d.time) + (d.folder ? ' · ' + d.folder : ''));
-      const open = `<button class="sbtn" data-a="dlOpen" data-i="${i}">Open file</button>`;
-      if (phone) btns = `<div class="dlb">${open}</div>`;
-      else if (d.folder) btns = F.dlAsk === dlKey(d)
+      if (phone) btns = `<div class="dlb"><button class="sbtn" data-a="dlOpen" data-i="${i}">Open file</button></div>`;
+      else if (d.folder) {
         // the browser asks for this before it opens a file that could run a program
-        ? `<div class="dlb" role="alert"><span class="dlask">This file can run programs on your computer.</span><button class="sbtn" data-a="dlRun" data-i="${i}">Open anyway</button><button class="sbtn" data-a="dlNo">Cancel</button></div>`
-        : `<div class="dlb">${open}<button class="sbtn" data-a="dlShow" data-i="${i}">Open containing folder</button><button class="sbtn" data-a="dlDel" data-i="${i}">Delete file</button></div>`;
+        if (F.dlAsk === dlKey(d)) btns = `<div class="dlb" role="alert"><span class="dlask">This file can run programs on your computer.</span><button class="sbtn" data-a="dlRun" data-i="${i}">Open anyway</button><button class="sbtn" data-a="dlNo">Cancel</button></div>`;
+        else if (F.dlRen === dlKey(d)) btns = `<form class="dlren" id="dlrenform" data-i="${i}"><input id="dlnew" data-keep="1" aria-label="New name" value="${esc(F.dlNew)}" maxlength="240" spellcheck="false" autocomplete="off">` +
+          `<button type="submit" class="sbtn">Save</button><button type="button" class="sbtn" data-a="dlRenNo">Cancel</button></form>`;
+        menu = dlMenuHtml(d, i);
+      }
     }
     out += `<div class="dc${d.removed ? ' gone' : ''}"><span class="dic" aria-hidden="true">${tile}</span>` +
-      `<div class="dtx"><div class="dn" translate="no">${esc(d.name)}</div><div class="sub">${sub}</div>${btns}</div>` +
+      `<div class="dtx"><div class="dn" translate="no">${esc(d.name)}</div><div class="sub">${sub}</div>${btns}</div>` + menu +
       (phone ? '' : `<button class="dlx" data-a="dlRm" data-i="${i}" aria-label="Remove ${esc(d.name)} from the list" title="Remove from list">${I.x}</button>`) + `</div>`;
   }
   return out;
@@ -1551,15 +1590,40 @@ function act(a, d) {
     case 'dlCat': F.dlcat = d.c; render(); break;
     case 'dlOpen': case 'dlRun': {
       const it = S.downloads[+d.i];
-      F.dlAsk = null;
+      F.dlAsk = F.dlMenu = null;
       if (it) post({ cmd: 'downloadOpen', name: it.name, folder: it.folder || '', time: it.time, run: a === 'dlRun' });
-      if (a === 'dlRun') render();
+      dlRedraw();
+      break;
+    }
+    case 'dlMenu': {
+      const it = S.downloads[+d.i];
+      F.dlAsk = F.dlRen = null;
+      if (it) dlSetMenu(F.dlMenu === dlKey(it) ? null : dlKey(it));
+      break;
+    }
+    case 'dlRen': {
+      const it = S.downloads[+d.i];
+      if (!it) break;
+      F.dlMenu = F.dlAsk = null; F.dlRen = dlKey(it); F.dlNew = it.name;
+      dlRedraw();
+      const el = $('#dlnew');
+      // the name is selected without its ending, so typing keeps the file type
+      if (el) { el.focus(); const dot = it.name.lastIndexOf('.'); el.setSelectionRange(0, dot > 0 ? dot : it.name.length); }
+      break;
+    }
+    case 'dlRenNo': F.dlRen = null; dlRedraw(); break;
+    case 'dlRenSave': {
+      const it = S.downloads[+d.i], to = String(F.dlNew || '').trim();
+      // the box stays open until the app has renamed the file, so a refused name can be corrected
+      if (it && to && to !== it.name) post({ cmd: 'downloadRename', name: it.name, folder: it.folder || '', time: it.time, to });
+      else { F.dlRen = null; dlRedraw(); }
       break;
     }
     case 'dlNo': F.dlAsk = null; render(); break;
     case 'dlShow': case 'dlDel': case 'dlRm': {
       const it = S.downloads[+d.i];
       if (it) post({ cmd: a === 'dlShow' ? 'downloadShow' : a === 'dlDel' ? 'downloadDelete' : 'downloadRemove', name: it.name, folder: it.folder || '', time: it.time });
+      F.dlMenu = null; dlRedraw();
       break;
     }
     case 'dlClear': post({ cmd: 'downloadsClear' }); break;
@@ -1647,6 +1711,7 @@ document.addEventListener('click', e => {
     return;
   }
   const b = e.target.closest('[data-a]');
+  if (F.dlMenu && !e.target.closest('.dlmw')) dlSetMenu(null);
   if (b && !b.disabled) act(b.dataset.a, b.dataset);
 });
 
@@ -1704,6 +1769,11 @@ document.addEventListener('submit', e => {
     goSub('site/' + encodeURIComponent(h));
     return;
   }
+  if (e.target.id === 'dlrenform') {
+    e.preventDefault();
+    act('dlRenSave', e.target.dataset);
+    return;
+  }
   if (e.target.id === 'xform') {
     e.preventDefault();
     const v = ($('#xsite').value || '').trim();
@@ -1735,6 +1805,7 @@ document.addEventListener('input', e => {
   }
   else if (e.target.id === 'lgq') { F.lgq = e.target.value; render(); }
   else if (e.target.id === 'sq') { F.sq = e.target.value; render(); }
+  else if (e.target.id === 'dlnew') F.dlNew = e.target.value;
   else if (e.target.id === 'dlq') {
     F.dlq = e.target.value;
     const l = $('#dllist');
@@ -1751,6 +1822,20 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && W.step && W.step !== 'wait' && W.step !== 'restoring' && W.step !== 'load') {
     if (route === 'welcome' && W.step === 'provider') return;
     closeDialog();
+    return;
+  }
+  if (e.key === 'Escape' && F.dlMenu) {
+    const i = $('.dlpop button').dataset.i;
+    dlSetMenu(null);
+    const back = $(`.dlmore[data-i="${i}"]`);
+    if (back) back.focus();
+    return;
+  }
+  if (e.key === 'Escape' && F.dlRen && e.target.id === 'dlnew') { F.dlRen = null; dlRedraw(); return; }
+  if (F.dlMenu && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target.closest('.dlpop')) {
+    e.preventDefault();
+    const items = [...document.querySelectorAll('.dlpop button')];
+    items[(items.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
     return;
   }
   // Arrow keys move through the list of backups.

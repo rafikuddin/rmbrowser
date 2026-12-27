@@ -348,7 +348,7 @@ src/browser.rs   tabs, layout, menu, IPC between the pages and Rust
 src/state.rs     saved data (JSON)
 src/oauth.rs     sign-in (PKCE, loopback), token refresh
 src/launch.rs    a web link given on the command line, and starting again after a quit (standard library only)
-src/files.rs     the Downloads page's file checks, Open file and Open containing folder (standard library only)
+src/files.rs     the Downloads page's file checks, Open file, Open containing folder and Rename (standard library only)
 src/sites.rs     computers: what a website may use (location, camera, microphone, notifications)
 src/permissions.rs  computers: puts those rules in front of each web view
 src/update.rs    looks for a newer build on GitHub, downloads and checks it, starts the install
@@ -880,6 +880,8 @@ shape depends on the `wry` / `tao` version:
   to its card (by the path `wry` gives to the completed handler, else the oldest running one). If a card stays on
   *Downloading* after the file is done, or a failed download shows as done, that matching is the place to look. The page
   itself was tested in a desktop browser at normal and phone width
+- Downloads **Rename** (computers only): the ⋮ menu of a finished file. The name rules and the "never write over another
+  file" check are in `src/files.rs` with unit tests; it has not been run on a real Windows or macOS system
 - Downloads settings (new): the Rust is not compiled, and the windows were only tested on Linux against fake `zenity` and
   `kdialog` programs (chosen, cancelled, failing, missing, a window that never closes). **Never run:** the Windows PowerShell
   folder and Save As windows, and the macOS `osascript` ones. Things to look for: **Change** or the Save As window does not

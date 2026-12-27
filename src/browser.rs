@@ -3545,6 +3545,42 @@ impl Browser {
                 self.state.save();
                 self.push_all_pages();
             }
+            "downloadRename" => {
+                let Some(i) = self.find_download(v) else { return };
+                let d = self.state.downloads[i].clone();
+                if d.removed || d.status == "downloading" || d.status == "failed" {
+                    return;
+                }
+                let typed = s("to");
+                let Some(new) = files::new_name(&typed) else {
+                    self.toast(id, "A file name cannot use \\ / : * ? \" < > | or end with a dot");
+                    return;
+                };
+                if new == d.name {
+                    return;
+                }
+                match files::rename(&d.folder, &d.name, new) {
+                    Ok(()) => {
+                        // every entry for this file gets the new name
+                        for e in self.state.downloads.iter_mut() {
+                            if !e.removed && e.name == d.name && files::same_folder(&e.folder, &d.folder) {
+                                e.name = new.to_string();
+                            }
+                        }
+                        self.state.save();
+                        self.push_all_pages();
+                        self.refresh_bubble();
+                    }
+                    Err(files::RenameError::Missing) => {
+                        self.download_gone(v);
+                        self.toast(id, "That file is not there any more");
+                    }
+                    Err(files::RenameError::Taken) => self.toast(id, "A file with that name is already there"),
+                    Err(files::RenameError::Failed(e)) => {
+                        self.toast(id, &format!("Could not rename the file. Close it if it is open. ({e})"));
+                    }
+                }
+            }
             "downloadRemove" => {
                 if let Some(i) = self.find_download(v) {
                     self.state.downloads.remove(i);
