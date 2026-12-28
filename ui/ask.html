@@ -40,6 +40,7 @@ if (th === 'Light') document.documentElement.dataset.theme = 'light';
 else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
 // Rust calls this after a button: what happened.
 window.__ask = t => { document.getElementById('msg').textContent = t; };
+post({ cmd: 'askReady' });
 </script>
 </body>
 </html>

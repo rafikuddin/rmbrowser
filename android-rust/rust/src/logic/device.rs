@@ -101,6 +101,7 @@ impl<H: Host> App<H> {
             "toast" => self.toast(v["text"].as_str().unwrap_or("")),
             "videoStream" => self.video_stream(&v),
             "pageText" => self.page_text(&v),
+            "selection" => self.selection(v["what"].as_str().unwrap_or("")),
             "download" => self.download_started(v["name"].as_str().unwrap_or(""), v["id"].as_i64().unwrap_or(0)),
             "downloadDone" => self.download_done(v["name"].as_str().unwrap_or(""), v["ok"].as_bool().unwrap_or(false)),
             "perm" => {
@@ -159,7 +160,56 @@ impl<H: Host> App<H> {
         }
     }
 
+    /// An action of the selection bar: the phone reads what is selected and answers with pageText.
+    fn selection(&mut self, what: &str) {
+        if matches!(what, "claude" | "search" | "translate" | "link") && web(&self.tabs.active().url) {
+            self.phone(json!({ "do": "pageText", "kind": format!("sel:{what}"), "js": ask::SCRIPT }));
+        }
+    }
+
+    /// The selection the page answered with, and the action that was chosen for it.
+    fn selection_text(&mut self, what: &str, answer: &str) {
+        let v: Value = serde_json::from_str(answer).unwrap_or(Value::Null);
+        let text = v["s"].as_str().unwrap_or("").trim().to_string();
+        if text.is_empty() {
+            self.toast("Nothing is selected.");
+            return;
+        }
+        let private = self.tabs.active().private;
+        let s = &self.state.settings;
+        let lang = translate::target(&s.translate_target, &s.languages);
+        let to = match what {
+            "claude" => {
+                if let Ok(message) = ask::prompt(ask::Kind::About, answer, &lang) {
+                    self.phone(json!({ "do": "copyText", "text": message }));
+                    self.open_claude();
+                    self.toast("Copied. Press and hold in Claude's box, then paste.");
+                }
+                return;
+            }
+            "link" => {
+                let link = ask::highlight_link(&self.tabs.active().url, &text);
+                self.phone(json!({ "do": "copyText", "text": link }));
+                self.toast("Link copied.");
+                return;
+            }
+            "search" => rules::search_url(&text.chars().take(300).collect::<String>(), &s.engine),
+            "translate" => ask::translate_link(&text, translate::google_code(&lang).as_deref().unwrap_or("en")),
+            _ => None,
+        };
+        let Some(to) = to else { return };
+        if private {
+            self.new_private_tab();
+        } else {
+            self.new_tab();
+        }
+        self.navigate(&to);
+    }
+
     fn page_text(&mut self, v: &Value) {
+        if let Some(what) = v["kind"].as_str().and_then(|k| k.strip_prefix("sel:")) {
+            return self.selection_text(what, v["answer"].as_str().unwrap_or(""));
+        }
         let Some(kind) = v["kind"].as_str().and_then(ask::Kind::parse) else { return };
         let s = &self.state.settings;
         let lang = translate::target(&s.translate_target, &s.languages);
@@ -424,6 +474,20 @@ mod tests {
         let copied = asked(&log).into_iter().find(|a| a["do"] == "copyText").unwrap();
         assert!(copied["text"].as_str().unwrap().contains("Once upon a time"));
         assert_eq!(app.tabs.active().url, "https://claude.ai/new");
+    }
+
+    #[test]
+    fn the_selection_bar_searches_and_links_what_is_selected() {
+        let (mut app, log) = app();
+        on_web(&mut app, WEB);
+        app.on_android(r#"{"ev":"selection","what":"link"}"#);
+        assert_eq!(last(&log)["kind"], "sel:link");
+        let answer = json!({"t": "A", "u": WEB, "s": "two words", "b": "two words"}).to_string();
+        app.on_android(&json!({"ev": "pageText", "kind": "sel:link", "answer": answer}).to_string());
+        let copied = asked(&log).into_iter().find(|a| a["do"] == "copyText").unwrap();
+        assert_eq!(copied["text"], "https://example.com/a#:~:text=two%20words");
+        app.on_android(&json!({"ev": "pageText", "kind": "sel:search", "answer": answer}).to_string());
+        assert!(app.tabs.active().url.contains("two+words") && app.tabs.len() == 2);
     }
 
     #[test]

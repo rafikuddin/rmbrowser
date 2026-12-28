@@ -12,6 +12,17 @@ Ask about this page|এই পেজ নিয়ে প্রশ্ন|इस �
 Explain|বুঝিয়ে দিন|समझाएँ|اشرح|Explicar|Expliquer|Explicar|Объяснить|解释
 Rewrite|নতুন করে লিখুন|दोबारा लिखें|أعد الصياغة|Reescribir|Reformuler|Reescrever|Переписать|改写
 New chat|নতুন চ্যাট|नई चैट|محادثة جديدة|Nuevo chat|Nouvelle discussion|Novo chat|Новый чат|新对话
+Copy|কপি|कॉपी करें|نسخ|Copiar|Copier|Copiar|Копировать|复制
+Copy link to highlight|হাইলাইটের লিংক কপি করুন|हाइलाइट का लिंक कॉपी करें|نسخ رابط التمييز|Copiar enlace al texto destacado|Copier le lien vers le passage|Copiar link do destaque|Копировать ссылку на фрагмент|复制指向突出显示内容的链接
+Ask Claude about|Claude-কে জিজ্ঞেস করুন:|Claude से पूछें:|اسأل Claude عن|Preguntar a Claude sobre|Demander à Claude à propos de|Perguntar ao Claude sobre|Спросить Claude о|问问 Claude：
+Search Google for|Google-এ খুঁজুন:|Google पर खोजें:|ابحث في Google عن|Buscar en Google|Rechercher sur Google|Pesquisar no Google por|Искать в Google:|用 Google 搜索
+Search Bing for|Bing-এ খুঁজুন:|Bing पर खोजें:|ابحث في Bing عن|Buscar en Bing|Rechercher sur Bing|Pesquisar no Bing por|Искать в Bing:|用 Bing 搜索
+Search Ecosia for|Ecosia-তে খুঁজুন:|Ecosia पर खोजें:|ابحث في Ecosia عن|Buscar en Ecosia|Rechercher sur Ecosia|Pesquisar no Ecosia por|Искать в Ecosia:|用 Ecosia 搜索
+Search DuckDuckGo for|DuckDuckGo-তে খুঁজুন:|DuckDuckGo पर खोजें:|ابحث في DuckDuckGo عن|Buscar en DuckDuckGo|Rechercher sur DuckDuckGo|Pesquisar no DuckDuckGo por|Искать в DuckDuckGo:|用 DuckDuckGo 搜索
+Print…|প্রিন্ট…|प्रिंट करें…|طباعة…|Imprimir…|Imprimer…|Imprimir…|Печать…|打印…
+Open in reading mode|রিডিং মোডে খুলুন|रीडिंग मोड में खोलें|فتح في وضع القراءة|Abrir en modo lectura|Ouvrir en mode lecture|Abrir no modo de leitura|Открыть в режиме чтения|在阅读模式中打开
+Translate selection to|বাছাই করা লেখা অনুবাদ করুন:|चुना हुआ टेक्स्ट अनुवाद करें:|ترجمة التحديد إلى|Traducir la selección al|Traduire la sélection en|Traduzir seleção para|Перевести выделенное на|将所选内容翻译成
+Inspect|পরিদর্শন|जाँचें|فحص|Inspeccionar|Inspecter|Inspecionar|Просмотреть код|检查
 New tab|নতুন ট্যাব|नया टैब|علامة تبويب جديدة|Nueva pestaña|Nouvel onglet|Nova guia|Новая вкладка|新标签页
 New Incognito tab|নতুন ইনকগনিটো ট্যাব|नया गुप्त टैब|علامة تبويب جديدة للتصفح المتخفي|Nueva pestaña de incógnito|Nouvel onglet de navigation privée|Nova guia anônima|Новая вкладка инкогнито|新的无痕标签页
 New private tab|নতুন প্রাইভেট ট্যাব|नया निजी टैब|علامة تبويب خاصة جديدة|Nueva pestaña privada|Nouvel onglet privé|Nova guia privada|Новая приватная вкладка|新的隐私标签页

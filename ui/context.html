@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Menu</title>
+<style>
+:root{--surface:#fff;--fg:#1f1f1f;--muted:#5f6368;--line:#dadce0;--hover:#f1f3f4}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#292a2d;--fg:#e8eaed;--muted:#9aa0a6;--line:#3c4043;--hover:#3c4043}}
+:root[data-theme="dark"]{--surface:#292a2d;--fg:#e8eaed;--muted:#9aa0a6;--line:#3c4043;--hover:#3c4043}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--surface);color:var(--fg);font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:auto}
+body{border:1px solid var(--line);padding:5px}
+button{display:flex;align-items:center;gap:4px;width:100%;height:32px;font:inherit;color:inherit;background:none;border:0;border-radius:6px;padding:0 12px;cursor:default;white-space:nowrap}
+button:hover,button:focus-visible{background:var(--hover);outline:0}
+.q{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.k{margin-left:auto;padding-left:16px;color:var(--muted)}
+hr{border:0;border-top:1px solid var(--line);margin:5px 6px}
+</style>
+</head>
+<body>
+<button data-w="copy"><span>Copy</span><span class="k" id="kc">Ctrl+C</span></button>
+<button data-w="link"><span>Copy link to highlight</span></button>
+<button data-w="claude"><span>Ask Claude about</span><span class="q"></span></button>
+<button data-w="search"><span id="se">Search Google for</span><span class="q"></span></button>
+<button data-w="print"><span>Print…</span><span class="k" id="kp">Ctrl+P</span></button>
+<button data-w="reading"><span>Open in reading mode</span></button>
+<button data-w="translate" id="tr"><span>Translate selection to</span><span id="lang"></span></button>
+<hr>
+<button data-w="ads"><span>Ad blocker</span><span class="k">›</span></button>
+<hr>
+<button data-w="inspect"><span>Inspect</span></button>
+<script>
+const post = m => window.ipc.postMessage(JSON.stringify(m));
+const o = window.__SEL || {};
+for (const q of document.querySelectorAll('.q')) q.textContent = '\u201C' + (o.q || '') + '\u201D';
+document.getElementById('se').textContent = 'Search ' + (o.engine || 'Google') + ' for';
+if (o.lang) document.getElementById('lang').textContent = o.lang; else document.getElementById('tr').hidden = true;
+if (o.mac) { document.getElementById('kc').textContent = '\u2318C'; document.getElementById('kp').textContent = '\u2318P'; }
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b) post({ cmd: 'selDo', what: b.dataset.w });
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') return post({ cmd: 'closeMenu' });
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') return post({ cmd: 'selDo', what: 'copy' });
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  const all = [...document.querySelectorAll('button:not([hidden])')];
+  const i = all.indexOf(document.activeElement);
+  const n = e.key === 'ArrowDown' ? i + 1 : (i < 0 ? all.length - 1 : i - 1);
+  all[(n + all.length) % all.length].focus();
+});
+const th = new URLSearchParams(location.hash.slice(1)).get('theme');
+if (th === 'Light') document.documentElement.dataset.theme = 'light';
+else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
+</script>
+</body>
+</html>

@@ -68,6 +68,8 @@ final class Bridge {
     private final Speaker speaker;
     private final Panel panel;
     private WebView web;
+    /** The selection bar one of our actions was pressed in. */
+    private android.view.ActionMode selecting;
     private boolean ready;
     private volatile boolean onScreen;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -92,6 +94,25 @@ final class Bridge {
     static native String autofillScript();
 
     /** Tells the browser something. Kept back until the browser has said that it listens. */
+    /** The bar that shows when text is selected in a page gets the browser's own actions. */
+    void selectionMenu(android.view.ActionMode mode) {
+        // not for the panel's fields (the address editor): only for the page
+        if (web == null || mode == null || !web.hasFocus()) return;
+        final String[][] actions = {
+            {"claude", "Ask Claude"}, {"search", "Search"}, {"translate", "Translate"}, {"link", "Link to highlight"}
+        };
+        android.view.Menu menu = mode.getMenu();
+        for (int i = 0; i < actions.length; i++) {
+            final String what = actions[i][0];
+            menu.add(0x524d, 0x524d00 + i, 100 + i, actions[i][1]).setOnMenuItemClickListener(item -> {
+                // the bar stays until the page has been read: closing it drops the selection
+                selecting = mode;
+                send(msg("selection", "what", what));
+                return true;
+            });
+        }
+    }
+
     void send(JSONObject o) {
         if (ready) {
             event(o.toString());
@@ -277,7 +298,11 @@ final class Bridge {
                 break;
             case "pageText": { // for Ask Claude: what the page says, as the script answers it
                 final String kind = o.optString("kind");
-                web.evaluateJavascript(o.optString("js"), value -> send(msg("pageText", "kind", kind, "answer", value)));
+                web.evaluateJavascript(o.optString("js"), value -> {
+                    if (selecting != null) selecting.finish();
+                    selecting = null;
+                    send(msg("pageText", "kind", kind, "answer", value));
+                });
                 break;
             }
             case "copyText":

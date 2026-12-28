@@ -1,9 +1,9 @@
 //! The browser itself: window layout, tabs, and the bridge between web views and Rust.
 
 use crate::{
-    adblock,
+    adblock, ask,
     cloud::{self, Payload},
-    ask, defaultbrowser, dialogs, dlctl, files, hls, launch, netblock,
+    defaultbrowser, dialogs, dlctl, files, hls, launch, netblock,
     oauth::{self, Provider},
     passwords, permissions, secrets, sites,
     state::{now_human, now_iso, DownloadItem, Settings, State},
@@ -34,6 +34,11 @@ use wry::{
 const CHROME_HTML: &str = include_str!("../ui/chrome.html");
 const MENU_HTML: &str = include_str!("../ui/menu.html");
 const ASK_HTML: &str = include_str!("../ui/ask.html");
+/// The menu for selected text, and the script that asks for it.
+const CONTEXT_HTML: &str = include_str!("../ui/context.html");
+const SELMENU_JS: &str = include_str!("../ui/selmenu.js");
+const READER_JS: &str = include_str!("../ui/reader.js");
+const SEL_PREFIX: &str = "rmsel:";
 const TABSEARCH_HTML: &str = include_str!("../ui/tabsearch.html");
 const BUBBLE_HTML: &str = include_str!("../ui/bubble.html");
 const PAGES_HTML: &str = include_str!("../ui/pages.html");
@@ -93,6 +98,9 @@ const MENU_H: f64 = 690.0;
 /// The Ask Claude panel: its width, and the height of its row of buttons.
 const ASK_W: f64 = 400.0;
 const ASK_HEAD: f64 = 150.0;
+/// The menu for selected text.
+const CTX_W: f64 = 320.0;
+const CTX_H: f64 = 328.0;
 const TABS_W: f64 = 380.0;
 const TABS_H: f64 = 440.0;
 /// Width of the tab list when tabs are on the side. Must match --sidew in ui/chrome.html.
@@ -117,6 +125,8 @@ enum MenuKind {
     Downloads,
     /// The add-ons with their switches, under the puzzle button.
     Addons,
+    /// What can be done with selected text, where it was right-clicked.
+    Context,
 }
 
 /// A login the person typed on a page, waiting for the answer to "save this password?".
@@ -415,6 +425,7 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/chrome" => ("text/html; charset=utf-8", CHROME_HTML.as_bytes()),
         "/menu" => ("text/html; charset=utf-8", MENU_HTML.as_bytes()),
         "/ask" => ("text/html; charset=utf-8", ASK_HTML.as_bytes()),
+        "/context" => ("text/html; charset=utf-8", CONTEXT_HTML.as_bytes()),
         "/tabsearch" => ("text/html; charset=utf-8", TABSEARCH_HTML.as_bytes()),
         "/bubble" => ("text/html; charset=utf-8", BUBBLE_HTML.as_bytes()),
         "/pwpopup" => ("text/html; charset=utf-8", PWPOPUP_HTML.as_bytes()),
@@ -517,6 +528,12 @@ pub struct Browser {
     chrome: WebView,
     /// The Ask Claude panel beside the page: made when first opened, then only hidden, so the chat stays.
     ask: Option<AskPanel>,
+    /// What the panel last said, for when its page has only just loaded.
+    ask_note: String,
+    /// Where the last right-click on selected text was, in the window, and what was selected (the page's answer).
+    sel_at: (f64, f64),
+    sel_asked: Option<Instant>,
+    picked: Option<String>,
     /// Only exists while the menu (or the tab search list) is open (see open_popup).
     menu: Option<WebView>,
     menu_kind: MenuKind,
@@ -637,6 +654,10 @@ impl Browser {
             parked: Vec::new(),
             chrome,
             ask: None,
+            ask_note: String::new(),
+            sel_at: (0.0, 0.0),
+            sel_asked: None,
+            picked: None,
             menu: None,
             menu_kind: MenuKind::Main,
             dl_seq: 0,
@@ -901,9 +922,100 @@ impl Browser {
         self.ask_say(said);
     }
 
-    fn ask_say(&self, text: &str) {
+    fn ask_say(&mut self, text: &str) {
+        self.ask_note = text.to_string();
         if let Some(a) = &self.ask {
             let _ = a.head.evaluate_script(&format!("window.__ask&&window.__ask({})", json!(text)));
+        }
+    }
+
+    // ------------------------------------------------------------ the menu for selected text
+
+    fn on_select_menu(&mut self, tab: u32, uri: &str, body: &str) {
+        if tab != self.active || self.sel_asked.is_some_and(|t| t.elapsed().as_millis() < 250) {
+            return;
+        }
+        let Some((x, y)) = body.strip_prefix(SEL_PREFIX).and_then(|b| b.split_once(',')) else { return };
+        let (Ok(x), Ok(y)) = (x.parse::<u16>(), y.parse::<u16>()) else { return };
+        let (left, top, cw, ch) = self.content_rect();
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
+        let Some(origin) = passwords::site_origin(uri) else { return };
+        if passwords::site_origin(&t.url).as_deref() != Some(origin.as_str()) {
+            return;
+        }
+        // the press is in the page's own units, which zoom makes larger or smaller
+        let at = (left + (f64::from(x) * t.zoom).min(cw), top + (f64::from(y) * t.zoom).min(ch));
+        let p = self.proxy.clone();
+        let asked = t.view.evaluate_script_with_callback(ask::SCRIPT, move |answer| {
+            let _ = p.send_event(UserEvent::Selection(tab, answer));
+        });
+        if asked.is_ok() {
+            self.sel_at = at;
+            self.sel_asked = Some(Instant::now());
+        }
+    }
+
+    fn on_selection(&mut self, tab: u32, answer: String) {
+        if tab != self.active || selected(&answer).is_empty() {
+            return;
+        }
+        self.menu = None;
+        self.picked = Some(answer);
+        self.open_popup(MenuKind::Context);
+    }
+
+    /// A line of the menu was chosen. (The message comes from the menu's own view, never from a page.)
+    fn sel_do(&mut self, what: &str) {
+        let Some(answer) = self.picked.take() else { return };
+        self.menu = None;
+        let text = selected(&answer);
+        let Some((url, private)) = self.active_tab().map(|t| (t.url.clone(), t.private)) else { return };
+        if let Some(t) = self.active_tab() {
+            let _ = t.view.focus();
+        }
+        match what {
+            "copy" => {
+                set_clipboard(&text);
+            }
+            "link" => {
+                set_clipboard(&ask::highlight_link(&url, &text));
+            }
+            "claude" => {
+                if !self.ask.as_ref().is_some_and(|a| a.open) {
+                    self.toggle_ask();
+                }
+                self.ask_copy(ask::Kind::About, &answer);
+            }
+            "search" => {
+                let words: String = text.chars().take(300).collect();
+                let to = self.search_url(&words);
+                self.new_tab_with(to, private);
+            }
+            "translate" => {
+                let s = &self.state.settings;
+                let lang = translate::target(&s.translate_target, &s.languages);
+                if let Some(to) = ask::translate_link(&text, translate::google_code(&lang).as_deref().unwrap_or("en")) {
+                    self.new_tab_with(to, private);
+                }
+            }
+            "print" => {
+                if let Some(t) = self.active_tab() {
+                    let _ = t.view.print();
+                }
+            }
+            "reading" => {
+                let dark = self.state.settings.theme == "Dark";
+                if let Some(t) = self.active_tab() {
+                    let _ = t.view.evaluate_script(&format!("({READER_JS}\n)(\"show\",{dark},0)"));
+                }
+            }
+            "ads" => self.open_popup(MenuKind::Addons),
+            "inspect" => {
+                if let Some(t) = self.active_tab() {
+                    t.view.open_devtools();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -941,6 +1053,14 @@ impl Browser {
                 let top = if self.state.settings.vertical_tabs { BAR_H } else { TAB_H + BAR_H };
                 let mw = 360.0_f64.min(w - 16.0);
                 rect(w - mw - 8.0, top, mw, 276.0_f64.min(h - top - 8.0))
+            }
+            MenuKind::Context => {
+                let (x, y) = self.sel_at;
+                let (mw, mh) = (CTX_W.min(w - 8.0), CTX_H.min(h - 8.0));
+                // to the left of the press, or above it, where the window ends
+                let left = x.min(w - mw - 4.0).max(4.0);
+                let top = if y + mh > h - 4.0 { (y - mh).max(4.0) } else { y };
+                rect(left, top, mw, mh)
             }
             MenuKind::Omni => {
                 let (x, y, ow) = self.omni.at;
@@ -1004,6 +1124,25 @@ impl Browser {
             }
             MenuKind::Downloads | MenuKind::Addons => {
                 (format!("{}#theme={}", internal("bubble"), theme), format!("window.__B={};", self.bubble_json(kind)))
+            }
+            MenuKind::Context => {
+                let Some(text) = self.picked.as_deref().map(selected) else { return };
+                let mut short: String = text.chars().take(24).collect();
+                if text.chars().count() > 24 {
+                    short.push('…');
+                }
+                let s = &self.state.settings;
+                let lang = if s.use_translate {
+                    translate::name(&translate::target(&s.translate_target, &s.languages))
+                } else {
+                    String::new()
+                };
+                let engine = match s.engine.as_str() {
+                    e @ ("Bing" | "Ecosia" | "DuckDuckGo") => e,
+                    _ => "Google",
+                };
+                let data = json!({ "q": short, "engine": engine, "lang": lang, "mac": cfg!(target_os = "macos") });
+                (format!("{}#theme={}", internal("context"), theme), format!("window.__SEL={data};"))
             }
             // These are opened by open_pw_popup.
             MenuKind::Fill | MenuKind::SavePw | MenuKind::Translate | MenuKind::Omni => return,
@@ -1206,6 +1345,14 @@ impl Browser {
                                 let n = body[BLOCKED_PREFIX.len()..].trim_end_matches('}').parse::<u32>().unwrap_or(0);
                                 let _ = p_ipc.send_event(UserEvent::Blocked(id, n.min(99_999)));
                             }
+                            // Selected text was right-clicked: only the place is in the message.
+                            body if body.starts_with(SEL_PREFIX) && body.len() < 40 => {
+                                let _ = p_ipc.send_event(UserEvent::SelectMenu(
+                                    id,
+                                    req.uri().to_string(),
+                                    body.to_string(),
+                                ));
+                            }
                             // The Download button on a video: what it may ask for is decided by on_web_video.
                             body if body.starts_with(videolink::PREFIX) && body.len() < videolink::MAX_MESSAGE => {
                                 let _ =
@@ -1237,6 +1384,8 @@ impl Browser {
                 .with_initialization_script(AUTOFILL_JS)
                 // in frames too: many videos are embedded players
                 .with_initialization_script_for_main_only(video_js.as_str(), false)
+                .with_initialization_script(SELMENU_JS)
+                .with_devtools(true)
                 .with_document_title_changed_handler(move |t| {
                     let _ = p_title.send_event(UserEvent::Title(id, t));
                 })
@@ -1956,6 +2105,8 @@ impl Browser {
             }
             UserEvent::Video(note) => self.on_video(note),
             UserEvent::AskText(kind, answer) => self.ask_copy(kind, &answer),
+            UserEvent::SelectMenu(tab, uri, body) => self.on_select_menu(tab, &uri, &body),
+            UserEvent::Selection(tab, answer) => self.on_selection(tab, answer),
             UserEvent::DownloadControl(op, path) => {
                 let p = std::path::Path::new(&path);
                 if let (Some(dir), Some(name)) = (p.parent(), p.file_name().and_then(|n| n.to_str())) {
@@ -2335,6 +2486,12 @@ impl Browser {
                 }
             }
             "askDo" => self.ask_do(v["kind"].as_str().unwrap_or("")),
+            "askReady" => {
+                if !self.ask_note.is_empty() {
+                    let note = self.ask_note.clone();
+                    self.ask_say(&note);
+                }
+            }
             "star" => self.toggle_star(),
             "translate" => {
                 // The press that came just before this click already closed the box; do not open it again.
@@ -2455,6 +2612,7 @@ impl Browser {
     fn on_menu(&mut self, v: &Value) {
         match v["cmd"].as_str().unwrap_or("") {
             "closeMenu" => self.dismiss_menu(),
+            "selDo" => self.sel_do(v["what"].as_str().unwrap_or("")),
             "dlOpen" => self.bubble_open(v),
             "dlPause" => {
                 self.control_download("pause", v);
@@ -4320,6 +4478,12 @@ impl Browser {
             },
         }
     }
+}
+
+/// The selected text in what ask::SCRIPT answered.
+fn selected(answer: &str) -> String {
+    let v: Value = serde_json::from_str(answer).unwrap_or(Value::Null);
+    v["s"].as_str().unwrap_or("").trim().to_string()
 }
 
 /// Puts text on the clipboard.

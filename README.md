@@ -40,6 +40,7 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 - ⏯️ **Pause, resume or cancel** a running download (Windows)
 - 🎬 **Download button on videos** — saves single-file videos and open HLS streams (videos sent in pieces). YouTube, copy-protected and live videos cannot be saved
 - 💬 **Ask Claude** — copies a page's text as a ready question for claude.ai, which opens beside the page on computers and in a new tab on Android. You paste and send it; it does not click or type for you. Needs your own claude.ai account
+- 🖱️ **Menu for selected text** — right-click it on a computer: copy, copy a link to the highlight, Ask Claude, search, print, reading mode, translate, ad blocker, Inspect. On Android the selection bar gets Ask Claude, Search, Translate and Link to highlight
 - 🧹 **No more blank tabs** — a tab a site opens only to download a file closes by itself (computers)
 - 🗣️ **9 languages** for the browser's menus and main screens
 

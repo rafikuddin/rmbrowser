@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.system.Os
+import android.view.ActionMode
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import java.util.function.Consumer
@@ -56,6 +57,12 @@ class MainActivity : WryActivity() {
         }
         onBackPressedDispatcher.addCallback(this, back)
         panelBack = back
+    }
+
+    /** Text was selected: the bar with Copy and Share gets the browser's actions too. */
+    override fun onActionModeStarted(mode: ActionMode?) {
+        super.onActionModeStarted(mode)
+        mode?.let { bridge?.selectionMenu(it) }
     }
 
     /** Called by the Rust program (app.rs) through JNI. */

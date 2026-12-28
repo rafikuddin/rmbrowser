@@ -5,13 +5,13 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod adblock;
+mod ask;
 mod browser;
 mod cloud;
 mod defaultbrowser;
 mod dialogs;
 mod dlctl;
 mod files;
-mod ask;
 mod hls;
 mod launch;
 mod netblock;
@@ -70,6 +70,10 @@ pub enum UserEvent {
     WebVideo(u32, String, String),
     /// What the page answered for the Ask Claude panel.
     AskText(ask::Kind, String),
+    /// Selected text was right-clicked: tab, the page's address, where (rmsel:x,y).
+    SelectMenu(u32, String, String),
+    /// What the page answered when asked for that selection.
+    Selection(u32, String),
     /// How the download of such a video goes.
     Video(video::Note),
     /// An ad tried to take this tab somewhere and was stopped.
