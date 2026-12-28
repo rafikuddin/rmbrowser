@@ -491,6 +491,21 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_gets_the_logo_of_its_site_only() {
+        let (mut app, log) = app();
+        on_web(&mut app, WEB);
+        app.say(WEB, r#"rmico:["https://example.com/favicon.ico"]"#);
+        assert_eq!(log.jobs.borrow().len(), 1);
+        app.say(WEB, r#"rmico:["https://example.com/favicon.ico"]"#);
+        app.say("https://other.test/", r#"rmico:["https://other.test/favicon.ico"]"#);
+        assert_eq!(log.jobs.borrow().len(), 1);
+        let tab = app.tabs.active().id;
+        let asked = r#"rmico:["https://example.com/favicon.ico"]"#.to_string();
+        app.on_done(super::Done::Icon { tab, asked, icon: "data:image/png;base64,AA".into() });
+        assert!(app.icons.get(&tab).is_some_and(|i| i.2.ends_with("AA")));
+    }
+
+    #[test]
     fn a_link_from_another_app_opens() {
         let (mut app, log) = app();
         app.on_android(r#"{"ev":"open","url":"https://example.com/x"}"#);

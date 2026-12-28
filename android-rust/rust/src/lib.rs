@@ -45,6 +45,8 @@ mod videolink;
 // videos that stream in pieces, and fetching them (the computers' downloader; only parts of it are used here)
 #[path = "../../../src/ask.rs"]
 mod ask;
+#[path = "../../../src/favicon.rs"]
+mod favicon;
 #[path = "../../../src/hls.rs"]
 mod hls;
 #[allow(dead_code)]

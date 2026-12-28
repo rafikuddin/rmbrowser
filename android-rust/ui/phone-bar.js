@@ -132,6 +132,7 @@
     .card.on { border-color: var(--accent); }
     .card .top { display: flex; align-items: center; padding: 6px 4px 6px 12px; gap: 4px; }
     .card .top .ti { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card .top .fav { width: 16px; height: 16px; object-fit: contain; flex: none; margin-right: 2px; }
     .card .top .ib { width: 36px; height: 36px; }
     .card .body { padding: 6px 12px 14px; font-size: 12px; color: var(--muted); height: 74px; overflow: hidden; word-break: break-all; }
     .menu { position: fixed; top: ${HEIGHT - 6}px; right: 6px; width: 280px; max-width: calc(var(--rm-vw, 100vw) - 12px); max-height: calc(var(--rm-vh, 100vh) - ${HEIGHT + 6}px); overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--bg); border-radius: 12px; box-shadow: var(--shadow); padding: 6px 0; border: 1px solid var(--line); }
@@ -643,6 +644,7 @@
     if (g) attrs.style = '--gc:' + gcolor(g);
     const card = el('div', attrs);
     card.append(el('div', { class: 'top' },
+      t.icon ? el('img', { class: 'fav', src: t.icon, alt: '' }) : null,
       el('span', Object.assign({ class: 'ti', text: name }, t.title && !isInternal ? { translate: 'no' } : {})),
       iconBtn(ICON.close, 'Close ' + name, e => { e.stopPropagation(); send('closeTab', { id: t.id }); }),
     ));

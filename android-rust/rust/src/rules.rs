@@ -701,6 +701,11 @@ impl Tabs {
     }
 
     pub fn json(&self) -> String {
+        self.json_with(|_| None)
+    }
+
+    /// The same with each tab's logo, where there is one.
+    pub fn json_with<'a>(&self, icon: impl Fn(&Tab) -> Option<&'a str>) -> String {
         let mut s = format!("{{\"active\":{},\"tabs\":[", self.active);
         for (i, t) in self.tabs.iter().enumerate() {
             if i > 0 {

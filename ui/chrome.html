@@ -17,6 +17,7 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .tab{display:flex;align-items:center;gap:8px;flex:0 1 200px;min-width:90px;max-width:220px;height:34px;padding:0 4px 0 12px;border-radius:10px 10px 0 0;color:var(--muted);cursor:default}
 .tab:hover{background:var(--hover)}
 .tab.on{background:var(--surface);color:var(--fg)}
+.f.fi,.tab.pv .f.fi{background:none;border-radius:3px;object-fit:contain}
 .tab.pv .f{background:var(--incog-fg);color:var(--incog)}
 .f{width:16px;height:16px;border-radius:50%;background:var(--accent);color:var(--surface);display:grid;place-items:center;font-size:9px;font-weight:700;flex:none}
 .tt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -189,7 +190,8 @@ window.__state = s => {
     (s.tabSearch ? `<button class="ib ts" data-c="tabSearch" aria-label="Search tabs" title="Search tabs"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><span class="lbl">Search tabs</span></button>` : '') +
     s.tabs.map(t =>
       `<div class="tab${t.active ? ' on' : ''}${t.private ? ' pv' : ''}" role="tab" aria-selected="${t.active}" data-sel="${t.id}">` +
-      `<span class="f${t.loading ? ' load' : ''}">${t.private ? 'P' : esc(name(t)[0].toUpperCase())}</span><span class="tt"${t.title ? ' translate="no"' : ''}>${esc(t.private ? 'Private: ' + name(t) : name(t))}</span>` +
+      (t.icon && !t.loading ? `<img class="f fi" src="${esc(t.icon)}" alt="">` : `<span class="f${t.loading ? ' load' : ''}">${t.private ? 'P' : esc(name(t)[0].toUpperCase())}</span>`) +
+      `<span class="tt"${t.title ? ' translate="no"' : ''}>${esc(t.private ? 'Private: ' + name(t) : name(t))}</span>` +
       `<button class="x" data-close="${t.id}" aria-label="Close tab">${X}</button></div>`).join('') +
     `<button class="ib plus" data-c="new" aria-label="New tab" title="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New tab</span></button>` +
     (s.frameless && !s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : '');

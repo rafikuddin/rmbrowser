@@ -41,6 +41,12 @@ pub enum Done {
     VideoRefused {
         why: &'static str,
     },
+    /// A tab's logo was fetched (empty if the site has none).
+    Icon {
+        tab: u32,
+        asked: String,
+        icon: String,
+    },
     /// The sign-in page to show (`seq` says which press of the button it belongs to).
     SignInPage {
         seq: u32,
@@ -305,6 +311,13 @@ impl<H: Host> App<H> {
         match done {
             Done::Suggest { seq, typed, list } => {
                 self.on_suggest(seq, &typed, &list);
+                return;
+            }
+            Done::Icon { tab, asked, icon } => {
+                if let Some(i) = self.icons.get_mut(&tab).filter(|i| i.1 == asked) {
+                    i.2 = icon;
+                    self.push_bar();
+                }
                 return;
             }
             Done::VideoFound { name } => {

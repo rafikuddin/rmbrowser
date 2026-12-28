@@ -12,6 +12,7 @@ mod defaultbrowser;
 mod dialogs;
 mod dlctl;
 mod files;
+mod favicon;
 mod hls;
 mod launch;
 mod netblock;
@@ -74,6 +75,10 @@ pub enum UserEvent {
     SelectMenu(u32, String, String),
     /// What the page answered when asked for that selection.
     Selection(u32, String),
+    /// A page names its logo: tab, the page's address, rmico:[addresses].
+    Icon(u32, String, String),
+    /// The logo was fetched: tab, what was asked for, the picture as a data: address (empty if there is none).
+    IconReady(u32, String, String),
     /// How the download of such a video goes.
     Video(video::Note),
     /// An ad tried to take this tab somewhere and was stopped.

@@ -8,6 +8,7 @@ use crate::rules::{self, Tabs};
 use crate::state::{self, Bookmark, State, SHORTCUTS};
 use crate::translate;
 use crate::videolink;
+use crate::{favicon, passwords};
 use serde_json::Value;
 
 /// What the app needs from the web view.
@@ -100,6 +101,8 @@ pub struct App<H: Host> {
     awaiting: bool,
     /// When a video download was last asked for.
     video_asked: Option<std::time::Instant>,
+    /// Each tab's logo: the site it belongs to, what its page asked for, the picture.
+    icons: std::collections::HashMap<u32, (String, String, String)>,
     /// "Listen to this page" asked the phone's voice to say something.
     speaking: bool,
     /// The address the web view shows (or was asked to show).
@@ -179,6 +182,7 @@ impl<H: Host> App<H> {
             loading: true,
             awaiting: false,
             video_asked: None,
+            icons: Default::default(),
             speaking: false,
             shown: first.clone(),
             old_url: String::new(),
@@ -221,6 +225,13 @@ impl<H: Host> App<H> {
         if let Some(rest) = body.strip_prefix(translate::STATUS_PREFIX) {
             if web(from) {
                 self.on_tr_status(rest);
+            }
+            return;
+        }
+        // where the page's logo is (ui/favicon.js)
+        if body.starts_with(favicon::PREFIX) {
+            if web(from) {
+                self.on_icon(from, body);
             }
             return;
         }
@@ -312,6 +323,30 @@ impl<H: Host> App<H> {
 
     /// The Download button on a video. The phone's download manager fetches it, under a video file name. The message
     /// can come from any script of the page, so nothing in it is trusted (see videolink.rs).
+    fn on_icon(&mut self, from: &str, body: &str) {
+        let tab = self.tabs.active().id;
+        let Some(site) = passwords::site_origin(from) else { return };
+        if passwords::site_origin(&self.tabs.active().url).as_deref() != Some(site.as_str()) {
+            return;
+        }
+        let old = self.icons.get(&tab).filter(|i| i.0 == site);
+        if old.is_some_and(|i| i.1 == body) {
+            return;
+        }
+        let list = favicon::parse(body);
+        if list.is_empty() {
+            return;
+        }
+        // the same site keeps its logo while the new one is on its way
+        let now = old.map(|i| i.2.clone()).unwrap_or_default();
+        self.icons.insert(tab, (site, body.to_string(), now));
+        let asked = body.to_string();
+        self.host.spawn(Box::new(move |done| {
+            let icon = favicon::fetch(&list).unwrap_or_default();
+            done(backup::Done::Icon { tab, asked, icon });
+        }));
+    }
+
     fn on_web_video(&mut self, json: &str) {
         // one a second is enough: a page could ask over and over
         if self.video_asked.is_some_and(|t| t.elapsed().as_millis() < 1000) {
@@ -906,7 +941,11 @@ impl<H: Host> App<H> {
         );
         // the page is told how many tabs there are; which ones is for the panel only
         self.send_bar(&format!("{msg}}}"));
-        self.send_panel(&format!("{msg},\"tabs\":{}}}", self.tabs.json()));
+        let tabs = self.tabs.json_with(|t| {
+            let (site, _, icon) = self.icons.get(&t.id)?;
+            (!icon.is_empty() && passwords::site_origin(&t.url).as_deref() == Some(site)).then_some(icon.as_str())
+        });
+        self.send_panel(&format!("{msg},\"tabs\":{tabs}}}"));
     }
 
     /// The list under the address box: recent searches, and the sites the typed words are matched against.

@@ -20,6 +20,7 @@ button{border:0;background:transparent;cursor:pointer}
 .t{display:flex;align-items:center;gap:10px;min-height:46px;padding:4px 6px 4px 10px;border-radius:8px;cursor:pointer}
 .t:hover,.t.sel{background:var(--hover)}
 .t.on .tt{color:var(--accent)}
+.f.fi{width:18px;height:18px;margin:2px;background:none;border-radius:3px;object-fit:contain}
 .f{width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:grid;place-items:center;font-size:11px;font-weight:700;flex:none}
 .tx{flex:1;min-width:0}
 .tt,.sub{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -59,7 +60,7 @@ function draw() {
   sel = Math.max(0, Math.min(sel, rows.length - 1));
   $('#list').innerHTML = rows.length ? rows.map((t, i) =>
     `<div class="t${t.active ? ' on' : ''}${i === sel ? ' sel' : ''}" role="option" aria-selected="${i === sel}" data-id="${t.id}">` +
-    `<span class="f">${t.private ? 'P' : esc(label(t)[0].toUpperCase())}</span>` +
+    (t.icon ? `<img class="f fi" src="${esc(t.icon)}" alt="">` : `<span class="f">${t.private ? 'P' : esc(label(t)[0].toUpperCase())}</span>`) +
     `<span class="tx"><span class="tt"${t.title ? ' translate="no"' : ''}>${esc(t.private ? 'Private: ' + label(t) : label(t))}</span><span class="sub">${esc(t.url === 'about:newtab' ? 'New tab' : hostOf(t.url))}</span></span>` +
     `<button class="x" data-x="${t.id}" aria-label="Close tab">${X}</button></div>`).join('')
     : '<div class="none">No tabs match.</div>';

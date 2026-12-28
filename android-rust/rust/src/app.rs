@@ -41,6 +41,8 @@ const READER_JS: &str = include_str!("../../../ui/reader.js");
 const ADDONS_JS: &str = include_str!("../../../ui/addons.js");
 /// The Download button on videos. See ui/video.js.
 const VIDEO_JS: &str = include_str!("../../../ui/video.js");
+/// Says where a page's logo is, for the list of tabs.
+const FAVICON_JS: &str = include_str!("../../../ui/favicon.js");
 const BLOCKLIST: &str = include_str!("../../../ui/blocklist.txt");
 
 /// What the web view tells the main thread.
@@ -223,6 +225,7 @@ fn run() {
         .with_custom_protocol("app".into(), |_, req| serve(&req))
         .with_initialization_script(bar_js.as_str())
         .with_initialization_script(addons_js.as_str())
+        .with_initialization_script(FAVICON_JS)
         // in frames too: many videos are embedded players
         .with_initialization_script_for_main_only(video_js.as_str(), false)
         .with_ipc_handler(move |req: Request<String>| {

@@ -3,7 +3,7 @@
 use crate::{
     adblock, ask,
     cloud::{self, Payload},
-    defaultbrowser, dialogs, dlctl, files, hls, launch, netblock,
+    defaultbrowser, dialogs, dlctl, favicon, files, hls, launch, netblock,
     oauth::{self, Provider},
     passwords, permissions, secrets, sites,
     state::{now_human, now_iso, DownloadItem, Settings, State},
@@ -39,6 +39,7 @@ const CONTEXT_HTML: &str = include_str!("../ui/context.html");
 const SELMENU_JS: &str = include_str!("../ui/selmenu.js");
 const READER_JS: &str = include_str!("../ui/reader.js");
 const SEL_PREFIX: &str = "rmsel:";
+const FAVICON_JS: &str = include_str!("../ui/favicon.js");
 const TABSEARCH_HTML: &str = include_str!("../ui/tabsearch.html");
 const BUBBLE_HTML: &str = include_str!("../ui/bubble.html");
 const PAGES_HTML: &str = include_str!("../ui/pages.html");
@@ -514,6 +515,10 @@ struct Tab {
     loading: Option<Instant>,
     /// The tab whose page opened this one (a target=_blank link or window.open).
     opener: Option<u32>,
+    /// The site's logo (a data: address), the site it belongs to and what the page asked for.
+    icon: String,
+    icon_site: String,
+    icon_asked: String,
     /// This tab has had a page to show. A tab a page opened only to hand over a file never has.
     shown: bool,
     /// Downloads of this tab that are still running.
@@ -534,6 +539,8 @@ pub struct Browser {
     sel_at: (f64, f64),
     sel_asked: Option<Instant>,
     picked: Option<String>,
+    /// Logos fetched in this run, by what the page asked for.
+    icons: std::collections::HashMap<String, String>,
     /// Only exists while the menu (or the tab search list) is open (see open_popup).
     menu: Option<WebView>,
     menu_kind: MenuKind,
@@ -658,6 +665,7 @@ impl Browser {
             sel_at: (0.0, 0.0),
             sel_asked: None,
             picked: None,
+            icons: Default::default(),
             menu: None,
             menu_kind: MenuKind::Main,
             dl_seq: 0,
@@ -929,6 +937,36 @@ impl Browser {
         }
     }
 
+    // ------------------------------------------------------------ the logos on the tabs
+
+    fn on_icon(&mut self, id: u32, uri: &str, body: String) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
+        let Some(site) = passwords::site_origin(uri) else { return };
+        if passwords::site_origin(&t.url).as_deref() != Some(site.as_str()) || (t.icon_site == site && t.icon_asked == body) {
+            return;
+        }
+        let list = favicon::parse(&body);
+        if list.is_empty() {
+            return;
+        }
+        // another site's logo must not stay while this one is fetched
+        if t.icon_site != site {
+            t.icon.clear();
+        }
+        t.icon_site = site;
+        t.icon_asked = body.clone();
+        if let Some(icon) = self.icons.get(&body) {
+            t.icon = icon.clone();
+            self.push_chrome();
+            return;
+        }
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            let icon = favicon::fetch(&list).unwrap_or_default();
+            let _ = p.send_event(UserEvent::IconReady(id, body, icon));
+        });
+    }
+
     // ------------------------------------------------------------ the menu for selected text
 
     fn on_select_menu(&mut self, tab: u32, uri: &str, body: &str) {
@@ -1078,6 +1116,7 @@ impl Browser {
                     json!({
                         "id": t.id, "title": t.title, "url": display(&t.url),
                         "private": t.private, "active": t.id == self.active,
+                        "icon": if passwords::site_origin(&t.url).as_deref() == Some(t.icon_site.as_str()) { t.icon.as_str() } else { "" },
                         "tr": t.tr.button(),
                         "loading": is_loading(t.loading)
                     })
@@ -1214,6 +1253,9 @@ impl Browser {
             tr: translate::TabTr::default(),
             loading: None,
             opener: None,
+            icon: String::new(),
+            icon_site: String::new(),
+            icon_asked: String::new(),
             shown: false,
             downloads: 0,
         });
@@ -1241,6 +1283,9 @@ impl Browser {
             tr: translate::TabTr::default(),
             loading: None,
             opener: None,
+            icon: String::new(),
+            icon_site: String::new(),
+            icon_asked: String::new(),
             shown: false,
             downloads: 0,
         });
@@ -1345,6 +1390,10 @@ impl Browser {
                                 let n = body[BLOCKED_PREFIX.len()..].trim_end_matches('}').parse::<u32>().unwrap_or(0);
                                 let _ = p_ipc.send_event(UserEvent::Blocked(id, n.min(99_999)));
                             }
+                            // Where the page's logo is: what is done with it is decided by on_icon.
+                            body if body.starts_with(favicon::PREFIX) && body.len() < favicon::MAX_MESSAGE => {
+                                let _ = p_ipc.send_event(UserEvent::Icon(id, req.uri().to_string(), body.to_string()));
+                            }
                             // Selected text was right-clicked: only the place is in the message.
                             body if body.starts_with(SEL_PREFIX) && body.len() < 40 => {
                                 let _ = p_ipc.send_event(UserEvent::SelectMenu(
@@ -1385,6 +1434,7 @@ impl Browser {
                 // in frames too: many videos are embedded players
                 .with_initialization_script_for_main_only(video_js.as_str(), false)
                 .with_initialization_script(SELMENU_JS)
+                .with_initialization_script(FAVICON_JS)
                 .with_devtools(true)
                 .with_document_title_changed_handler(move |t| {
                     let _ = p_title.send_event(UserEvent::Title(id, t));
@@ -2107,6 +2157,17 @@ impl Browser {
             UserEvent::AskText(kind, answer) => self.ask_copy(kind, &answer),
             UserEvent::SelectMenu(tab, uri, body) => self.on_select_menu(tab, &uri, &body),
             UserEvent::Selection(tab, answer) => self.on_selection(tab, answer),
+            UserEvent::Icon(tab, uri, body) => self.on_icon(tab, &uri, body),
+            UserEvent::IconReady(tab, asked, icon) => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab && t.icon_asked == asked) {
+                    t.icon = icon.clone();
+                    if self.icons.len() >= 60 {
+                        self.icons.clear();
+                    }
+                    self.icons.insert(asked, icon);
+                    self.push_chrome();
+                }
+            }
             UserEvent::DownloadControl(op, path) => {
                 let p = std::path::Path::new(&path);
                 if let (Some(dir), Some(name)) = (p.parent(), p.file_name().and_then(|n| n.to_str())) {

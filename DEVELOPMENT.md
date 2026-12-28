@@ -354,6 +354,7 @@ src/dlctl.rs     Pause, Resume and Cancel of running downloads (Windows)
 src/video.rs     fetches the video the Download button asked for (computers)
 src/videolink.rs what that button may ask for and what the file is called (also used by Android)
 ui/selmenu.js    asks for the menu for selected text (computers); ui/context.html draws it, in a view of its own
+ui/favicon.js    names the page's logo; src/favicon.rs fetches it (no cookies, 96 KB at most, memory only) for the tab
 src/ask.rs       Ask Claude: the message made from a page's text (also used by Android); ui/ask.html is the panel
 src/hls.rs       reads an HLS playlist and joins its pieces into one file (also used by Android)
 src/files.rs     the Downloads page's file checks, Open file, Open containing folder and Rename (standard library only)
@@ -936,6 +937,7 @@ shape depends on the `wry` / `tao` version:
   after the file is complete, a paused one shown as failed, and Resume on sites that need a sign-in
 - **Download button on videos**: run on Linux against test pages, and the script in Chromium. Never run on Windows, macOS
   or a phone, and not tried on real video sites. There is no setting to turn the button off
+- **Tab logos**: run on Linux only, with test logos
 - **Menu for selected text**: run on Linux only. The Android selection bar (including the Kotlin line that adds it)
   has not been compiled or run
 - **Ask Claude**: the panel and copying were run on Linux, where claude.ai itself only got as far as its security
