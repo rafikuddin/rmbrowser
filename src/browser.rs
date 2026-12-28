@@ -746,6 +746,12 @@ impl Browser {
         if let Some(u) = launch::from_args(std::env::args().skip(1)) {
             b.new_tab_with(u, false);
         }
+        // DevTools opens beside the browser
+        #[cfg(windows)]
+        {
+            use tao::platform::windows::WindowExtWindows;
+            crate::devside::watch(&b.chrome, b.window.hwnd());
+        }
         b
     }
 

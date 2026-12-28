@@ -14,6 +14,7 @@ mod dlctl;
 mod files;
 mod favicon;
 mod thumb;
+mod devside;
 mod hls;
 mod launch;
 mod netblock;

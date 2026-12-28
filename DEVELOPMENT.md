@@ -585,6 +585,12 @@ is taken while the tab is on the screen: after a page loads and when the pointer
 only, never written to disk, and not taken of the browser's own pages. A tab that has not been on the screen since it
 loaded has no picture. Windows and Linux only; on a Mac the card shows the title and the site. Not with vertical tabs.
 
+## DevTools beside the page (Windows)
+
+The web view engine can only open DevTools as its own window, so it cannot be docked inside the browser as in Chrome.
+`src/devside.rs` watches for that window and puts the browser on the left of the screen and DevTools on the right; on
+closing DevTools the browser goes back, unless it was moved meanwhile. Other systems are unchanged.
+
 ## Downloads
 
 Settings, Downloads looks like Chrome's:
@@ -845,6 +851,7 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 
 ## Unverified
 
+- **DevTools beside the page** (Windows) was type-checked on its own here and never run.
 - **Tab preview** was run here on Linux on a virtual screen. The Windows capture code was only type-checked on its own
   (not as part of a Windows build) and never run.
 - Site settings on computers: the Linux question, Block and Allow were run here with location only, on a virtual screen.
