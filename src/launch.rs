@@ -1,9 +1,9 @@
 //! A web address given on the command line: this is how Windows (and Linux) hand a link to RM Browser when another app
-//! opens it with RM Browser. And starting RM Browser again after it has quit (standard library only).
+//! opens it with RM Browser. Also a web page file opened with it, and starting RM Browser again after it has quit.
 
 /// The first web address among the program's arguments (the program's own name is not one of them).
 pub fn from_args(mut args: impl Iterator<Item = String>) -> Option<String> {
-    args.find_map(|a| web_address(&a))
+    args.find_map(|a| web_address(&a).or_else(|| page_file(&a)))
 }
 
 /// `Some(address)` when the text is a plain http or https address that is safe to open in a tab.
@@ -29,6 +29,23 @@ pub fn web_address(arg: &str) -> Option<String> {
         return None;
     }
     Some(a.to_string())
+}
+
+/// `Some(file: address)` when the text names a web page file that exists: a double click or "Open with" hands it over
+/// as a path (Windows) or a file: address (Linux). Other kinds of file are not opened.
+pub fn page_file(arg: &str) -> Option<String> {
+    let path = if arg.starts_with("file:") {
+        url::Url::parse(arg).ok()?.to_file_path().ok()?
+    } else if arg.starts_with('-') || arg.is_empty() {
+        return None;
+    } else {
+        std::path::absolute(arg).ok()?
+    };
+    let kind = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(kind.as_str(), "htm" | "html" | "shtml" | "xhtml") || !path.is_file() {
+        return None;
+    }
+    url::Url::from_file_path(&path).ok().map(String::from)
 }
 
 /// Starts this program again once the running one has quit. Two copies of the web view engine cannot run with
@@ -62,5 +79,28 @@ pub fn relaunch_after_exit() {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn only_web_page_files_that_exist_are_opened() {
+        let dir = std::env::temp_dir().join(format!("rm launch {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let page = dir.join("My page.HTML");
+        let other = dir.join("notes.txt");
+        std::fs::write(&page, "<p>hi</p>").unwrap();
+        std::fs::write(&other, "hi").unwrap();
+        let address = page_file(page.to_str().unwrap()).unwrap();
+        assert!(address.starts_with("file://") && address.ends_with("My%20page.HTML"), "{address}");
+        assert_eq!(page_file(&address), Some(address.clone()));
+        assert_eq!(page_file(other.to_str().unwrap()), None);
+        assert_eq!(page_file(dir.join("gone.html").to_str().unwrap()), None);
+        assert_eq!(page_file("--flag.html"), None);
+        assert_eq!(from_args(["--x".to_string(), address.clone()].into_iter()), Some(address));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

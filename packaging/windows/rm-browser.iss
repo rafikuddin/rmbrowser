@@ -33,6 +33,8 @@ DefaultGroupName={#MyName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=lowest
+; tells Windows that the registrations below changed
+ChangesAssociations=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\dist
@@ -76,6 +78,13 @@ Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\{#MyExe},0"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "RMBrowserURL"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "RMBrowserURL"
+Root: HKCU; Subkey: "Software\Classes\RMBrowserHTML"; ValueType: string; ValueData: "RM Browser HTML Document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\RMBrowserHTML\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyExe},0"
+Root: HKCU; Subkey: "Software\Classes\RMBrowserHTML\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyExe}"" ""%1"""
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "RMBrowserHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "RMBrowserHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".shtml"; ValueData: "RMBrowserHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xhtml"; ValueData: "RMBrowserHTML"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "RM Browser"; ValueData: "Software\Clients\StartMenuInternet\RM Browser\Capabilities"; Flags: uninsdeletevalue
 
 [Run]

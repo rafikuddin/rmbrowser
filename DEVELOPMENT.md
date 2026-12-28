@@ -414,7 +414,10 @@ is under "Android in Rust".
 ### Default browser
 
 - **Make default** takes you to where the system keeps that choice, because no program can set it silently:
-  - **Windows:** opens Settings, Default apps. Choose RM Browser, then press Set default. The page asks Windows again when you
+  - **Windows:** adds RM Browser to the list of browsers (so a copy not installed by the installer is listed too), then
+    opens Settings on RM Browser's page under Default apps (`ms-settings:defaultapps?registeredAppUser=RM%20Browser`,
+    Windows 11 with the April 2023 update or later; older ones show the whole list). Press Set default there. `.htm`,
+    `.html`, `.shtml` and `.xhtml` files are offered too and open in a tab. The page asks Windows again when you
     come back to the window (it reads `HKCU\...\UrlAssociations\https\UserChoice` and `...\http\UserChoice` with `reg query`;
     it is the default when both are `RMBrowserURL`).
   - **Linux:** runs `xdg-settings set default-web-browser rm-browser.desktop`, and reads it back with `xdg-settings get`.
@@ -569,6 +572,8 @@ As in Chrome. The Android bar is not changed.
   **Show all downloads**. There is no percentage: the web view does not report how much has arrived.
 - **Add-ons** (the puzzle piece) switches the built-in add-ons on and off, pauses them on the current site and opens Settings.
   The red number is how much was blocked on this page. Changed switches apply when the panel closes (the page reloads).
+- While the ⋮ menu is open its button shows the logo, which spins in like a coin and sways (no movement when the
+  system asks for reduced motion). Computers only.
 - In a narrow window the sync button leaves the bar (it is still in the menu). In a very narrow one with tabs on the side,
   Home leaves too until the window is wider.
 

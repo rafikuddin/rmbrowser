@@ -565,6 +565,8 @@ pub struct Browser {
     /// An add-on switch was changed in the open panel: the page is made again when the panel has closed.
     addons_dirty: bool,
     omni: Omni,
+    /// What the toolbar was last told: is the ⋮ menu open (it shows the logo then).
+    menu_shown: bool,
     /// Tabs, most recently used first.
     recent: Vec<u32>,
     window: Window,
@@ -688,6 +690,7 @@ impl Browser {
             dl_unseen: false,
             addons_dirty: false,
             omni: Omni::default(),
+            menu_shown: false,
             recent: vec![],
             window,
             surface,
@@ -2120,6 +2123,20 @@ impl Browser {
     // ------------------------------------------------------------ events
 
     pub fn on_event(&mut self, ev: UserEvent) {
+        self.handle_event(ev);
+        self.mark_menu();
+    }
+
+    /// Tells the toolbar when the ⋮ menu has opened or closed.
+    fn mark_menu(&mut self) {
+        let open = self.menu.is_some() && self.menu_kind == MenuKind::Main;
+        if open != self.menu_shown {
+            self.menu_shown = open;
+            self.run_chrome(&format!("window.__menu&&window.__menu({open})"));
+        }
+    }
+
+    fn handle_event(&mut self, ev: UserEvent) {
         match ev {
             UserEvent::Ipc { from, msg } => {
                 self.touch();
@@ -3171,6 +3188,7 @@ impl Browser {
         self.touch();
         if !focused {
             self.dismiss_menu();
+            self.mark_menu();
         }
     }
 
