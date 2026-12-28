@@ -963,7 +963,7 @@ function secAppearance() {
     selectKV('tab_position', s.vertical_tabs ? 'vertical' : 'horizontal', [['horizontal', 'Horizontal'], ['vertical', 'Vertical']], 'Tab position', 'Vertical puts the tabs in a list on the left.') +
     toggle('tog', 'show_tab_search', s.show_tab_search, 'Show tab search button', 'Opens a list of all open tabs that you can search.') +
     toggle('tog', 'ctrl_tab_recent', s.ctrl_tab_recent, 'Switch between the two most recently used tabs with Ctrl+Tab', 'Off: Ctrl+Tab goes to the next tab in order.') +
-    toggle('tog', 'hover_cards', s.hover_cards, 'Show tab hover cards', 'The full title and site when you rest the pointer on a tab. Not shown with vertical tabs.') + `</div>` +
+    toggle('tog', 'hover_cards', s.hover_cards, 'Show tab hover cards', 'A small picture of the page, with its title and site, when you rest the pointer on a tab. Not shown with vertical tabs.') + `</div>` +
     (OS === 'windows'
       ? `<div class="gl">Window</div><div class="grp">` +
         toggle('tog', 'system_titlebar', s.system_titlebar, 'Use system title bar', 'Off hides the Windows title bar, so the tabs go to the very top. Turn this on if you cannot move or resize the window.') + `</div>`

@@ -13,6 +13,7 @@ mod dialogs;
 mod dlctl;
 mod files;
 mod favicon;
+mod thumb;
 mod hls;
 mod launch;
 mod netblock;
@@ -79,6 +80,10 @@ pub enum UserEvent {
     Icon(u32, String, String),
     /// The logo was fetched: tab, what was asked for, the picture as a data: address (empty if there is none).
     IconReady(u32, String, String),
+    /// Time to take a picture of the page in this tab.
+    Snap(u32),
+    /// The picture: tab, the site it was taken on, the picture as a data: address.
+    Thumb(u32, String, String),
     /// How the download of such a video goes.
     Video(video::Note),
     /// An ad tried to take this tab somewhere and was stopped.

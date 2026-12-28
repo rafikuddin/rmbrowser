@@ -77,10 +77,6 @@ body.vt .tab .x{opacity:0}
 body.vt .tab:hover .x,body.vt .tab.on .x{opacity:1}
 body.vt .ib.plus,body.vt .ib.ts{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;height:36px;margin:0;padding:0 10px;border-radius:8px;color:var(--muted)}
 body.vt .lbl{display:inline}
-/* hover card: the full title and the site, under the tab */
-.hc{position:absolute;top:38px;z-index:5;width:260px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 6px 18px rgba(0,0,0,.25);pointer-events:none}
-.hc b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hc span{display:block;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* No system title bar (Windows): the tab strip is the top of the window. The empty part of it moves the window, the
    three buttons at the right minimize, maximize and close, and a thin frame round the window is the resize handle. */
 .drag{flex:1 1 0;min-width:24px;align-self:stretch}
@@ -152,7 +148,6 @@ body.fl:not(.mx) .rz{display:block}
     <div class="bm" id="bm"></div>
   </div>
 </div>
-<div class="hc" id="hc" hidden></div>
 <div class="rz" data-dir="North"></div><div class="rz" data-dir="South"></div><div class="rz" data-dir="West"></div><div class="rz" data-dir="East"></div>
 <div class="rz" data-dir="NorthWest"></div><div class="rz" data-dir="NorthEast"></div><div class="rz" data-dir="SouthWest"></div><div class="rz" data-dir="SouthEast"></div>
 <script>
@@ -181,7 +176,7 @@ window.__state = s => {
   document.body.classList.toggle('fl', !!s.frameless);
   document.body.classList.toggle('mx', !!s.maximized);
   hover = !!s.hover;
-  hideCard();
+  if (!hover || (cardFor && !s.tabs.some(t => String(t.id) === cardFor))) hideCard();
   if (s.theme === 'Light') document.documentElement.dataset.theme = 'light';
   else if (s.theme === 'Dark') document.documentElement.dataset.theme = 'dark';
   else delete document.documentElement.dataset.theme;
@@ -263,29 +258,44 @@ window.__blocked = setBlocked;
 $('#reload').addEventListener('click', () => { if ($('#reload').dataset.c === 'reload') replay($('#reload'), 'spin', 500); });
 
 // ---- hover card
-let cardTimer;
-function hideCard() { clearTimeout(cardTimer); $('#hc').hidden = true; }
+// Resting the pointer on a tab asks for its card: a small view of its own (card.html), since this one ends above the page.
+let cardTimer, cardFor = '', overTab = '';
+let press = null;   // where a tab or button was just clicked: no card until the pointer moves on
+function hideCard() {
+  clearTimeout(cardTimer);
+  if (cardFor) { cardFor = ''; post({ cmd: 'cardOff' }); }
+}
+function leftTabs() { overTab = ''; press = null; hideCard(); }
 document.addEventListener('mouseover', e => {
   if (!hover) return;
   const tab = e.target.closest('.tab');
-  if (!tab || e.target.closest('.x')) { hideCard(); return; }
+  if (!tab || e.target.closest('.x')) { leftTabs(); return; }
+  const id = tab.dataset.sel;
+  if (press && (press.tab === id || Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4)) return;
+  press = null;
+  // the page on the screen is photographed now, before a click can put another one in its place
+  if (id !== overTab) { overTab = id; post({ cmd: 'snap' }); }
   clearTimeout(cardTimer);
+  if (id === cardFor) return;
   cardTimer = setTimeout(() => {
-    const t = (window.__tabs || []).find(x => String(x.id) === tab.dataset.sel);
-    if (!t) return;
-    const card = $('#hc');
-    card.innerHTML = `<b${t.title ? ' translate="no"' : ''}>${esc(name(t))}</b><span>${esc(t.url === 'about:newtab' ? 'New tab' : hostOf(t.url))}</span>`;
-    const r = tab.getBoundingClientRect();
-    card.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 268)) + 'px';
-    card.hidden = false;
-  }, 450);
+    const t = (window.__tabs || []).find(x => String(x.id) === id);
+    const el = document.querySelector('.tab[data-sel="' + id + '"]');
+    if (!t || !el) return;
+    cardFor = id;
+    post({ cmd: 'card', id: t.id, x: el.getBoundingClientRect().left,
+      title: el.querySelector('.tt').textContent, host: t.url === 'about:newtab' ? '' : hostOf(t.url) });
+  }, cardFor ? 100 : 450);
 });
-document.addEventListener('mouseout', e => { if (!e.relatedTarget || !e.relatedTarget.closest || !e.relatedTarget.closest('.tab')) hideCard(); });
+document.addEventListener('mouseout', e => { if (!e.relatedTarget || !e.relatedTarget.closest || !e.relatedTarget.closest('.tab')) leftTabs(); });
+document.documentElement.addEventListener('mouseleave', leftTabs);
 
 // Any press in the toolbar closes an open menu (the menu is a separate view, so it cannot tell by itself).
 // A press in the address field keeps the list of suggestions open (it is its own view, see omnibox.html).
 document.addEventListener('pointerdown', e => {
   hideCard();
+  overTab = '';
+  const on = e.target && e.target.closest && e.target.closest('.tabs') && e.target.closest('.tab');
+  press = { x: e.clientX, y: e.clientY, tab: on ? on.dataset.sel : '' };
   const inField = e.target && e.target.closest && e.target.closest('#addr');
   post(inField ? { cmd: 'dismiss', keep: 'omni' } : { cmd: 'dismiss' });
 }, true);

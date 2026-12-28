@@ -6,6 +6,7 @@ use crate::{
     defaultbrowser, dialogs, dlctl, favicon, files, hls, launch, netblock,
     oauth::{self, Provider},
     passwords, permissions, secrets, sites,
+    thumb,
     state::{now_human, now_iso, DownloadItem, Settings, State},
     suggest, translate,
     update::{self, Status},
@@ -35,6 +36,7 @@ const CHROME_HTML: &str = include_str!("../ui/chrome.html");
 const MENU_HTML: &str = include_str!("../ui/menu.html");
 const ASK_HTML: &str = include_str!("../ui/ask.html");
 /// The menu for selected text, and the script that asks for it.
+const CARD_HTML: &str = include_str!("../ui/card.html");
 const CONTEXT_HTML: &str = include_str!("../ui/context.html");
 const SELMENU_JS: &str = include_str!("../ui/selmenu.js");
 const READER_JS: &str = include_str!("../ui/reader.js");
@@ -102,6 +104,10 @@ const ASK_HEAD: f64 = 150.0;
 /// The menu for selected text.
 const CTX_W: f64 = 320.0;
 const CTX_H: f64 = 328.0;
+/// The card under a tab (ui/card.html): its width, the height of its two lines and the most the picture may take.
+const CARD_W: f64 = 280.0;
+const CARD_HEAD: f64 = 54.0;
+const CARD_SHOT: f64 = 180.0;
 const TABS_W: f64 = 380.0;
 const TABS_H: f64 = 440.0;
 /// Width of the tab list when tabs are on the side. Must match --sidew in ui/chrome.html.
@@ -425,6 +431,7 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let (kind, body): (&str, &'static [u8]) = match req.uri().path() {
         "/chrome" => ("text/html; charset=utf-8", CHROME_HTML.as_bytes()),
         "/menu" => ("text/html; charset=utf-8", MENU_HTML.as_bytes()),
+        "/card" => ("text/html; charset=utf-8", CARD_HTML.as_bytes()),
         "/ask" => ("text/html; charset=utf-8", ASK_HTML.as_bytes()),
         "/context" => ("text/html; charset=utf-8", CONTEXT_HTML.as_bytes()),
         "/tabsearch" => ("text/html; charset=utf-8", TABSEARCH_HTML.as_bytes()),
@@ -519,6 +526,9 @@ struct Tab {
     icon: String,
     icon_site: String,
     icon_asked: String,
+    /// A picture of the page for the card under the tab (a data: address), and the site it was taken on.
+    thumb: String,
+    thumb_site: String,
     /// This tab has had a page to show. A tab a page opened only to hand over a file never has.
     shown: bool,
     /// Downloads of this tab that are still running.
@@ -539,6 +549,10 @@ pub struct Browser {
     sel_at: (f64, f64),
     sel_asked: Option<Instant>,
     picked: Option<String>,
+    /// The card under the tab the pointer rests on, and which tab it shows.
+    card: Option<(u32, WebView)>,
+    /// When a picture of the page was last taken.
+    snapped: Option<Instant>,
     /// Logos fetched in this run, by what the page asked for.
     icons: std::collections::HashMap<String, String>,
     /// Only exists while the menu (or the tab search list) is open (see open_popup).
@@ -666,6 +680,8 @@ impl Browser {
             sel_asked: None,
             picked: None,
             icons: Default::default(),
+            card: None,
+            snapped: None,
             menu: None,
             menu_kind: MenuKind::Main,
             dl_seq: 0,
@@ -779,6 +795,7 @@ impl Browser {
 
     /// The window changed size, or was maximized or restored.
     pub fn on_resized(&mut self) {
+        self.card = None;
         self.layout();
         let m = self.window.is_maximized();
         if m != self.was_max {
@@ -1131,6 +1148,7 @@ impl Browser {
         if self.menu.is_some() {
             return;
         }
+        self.card = None;
         self.menu_kind = kind;
         let theme = self.state.settings.theme.clone();
         let (url, init) = match kind {
@@ -1219,6 +1237,7 @@ impl Browser {
 
     /// Closes the popup because the user clicked somewhere else.
     fn dismiss_menu(&mut self) {
+        self.card = None;
         if self.menu.take().is_some() {
             self.menu_closed = Some((Instant::now(), self.menu_kind));
             // "Save password?" was closed without an answer: the login is not kept.
@@ -1230,6 +1249,65 @@ impl Browser {
                 self.pending_tr = None;
             }
         }
+    }
+
+    // ------------------------------------------------------------ the card under a tab
+
+    /// Takes a picture of the page on the screen, for its tab's card. Not of the browser's own pages.
+    fn snap(&mut self) {
+        let s = &self.state.settings;
+        if !s.hover_cards || s.vertical_tabs || self.window.is_minimized() {
+            return;
+        }
+        if self.snapped.is_some_and(|t| t.elapsed() < Duration::from_millis(800)) {
+            return;
+        }
+        let Some(t) = self.tabs.iter().find(|t| t.id == self.active) else { return };
+        if is_internal(&t.url) {
+            return;
+        }
+        let Some(site) = passwords::site_origin(&t.url) else { return };
+        let (id, p) = (t.id, self.proxy.clone());
+        thumb::capture(&t.view, move |picture| {
+            let _ = p.send_event(UserEvent::Thumb(id, site, picture));
+        });
+        self.snapped = Some(Instant::now());
+    }
+
+    /// Shows the card for the tab the pointer rests on: its title, its site and, for a tab that is not on the screen,
+    /// the picture taken when it was. The card is a view of its own, because the toolbar's view ends above the page.
+    fn show_card(&mut self, id: u32, v: &Value) {
+        let s = &self.state.settings;
+        if !s.hover_cards || s.vertical_tabs || self.menu.is_some() {
+            return;
+        }
+        let theme = s.theme.clone();
+        let Some(t) = self.tabs.iter().find(|t| t.id == id) else { return };
+        let same_site = passwords::site_origin(&t.url).as_deref() == Some(t.thumb_site.as_str());
+        let picture = if id != self.active && !is_internal(&t.url) && same_site { t.thumb.as_str() } else { "" };
+        let (w, _) = self.size();
+        let (_, _, cw, ch) = self.content_rect();
+        let shot = if picture.is_empty() { 0.0 } else { (CARD_W * ch / cw.max(1.0)).min(CARD_SHOT) };
+        let x = v["x"].as_f64().unwrap_or(8.0).min(w - CARD_W - 4.0).max(4.0);
+        let place = rect(x, TAB_H - 2.0, CARD_W, CARD_HEAD + shot);
+        let data = json!({
+            "title": v["title"].as_str().unwrap_or(""),
+            "host": v["host"].as_str().unwrap_or(""),
+            "img": picture,
+        });
+        if let Some((shown, view)) = &mut self.card {
+            *shown = id;
+            let _ = view.set_bounds(place);
+            let _ = view.evaluate_script(&format!("window.__C={data};window.__card&&window.__card(window.__C)"));
+            return;
+        }
+        let builder = with_lang_args(WebViewBuilder::new())
+            .with_bounds(place)
+            .with_url(format!("{}#theme={}", internal("card"), theme))
+            .with_focused(false)
+            .with_custom_protocol("app".into(), |_, req| serve(&req))
+            .with_initialization_script(format!("window.__C={data};").as_str());
+        self.card = Some((id, attach(builder, &self.window, &self.surface)));
     }
 
     // ------------------------------------------------------------ tabs
@@ -1256,6 +1334,8 @@ impl Browser {
             icon: String::new(),
             icon_site: String::new(),
             icon_asked: String::new(),
+            thumb: String::new(),
+            thumb_site: String::new(),
             shown: false,
             downloads: 0,
         });
@@ -1286,6 +1366,8 @@ impl Browser {
             icon: String::new(),
             icon_site: String::new(),
             icon_asked: String::new(),
+            thumb: String::new(),
+            thumb_site: String::new(),
             shown: false,
             downloads: 0,
         });
@@ -1609,6 +1691,7 @@ impl Browser {
         self.recent.insert(0, id);
         self.recent.truncate(30);
         self.menu = None;
+        self.card = None;
         self.layout();
         self.push_chrome();
         if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
@@ -1617,6 +1700,7 @@ impl Browser {
     }
 
     fn close_tab(&mut self, id: u32) {
+        self.card = None;
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
         if self.tabs[i].downloads > 0 {
             // a download may need the web view: the tab leaves the row, its page stops, the view stays for now
@@ -2061,7 +2145,28 @@ impl Browser {
                 self.state.save();
                 self.push_all_pages();
             }
-            UserEvent::Loading(id, on) => self.set_loading(id, on),
+            UserEvent::Loading(id, on) => {
+                self.set_loading(id, on);
+                // a picture of the new page for its card, once it has had time to be drawn
+                if !on && id == self.active {
+                    let p = self.proxy.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(1200));
+                        let _ = p.send_event(UserEvent::Snap(id));
+                    });
+                }
+            }
+            UserEvent::Snap(id) => {
+                if id == self.active {
+                    self.snap();
+                }
+            }
+            UserEvent::Thumb(id, site, picture) => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    t.thumb = picture;
+                    t.thumb_site = site;
+                }
+            }
             UserEvent::Url(id, url) => {
                 let mut record = None;
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
@@ -2573,6 +2678,9 @@ impl Browser {
             "tabSearch" => self.toggle_popup(MenuKind::Tabs),
             "nextTab" => self.cycle_tab(false),
             "prevTab" => self.cycle_tab(true),
+            "snap" => self.snap(),
+            "card" => self.show_card(id, v),
+            "cardOff" => self.card = None,
             // A press in the address field keeps its list open; any other press in the toolbar closes whatever is open.
             "dismiss" => {
                 if !(v["keep"].as_str() == Some("omni") && self.omni_open()) {

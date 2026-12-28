@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tab preview</title>
+<style>
+:root{--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#c6cec9;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#3a4744}}
+:root[data-theme="dark"]{--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#3a4744}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--surface);color:var(--fg);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;user-select:none;cursor:default}
+.card{display:flex;flex-direction:column;height:100%;border:1px solid var(--line)}
+.head{flex:none;height:52px;padding:7px 12px}
+b,span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+b{font-weight:600}
+span{color:var(--muted);font-size:12px}
+img{flex:1;min-height:0;width:100%;object-fit:cover;object-position:left top;border-top:1px solid var(--line)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body translate="no">
+<div class="card"><div class="head"><b id="t"></b><span id="h"></span></div><img id="i" alt="" hidden></div>
+<script>
+const theme = new URLSearchParams(location.hash.slice(1)).get('theme');
+if (theme === 'Light') document.documentElement.dataset.theme = 'light';
+if (theme === 'Dark') document.documentElement.dataset.theme = 'dark';
+window.__card = c => {
+  window.__C = c;
+  document.getElementById('t').textContent = c.title;
+  document.getElementById('h').textContent = c.host;
+  const img = document.getElementById('i');
+  img.hidden = !c.img;
+  if (c.img) img.src = c.img; else img.removeAttribute('src');
+};
+if (window.__C) window.__card(window.__C);
+</script>
+</body>
+</html>

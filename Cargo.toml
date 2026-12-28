@@ -27,10 +27,14 @@ keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+# the picture of a page on a tab's card (src/thumb.rs)
+cairo-rs = { version = "0.18", features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"
 windows-core = "0.61"
+# the picture of a page on a tab's card (src/thumb.rs)
+windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell"] }
 
 # Ask Claude copies a page's text (Linux uses gtk, above).
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

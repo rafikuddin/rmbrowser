@@ -26,7 +26,7 @@ free Mac to build on). Much of it has not been tried on real devices.
 - Google is the default search engine (DuckDuckGo, Bing and Ecosia are one click away)
 - Appearance options like Chrome's: mode (system, light, dark), Home button with a home page (new tab page or an address),
   bookmarks bar (always, only on the new tab page, never), tab position (horizontal or vertical), tab search button,
-  Ctrl+Tab between the two most recent tabs, tab hover cards, a backup button on or off, and page zoom for every page
+  Ctrl+Tab between the two most recent tabs, tab hover cards with a picture of the page, a backup button on or off, and page zoom for every page
 - **No title bar on Windows.** The tabs go to the very top like Chrome, with minimize, maximize and close buttons at the
   right. Drag the empty part of the tab strip to move the window (double press to maximize or restore) and drag the thin
   frame round the window to resize it. If it misbehaves, Settings, Appearance, Window, **Use system title bar** puts the
@@ -572,6 +572,14 @@ As in Chrome. The Android bar is not changed.
 - In a narrow window the sync button leaves the bar (it is still in the menu). In a very narrow one with tabs on the side,
   Home leaves too until the window is wider.
 
+## Tab preview
+
+Resting the pointer on a tab shows a card (`ui/card.html`, a view of its own, because the toolbar's view ends above the
+page) with the title, the site and, for a tab that is not in front, a picture of its page (`src/thumb.rs`). The picture
+is taken while the tab is on the screen: after a page loads and when the pointer reaches the tabs. It is kept in memory
+only, never written to disk, and not taken of the browser's own pages. A tab that has not been on the screen since it
+loaded has no picture. Windows and Linux only; on a Mac the card shows the title and the site. Not with vertical tabs.
+
 ## Downloads
 
 Settings, Downloads looks like Chrome's:
@@ -816,8 +824,8 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 
 - Not compiled or run yet (see below)
 - The phone app (`android-rust/`) is a first version: see "Android in Rust" for what it lacks
-- Chrome options that are not here: font size and custom fonts, side panels, split view, tab groups, tab preview
-  pictures and memory use on the hover card, and choosing a colour theme from a store
+- Chrome options that are not here: font size and custom fonts, side panels, split view, tab groups, memory use
+  on the hover card, and choosing a colour theme from a store
 - Updates are one channel (the newest build), with no "stable" and "beta" choice and no way to go back to an older build
 - No find-in-page, no share, no desktop-site switch
 - Back and Forward buttons are always enabled
@@ -832,6 +840,8 @@ Apple developer account (or re-signed with a tool such as Sideloadly, which need
 
 ## Unverified
 
+- **Tab preview** was run here on Linux on a virtual screen. The Windows capture code was only type-checked on its own
+  (not as part of a Windows build) and never run.
 - Site settings on computers: the Linux question, Block and Allow were run here with location only, on a virtual screen.
   Camera, microphone and notifications were not tried on Linux. The Windows code was type-checked but never run, and the
   macOS part was never compiled on a Mac.
