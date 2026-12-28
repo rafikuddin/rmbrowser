@@ -11,6 +11,7 @@ mod defaultbrowser;
 mod dialogs;
 mod dlctl;
 mod files;
+mod ask;
 mod hls;
 mod launch;
 mod netblock;
@@ -67,6 +68,8 @@ pub enum UserEvent {
     DownloadDone(u32, Option<u64>, Option<String>, bool),
     /// The Download button on a video was pressed: the tab, the address of the page and what it asks for.
     WebVideo(u32, String, String),
+    /// What the page answered for the Ask Claude panel.
+    AskText(ask::Kind, String),
     /// How the download of such a video goes.
     Video(video::Note),
     /// An ad tried to take this tab somewhere and was stopped.

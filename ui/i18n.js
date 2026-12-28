@@ -6,6 +6,12 @@ function rmI18n() {
   const CODES = ['bn', 'hi', 'ar', 'es', 'fr', 'pt', 'ru', 'zh'];
   // English|বাংলা|हिन्दी|العربية|Español|Français|Português|Русский|中文   ({} is any part, {#} is a number)
   const DATA = `
+Ask Claude|Claude-কে জিজ্ঞেস করুন|Claude से पूछें|اسأل Claude|Preguntar a Claude|Demander à Claude|Perguntar ao Claude|Спросить Claude|问问 Claude
+Summarise this page|এই পেজের সারাংশ|इस पेज का सारांश|تلخيص هذه الصفحة|Resumir esta página|Résumer cette page|Resumir esta página|Кратко о странице|总结此页面
+Ask about this page|এই পেজ নিয়ে প্রশ্ন|इस पेज के बारे में पूछें|اسأل عن هذه الصفحة|Preguntar sobre esta página|Question sur cette page|Perguntar sobre a página|Вопрос о странице|询问此页面
+Explain|বুঝিয়ে দিন|समझाएँ|اشرح|Explicar|Expliquer|Explicar|Объяснить|解释
+Rewrite|নতুন করে লিখুন|दोबारा लिखें|أعد الصياغة|Reescribir|Reformuler|Reescrever|Переписать|改写
+New chat|নতুন চ্যাট|नई चैट|محادثة جديدة|Nuevo chat|Nouvelle discussion|Novo chat|Новый чат|新对话
 New tab|নতুন ট্যাব|नया टैब|علامة تبويب جديدة|Nueva pestaña|Nouvel onglet|Nova guia|Новая вкладка|新标签页
 New Incognito tab|নতুন ইনকগনিটো ট্যাব|नया गुप्त टैब|علامة تبويب جديدة للتصفح المتخفي|Nueva pestaña de incógnito|Nouvel onglet de navigation privée|Nova guia anônima|Новая вкладка инкогнито|新的无痕标签页
 New private tab|নতুন প্রাইভেট ট্যাব|नया निजी टैब|علامة تبويب خاصة جديدة|Nueva pestaña privada|Nouvel onglet privé|Nova guia privada|Новая приватная вкладка|新的隐私标签页

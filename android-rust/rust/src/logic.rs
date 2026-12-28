@@ -41,8 +41,9 @@ const PAGE_CMDS: [&str; 11] = [
 ];
 
 /// The messages of the bar as the panel sends them (Panel.java: a web view no web page is loaded into).
-const BAR_CMDS: [&str; 29] = [
+const BAR_CMDS: [&str; 30] = [
     "barInit",
+    "askClaude",
     "share",
     "speak",
     "speakStop",
@@ -511,6 +512,7 @@ impl<H: Host> App<H> {
             }
             "speakStop" => self.stop_speaking(),
             "translatePanel" => self.push_langs(),
+            "askClaude" => self.ask_claude(&str_of(v, "kind")),
             "translate" => self.translate_page(&str_of(v, "code")),
             "showOriginal" => self.show_original(),
             "makeDefault" => self.phone(serde_json::json!({ "do": "defaultMake" })),

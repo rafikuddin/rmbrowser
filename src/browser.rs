@@ -3,7 +3,7 @@
 use crate::{
     adblock,
     cloud::{self, Payload},
-    defaultbrowser, dialogs, dlctl, files, hls, launch, netblock,
+    ask, defaultbrowser, dialogs, dlctl, files, hls, launch, netblock,
     oauth::{self, Provider},
     passwords, permissions, secrets, sites,
     state::{now_human, now_iso, DownloadItem, Settings, State},
@@ -33,6 +33,7 @@ use wry::{
 
 const CHROME_HTML: &str = include_str!("../ui/chrome.html");
 const MENU_HTML: &str = include_str!("../ui/menu.html");
+const ASK_HTML: &str = include_str!("../ui/ask.html");
 const TABSEARCH_HTML: &str = include_str!("../ui/tabsearch.html");
 const BUBBLE_HTML: &str = include_str!("../ui/bubble.html");
 const PAGES_HTML: &str = include_str!("../ui/pages.html");
@@ -88,7 +89,10 @@ fn is_loading(since: Option<Instant>) -> bool {
     since.map(|t| t.elapsed() < LOADING_LIMIT).unwrap_or(false)
 }
 const MENU_W: f64 = 300.0;
-const MENU_H: f64 = 650.0;
+const MENU_H: f64 = 690.0;
+/// The Ask Claude panel: its width, and the height of its row of buttons.
+const ASK_W: f64 = 400.0;
+const ASK_HEAD: f64 = 150.0;
 const TABS_W: f64 = 380.0;
 const TABS_H: f64 = 440.0;
 /// Width of the tab list when tabs are on the side. Must match --sidew in ui/chrome.html.
@@ -158,6 +162,13 @@ pub enum Source {
     Chrome,
     Menu,
     Page(u32),
+}
+
+/// The buttons (a page of the browser) and under them claude.ai (an ordinary web page with no way to reach the browser).
+struct AskPanel {
+    head: WebView,
+    chat: WebView,
+    open: bool,
 }
 
 /// Results coming back from worker threads that talk to OneDrive.
@@ -403,6 +414,7 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let (kind, body): (&str, &'static [u8]) = match req.uri().path() {
         "/chrome" => ("text/html; charset=utf-8", CHROME_HTML.as_bytes()),
         "/menu" => ("text/html; charset=utf-8", MENU_HTML.as_bytes()),
+        "/ask" => ("text/html; charset=utf-8", ASK_HTML.as_bytes()),
         "/tabsearch" => ("text/html; charset=utf-8", TABSEARCH_HTML.as_bytes()),
         "/bubble" => ("text/html; charset=utf-8", BUBBLE_HTML.as_bytes()),
         "/pwpopup" => ("text/html; charset=utf-8", PWPOPUP_HTML.as_bytes()),
@@ -503,6 +515,8 @@ pub struct Browser {
     /// Tabs taken out of the tab row whose web view has to stay a while (see park_tab), and since when.
     parked: Vec<(Tab, Instant)>,
     chrome: WebView,
+    /// The Ask Claude panel beside the page: made when first opened, then only hidden, so the chat stays.
+    ask: Option<AskPanel>,
     /// Only exists while the menu (or the tab search list) is open (see open_popup).
     menu: Option<WebView>,
     menu_kind: MenuKind,
@@ -622,6 +636,7 @@ impl Browser {
             tabs: vec![],
             parked: Vec::new(),
             chrome,
+            ask: None,
             menu: None,
             menu_kind: MenuKind::Main,
             dl_seq: 0,
@@ -721,7 +736,16 @@ impl Browser {
         let e = self.edge();
         let top = top_height(&self.state.settings, self.on_newtab());
         let x = if self.state.settings.vertical_tabs { SIDE_W.min(w * 0.6) } else { e };
-        (x, top, (w - x - e).max(1.0), (h - top - e).max(1.0))
+        (x, top, (w - x - e - self.ask_width()).max(1.0), (h - top - e).max(1.0))
+    }
+
+    /// How much of the width the Ask Claude panel takes: none when it is closed, never more than half.
+    fn ask_width(&self) -> f64 {
+        if !self.ask.as_ref().is_some_and(|a| a.open) {
+            return 0.0;
+        }
+        let (w, _) = self.size();
+        ASK_W.min(w * 0.5)
     }
 
     /// The window changed size, or was maximized or restored.
@@ -754,8 +778,132 @@ impl Browser {
             let _ = t.view.set_bounds(rect(x, y, cw, ch));
             let _ = t.view.set_visible(t.id == self.active);
         }
+        if let Some(a) = &self.ask {
+            let aw = self.ask_width();
+            if a.open {
+                let head = ASK_HEAD.min(ch);
+                let _ = a.head.set_bounds(rect(x + cw, y, aw, head));
+                let _ = a.chat.set_bounds(rect(x + cw, y + head, aw, (ch - head).max(1.0)));
+            }
+            let _ = a.head.set_visible(a.open);
+            let _ = a.chat.set_visible(a.open);
+        }
         if let Some(m) = &self.menu {
             let _ = m.set_bounds(self.menu_rect());
+        }
+    }
+
+    /// Opens or closes the Ask Claude panel.
+    fn toggle_ask(&mut self) {
+        match &mut self.ask {
+            Some(a) => a.open = !a.open,
+            None => {
+                // where layout() will put them: a view has to be given a place when it is made
+                let (x, y, cw, ch) = self.content_rect();
+                let (w, _) = self.size();
+                let aw = ASK_W.min(w * 0.5);
+                let left = x + cw - aw;
+                let head = ASK_HEAD.min(ch);
+                self.ask = Some(self.build_ask(rect(left, y, aw, head), rect(left, y + head, aw, ch - head)));
+            }
+        }
+        self.layout();
+        // back to the page when it closes
+        if !self.ask.as_ref().is_some_and(|a| a.open) {
+            if let Some(t) = self.active_tab() {
+                let _ = t.view.focus();
+            }
+        }
+    }
+
+    fn build_ask(&self, top: Rect, rest: Rect) -> AskPanel {
+        let p = self.proxy.clone();
+        let url = format!("{}#theme={}", internal("ask"), self.state.settings.theme);
+        let head = attach(
+            with_lang_args(WebViewBuilder::new())
+                .with_bounds(top)
+                .with_url(url)
+                .with_custom_protocol("app".into(), |_, req| serve(&req))
+                .with_initialization_script(KEY_JS)
+                .with_ipc_handler(move |req: Request<String>| {
+                    if is_internal(&req.uri().to_string()) {
+                        let _ = p.send_event(UserEvent::Ipc { from: Source::Chrome, msg: req.into_body() });
+                    }
+                }),
+            &self.window,
+            &self.surface,
+        );
+        // No command handler and none of the browser's scripts: claude.ai is a web page like any other.
+        let p = self.proxy.clone();
+        let address: permissions::PageAddress = std::sync::Arc::new(std::sync::Mutex::new(ask::URL.to_string()));
+        let shown = address.clone();
+        let chat = attach(
+            permissions::before_build(with_lang_args(WebViewBuilder::new()), self.site_rules.clone(), address)
+                .with_bounds(rest)
+                .with_url(ask::URL)
+                .with_on_page_load_handler(move |_, u: String| {
+                    *shown.lock().unwrap_or_else(|e| e.into_inner()) = u;
+                })
+                .with_new_window_req_handler(move |u, _| {
+                    let host = url::Url::parse(&u).ok().and_then(|u| u.host_str().map(str::to_string));
+                    // a sign-in window has to stay a window, to hand its answer back
+                    if matches!(host.as_deref(), Some("accounts.google.com" | "appleid.apple.com")) {
+                        NewWindowResponse::Allow
+                    } else {
+                        let _ = p.send_event(UserEvent::SignInTab(u));
+                        NewWindowResponse::Deny
+                    }
+                }),
+            &self.window,
+            &self.surface,
+        );
+        permissions::after_build(&chat, self.site_rules.clone(), false, self.proxy.clone());
+        AskPanel { head, chat, open: true }
+    }
+
+    /// A button of the panel: asks the page for its text. The answer comes back as UserEvent::AskText.
+    fn ask_do(&mut self, kind: &str) {
+        let Some(kind) = ask::Kind::parse(kind) else { return };
+        let Some(t) = self.active_tab().filter(|t| !is_internal(&t.url)) else {
+            self.ask_say("Open a web page first.");
+            return;
+        };
+        let p = self.proxy.clone();
+        let asked = t.view.evaluate_script_with_callback(ask::SCRIPT, move |answer| {
+            let _ = p.send_event(UserEvent::AskText(kind, answer));
+        });
+        if asked.is_err() {
+            self.ask_say("This page could not be read.");
+        }
+    }
+
+    /// Puts the message on the clipboard and moves to the chat.
+    fn ask_copy(&mut self, kind: ask::Kind, answer: &str) {
+        let s = &self.state.settings;
+        let lang = translate::target(&s.translate_target, &s.languages);
+        let said = match ask::prompt(kind, answer, &lang) {
+            Err(why) => why,
+            Ok(text) => {
+                if set_clipboard(&text) {
+                    if let Some(a) = &self.ask {
+                        let _ = a.chat.focus();
+                    }
+                    if cfg!(target_os = "macos") {
+                        "Copied. Click in the box below, press Command+V, then send."
+                    } else {
+                        "Copied. Click in the box below, press Ctrl+V, then send."
+                    }
+                } else {
+                    "The text could not be copied."
+                }
+            }
+        };
+        self.ask_say(said);
+    }
+
+    fn ask_say(&self, text: &str) {
+        if let Some(a) = &self.ask {
+            let _ = a.head.evaluate_script(&format!("window.__ask&&window.__ask({})", json!(text)));
         }
     }
 
@@ -1807,6 +1955,7 @@ impl Browser {
                 self.on_web_video(tab, &uri, &body);
             }
             UserEvent::Video(note) => self.on_video(note),
+            UserEvent::AskText(kind, answer) => self.ask_copy(kind, &answer),
             UserEvent::DownloadControl(op, path) => {
                 let p = std::path::Path::new(&path);
                 if let (Some(dir), Some(name)) = (p.parent(), p.file_name().and_then(|n| n.to_str())) {
@@ -2171,6 +2320,21 @@ impl Browser {
                 self.push_chrome();
             }
             "addons" => self.toggle_popup(MenuKind::Addons),
+            "ask" => {
+                self.dismiss_menu();
+                self.toggle_ask();
+            }
+            "askClose" => {
+                if self.ask.as_ref().is_some_and(|a| a.open) {
+                    self.toggle_ask();
+                }
+            }
+            "askNew" => {
+                if let Some(a) = &self.ask {
+                    let _ = a.chat.load_url(ask::URL);
+                }
+            }
+            "askDo" => self.ask_do(v["kind"].as_str().unwrap_or("")),
             "star" => self.toggle_star(),
             "translate" => {
                 // The press that came just before this click already closed the box; do not open it again.
@@ -2423,6 +2587,11 @@ impl Browser {
                     "extensions" => self.open_internal("settings#extensions"),
                     "siteAddons" => self.toggle_site_addons(),
                     "translatePage" => self.translate_active(),
+                    "askClaude" => {
+                        if !self.ask.as_ref().is_some_and(|a| a.open) {
+                            self.toggle_ask();
+                        }
+                    }
                     "settings" => self.open_internal("settings"),
                     "help" => self.open_internal("settings#about"),
                     "print" => {
@@ -4151,4 +4320,15 @@ impl Browser {
             },
         }
     }
+}
+
+/// Puts text on the clipboard.
+#[cfg(target_os = "linux")]
+fn set_clipboard(text: &str) -> bool {
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(text);
+    true
+}
+#[cfg(not(target_os = "linux"))]
+fn set_clipboard(text: &str) -> bool {
+    arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).is_ok()
 }

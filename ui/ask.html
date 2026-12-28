@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Ask Claude</title>
+<style>
+:root{--surface:#fff;--fg:#1f1f1f;--muted:#5f6368;--line:#dadce0;--hover:#f1f3f4}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#292a2d;--fg:#e8eaed;--muted:#9aa0a6;--line:#3c4043;--hover:#3c4043}}
+:root[data-theme="dark"]{--surface:#292a2d;--fg:#e8eaed;--muted:#9aa0a6;--line:#3c4043;--hover:#3c4043}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--surface);color:var(--fg);font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+body{border-left:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px 10px;display:flex;flex-direction:column;gap:6px}
+header{display:flex;align-items:center;gap:6px}
+header b{flex:1;font-size:14px;font-weight:600}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:16px;padding:4px 10px;cursor:pointer}
+button:hover{background:var(--hover)}
+header button{border:0;padding:4px 8px}
+nav{display:flex;flex-wrap:wrap;gap:6px}
+p{margin:0;color:var(--muted);overflow:auto}
+</style>
+</head>
+<body>
+<header><b>Ask Claude</b><button data-c="askNew">New chat</button><button data-c="askClose" aria-label="Close" title="Close">&#10005;</button></header>
+<nav>
+  <button data-k="summarise">Summarise this page</button>
+  <button data-k="question">Ask about this page</button>
+  <button data-k="explain">Explain</button>
+  <button data-k="translate">Translate</button>
+  <button data-k="rewrite">Rewrite</button>
+</nav>
+<p id="msg" aria-live="polite">A button copies the text. Paste it in the box below and send it.</p>
+<script>
+const post = m => window.ipc.postMessage(JSON.stringify(m));
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b) post(b.dataset.k ? { cmd: 'askDo', kind: b.dataset.k } : { cmd: b.dataset.c });
+});
+const th = new URLSearchParams(location.hash.slice(1)).get('theme');
+if (th === 'Light') document.documentElement.dataset.theme = 'light';
+else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
+// Rust calls this after a button: what happened.
+window.__ask = t => { document.getElementById('msg').textContent = t; };
+</script>
+</body>
+</html>

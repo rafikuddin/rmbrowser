@@ -353,6 +353,7 @@ src/netblock.rs  stops those requests in WebView2 (Windows)
 src/dlctl.rs     Pause, Resume and Cancel of running downloads (Windows)
 src/video.rs     fetches the video the Download button asked for (computers)
 src/videolink.rs what that button may ask for and what the file is called (also used by Android)
+src/ask.rs       Ask Claude: the message made from a page's text (also used by Android); ui/ask.html is the panel
 src/hls.rs       reads an HLS playlist and joins its pieces into one file (also used by Android)
 src/files.rs     the Downloads page's file checks, Open file, Open containing folder and Rename (standard library only)
 src/sites.rs     computers: what a website may use (location, camera, microphone, notifications)
@@ -616,6 +617,14 @@ DASH (`.mpd`), and pages whose playlist address does not contain `.m3u8`.
 Any script of a page can send the same message, so: only `http(s)`
 addresses, always a video file name, one request a second, and on computers the answer must be a video. Cookies go only
 to the video's own host.
+
+## Ask Claude
+
+A button reads the page's title, address (without query or fragment), selection or text, and puts a ready message on
+the clipboard. The person pastes it into claude.ai and sends it. On computers claude.ai is a second web view beside the
+page, with no IPC handler and none of the browser's scripts; on Android it opens in a new tab. The browser sends
+nothing to the chat by itself, uses no API key, and does not click or type on pages. It is not made by or affiliated
+with Anthropic.
 
 ## Site settings and notifications (computers)
 
@@ -918,6 +927,8 @@ shape depends on the `wry` / `tao` version:
   after the file is complete, a paused one shown as failed, and Resume on sites that need a sign-in
 - **Download button on videos**: run on Linux against test pages, and the script in Chromium. Never run on Windows, macOS
   or a phone, and not tried on real video sites. There is no setting to turn the button off
+- **Ask Claude**: the panel and copying were run on Linux, where claude.ai itself only got as far as its security
+  check. Signing in and chatting were not tried anywhere; neither were Windows, macOS or a phone
 - **Stream saving** (`src/hls.rs`) and the Traffic Factory box rule: run on Linux against a test stream and test pages
   only. Never run on Windows, macOS or a phone, or on the sites they were reported on
 - Downloads **Rename** (computers only): the ⋮ menu of a finished file. The name rules and the "never write over another

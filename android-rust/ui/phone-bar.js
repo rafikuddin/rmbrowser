@@ -465,6 +465,8 @@
       wrap.append(groupPanel());
     } else if (panel === 'translate') {
       wrap.append(translatePanel());
+    } else if (panel === 'ask') {
+      wrap.append(askClaudePanel());
     } else if (panel === 'menu') {
       wrap.append(el('div', { class: 'scrim', on: { click: () => setPanel('') } }), menuPanel());
     }
@@ -785,6 +787,17 @@
     send('translatePanel');
     setPanel('translate');
   }
+
+  // ---- Ask Claude (a button copies the page's text and opens claude.ai in a new tab)
+  const askClaudePanel = () => {
+    const p = el('div', { class: 'panel' });
+    p.append(el('div', { class: 'head' }, el('span', { text: 'Ask Claude' })));
+    p.append(el('p', { class: 'note', text: 'The text is copied and claude.ai opens. Press and hold in its box, paste, then send.' }));
+    for (const [kind, name] of [['summarise', 'Summarise this page'], ['question', 'Ask about this page'], ['explain', 'Explain'], ['translate', 'Translate'], ['rewrite', 'Rewrite'], ['open', 'New chat']]) {
+      p.append(el('button', { class: 'row', on: { click: () => { panel = ''; send('askClaude', { kind }); draw(); } } }, el('div', { class: 'col', text: name })));
+    }
+    return p;
+  };
 
   // ---- Find in page
   // The matches are found in the text of the page and painted with the page's highlight list (CSS.highlights), which
@@ -1234,6 +1247,7 @@
         S.translated ? menuRow(ICON.translate, 'Show original', () => send('showOriginal')) : menuRow(ICON.translate, 'Translate\u2026', openTranslate),
         isListening() ? menuRow(ICON.stop, 'Stop listening', () => inPage('listenStop')) : menuRow(ICON.listen, 'Listen to this page', () => inPage('listen')),
         menuRow(ICON.reader, S.reading ? 'Exit Reading mode' : 'Show Reading mode', () => inPage('reading')),
+        menuRow(ICON.share, 'Ask Claude', () => setPanel('ask')),
         menuRow(ICON.home, 'Add to Home screen', () => toast('Adding to the home screen is not in the Rust version yet.'), 'dim'),
         desk,
       );

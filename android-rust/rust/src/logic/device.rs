@@ -3,8 +3,10 @@
 
 use super::backup::Done;
 use super::{web, App, Host};
+use crate::ask;
 use crate::rules;
 use crate::state::{self, DownloadItem};
+use crate::translate;
 use serde_json::{json, Value};
 
 /// The things a website can ask for, in the order the pages list them.
@@ -98,6 +100,7 @@ impl<H: Host> App<H> {
             "saveAnswer" => self.save_answer(&v),
             "toast" => self.toast(v["text"].as_str().unwrap_or("")),
             "videoStream" => self.video_stream(&v),
+            "pageText" => self.page_text(&v),
             "download" => self.download_started(v["name"].as_str().unwrap_or(""), v["id"].as_i64().unwrap_or(0)),
             "downloadDone" => self.download_done(v["name"].as_str().unwrap_or(""), v["ok"].as_bool().unwrap_or(false)),
             "perm" => {
@@ -145,6 +148,35 @@ impl<H: Host> App<H> {
     }
 
     // ------------------------------------------------------------ downloads
+
+    /// A row of the Ask Claude panel: the phone reads the page's text, or the chat just opens.
+    pub(super) fn ask_claude(&mut self, kind: &str) {
+        self.close_panel();
+        if kind == "open" {
+            self.open_claude();
+        } else if ask::Kind::parse(kind).is_some() && web(&self.tabs.active().url) {
+            self.phone(json!({ "do": "pageText", "kind": kind, "js": ask::SCRIPT }));
+        }
+    }
+
+    fn page_text(&mut self, v: &Value) {
+        let Some(kind) = v["kind"].as_str().and_then(ask::Kind::parse) else { return };
+        let s = &self.state.settings;
+        let lang = translate::target(&s.translate_target, &s.languages);
+        match ask::prompt(kind, v["answer"].as_str().unwrap_or(""), &lang) {
+            Ok(text) => {
+                self.phone(json!({ "do": "copyText", "text": text }));
+                self.open_claude();
+                self.toast("Copied. Press and hold in Claude's box, then paste.");
+            }
+            Err(why) => self.toast(why),
+        }
+    }
+
+    fn open_claude(&mut self) {
+        self.new_tab();
+        self.navigate(ask::URL);
+    }
 
     /// A video that streams in pieces. Java has added where the app may write and the cookies of the site; the
     /// pieces are fetched and joined on a thread of their own (see video.rs and hls.rs).
@@ -379,6 +411,19 @@ mod tests {
 
     fn perm(app: &mut App<Log>, id: u64, origin: &str, kinds: &[&str]) {
         app.on_android(&json!({"ev": "perm", "id": id, "origin": origin, "kinds": kinds}).to_string());
+    }
+
+    #[test]
+    fn ask_claude_reads_the_page_copies_the_message_and_opens_the_chat() {
+        let (mut app, log) = app();
+        on_web(&mut app, WEB);
+        app.say(WEB, &bar("askClaude", r#","kind":"summarise""#));
+        assert_eq!(last(&log)["do"], "pageText");
+        let answer = json!({"t": "Story", "u": WEB, "s": "", "b": "Once upon a time"}).to_string();
+        app.on_android(&json!({"ev": "pageText", "kind": "summarise", "answer": answer}).to_string());
+        let copied = asked(&log).into_iter().find(|a| a["do"] == "copyText").unwrap();
+        assert!(copied["text"].as_str().unwrap().contains("Once upon a time"));
+        assert_eq!(app.tabs.active().url, "https://claude.ai/new");
     }
 
     #[test]

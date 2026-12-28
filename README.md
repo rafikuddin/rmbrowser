@@ -39,6 +39,7 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 - 📥 **Downloads menu on computers** — ⋮ on a file: open it, open its folder, **rename** or delete it
 - ⏯️ **Pause, resume or cancel** a running download (Windows)
 - 🎬 **Download button on videos** — saves single-file videos and open HLS streams (videos sent in pieces). YouTube, copy-protected and live videos cannot be saved
+- 💬 **Ask Claude** — copies a page's text as a ready question for claude.ai, which opens beside the page on computers and in a new tab on Android. You paste and send it; it does not click or type for you. Needs your own claude.ai account
 - 🧹 **No more blank tabs** — a tab a site opens only to download a file closes by itself (computers)
 - 🗣️ **9 languages** for the browser's menus and main screens
 

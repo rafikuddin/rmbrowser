@@ -275,6 +275,15 @@ final class Bridge {
             case "voice":
                 voiceSearch();
                 break;
+            case "pageText": { // for Ask Claude: what the page says, as the script answers it
+                final String kind = o.optString("kind");
+                web.evaluateJavascript(o.optString("js"), value -> send(msg("pageText", "kind", kind, "answer", value)));
+                break;
+            }
+            case "copyText":
+                ((android.content.ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE))
+                        .setPrimaryClip(android.content.ClipData.newPlainText("RM Browser", o.optString("text")));
+                break;
             case "share":
                 share(o.optString("url"), o.optString("title"));
                 break;
