@@ -22,6 +22,12 @@ Search DuckDuckGo for|DuckDuckGo-তে খুঁজুন:|DuckDuckGo पर �
 Print…|প্রিন্ট…|प्रिंट करें…|طباعة…|Imprimir…|Imprimer…|Imprimir…|Печать…|打印…
 Open in reading mode|রিডিং মোডে খুলুন|रीडिंग मोड में खोलें|فتح في وضع القراءة|Abrir en modo lectura|Ouvrir en mode lecture|Abrir no modo de leitura|Открыть в режиме чтения|在阅读模式中打开
 Translate selection to|বাছাই করা লেখা অনুবাদ করুন:|चुना हुआ टेक्स्ट अनुवाद करें:|ترجمة التحديد إلى|Traducir la selección al|Traduire la sélection en|Traduzir seleção para|Перевести выделенное на|将所选内容翻译成
+Save page|পেজ সেভ করুন|पेज सेव करें|حفظ الصفحة|Guardar página|Enregistrer la page|Salvar página|Сохранить страницу|保存网页
+View page source|পেজের সোর্স দেখুন|पेज का सोर्स देखें|عرض مصدر الصفحة|Ver código fuente de la página|Afficher le code source de la page|Ver código-fonte da página|Просмотр кода страницы|查看网页源代码
+Create QR code for this page|এই পেজের QR কোড বানান|इस पेज का QR कोड बनाएँ|إنشاء رمز QR لهذه الصفحة|Crear código QR de esta página|Créer un code QR pour cette page|Criar código QR desta página|Создать QR-код этой страницы|为此网页创建二维码
+Scan QR code|QR কোড স্ক্যান করুন|QR कोड स्कैन करें|امسح رمز QR|Escanear código QR|Scanner le code QR|Ler código QR|Отсканируйте QR-код|扫描二维码
+Copy link|লিংক কপি করুন|लिंक कॉपी करें|نسخ الرابط|Copiar enlace|Copier le lien|Copiar link|Копировать ссылку|复制链接
+This address is too long for a QR code.|ঠিকানাটি QR কোডের জন্য খুব বড়।|यह पता QR कोड के लिए बहुत लंबा है।|هذا العنوان أطول من أن يتسع له رمز QR.|Esta dirección es demasiado larga para un código QR.|Cette adresse est trop longue pour un code QR.|Este endereço é longo demais para um código QR.|Адрес слишком длинный для QR-кода.|网址太长，无法生成二维码。
 Inspect|পরিদর্শন|जाँचें|فحص|Inspeccionar|Inspecter|Inspecionar|Просмотреть код|检查
 New tab|নতুন ট্যাব|नया टैब|علامة تبويب جديدة|Nueva pestaña|Nouvel onglet|Nova guia|Новая вкладка|新标签页
 New Incognito tab|নতুন ইনকগনিটো ট্যাব|नया गुप्त टैब|علامة تبويب جديدة للتصفح المتخفي|Nueva pestaña de incógnito|Nouvel onglet de navigation privée|Nova guia anônima|Новая вкладка инкогнито|新的无痕标签页

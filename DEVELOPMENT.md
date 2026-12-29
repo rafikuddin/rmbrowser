@@ -591,6 +591,14 @@ The web view engine can only open DevTools as its own window, so it cannot be do
 `src/devside.rs` watches for that window and puts the browser on the left of the screen and DevTools on the right; on
 closing DevTools the browser goes back, unless it was moved meanwhile. Other systems are unchanged.
 
+## Page menu, view source, QR code (computers)
+
+A right-click on a page (not on a link, picture, video or text field) opens the browser's own menu: Back, Forward,
+Reload, Save page, Print, reading mode, QR code, View page source (also Ctrl+U), Ad blocker, Inspect. Shift+right-click
+gives the system's menu. The source is asked from the site again with the page's own sign-in (`src/pagetools.rs`); if
+that fails, the page as it is now is shown. Save page writes only that HTML file, not the pictures. The QR picture is
+made on the computer; nothing is sent anywhere.
+
 ## Downloads
 
 Settings, Downloads looks like Chrome's:
@@ -651,7 +659,8 @@ with Anthropic.
 
 Computers: `ui/selmenu.js` sends only where the right-click was. The browser reads the selection and shows the menu in
 its own web view, so a page cannot press its items. Text fields, links away from the selection, frames and pages with
-their own menu keep the usual one, as does Shift + right-click. "Inspect" needs wry's `devtools` feature (on macOS this
+their own menu keep the usual one, as does Shift + right-click (a right-click away from a selection opens the page
+menu below). "Inspect" needs wry's `devtools` feature (on macOS this
 uses a private API, which the Mac App Store does not accept). Android: `MainActivity.onActionModeStarted` adds the
 actions to the system's selection bar.
 

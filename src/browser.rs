@@ -7,6 +7,7 @@ use crate::{
     oauth::{self, Provider},
     passwords, permissions, secrets, sites,
     thumb,
+    pagetools,
     state::{now_human, now_iso, DownloadItem, Settings, State},
     suggest, translate,
     update::{self, Status},
@@ -36,6 +37,8 @@ const CHROME_HTML: &str = include_str!("../ui/chrome.html");
 const MENU_HTML: &str = include_str!("../ui/menu.html");
 const ASK_HTML: &str = include_str!("../ui/ask.html");
 /// The menu for selected text, and the script that asks for it.
+const SOURCE_HTML: &str = include_str!("../ui/source.html");
+const QR_HTML: &str = include_str!("../ui/qr.html");
 const CARD_HTML: &str = include_str!("../ui/card.html");
 const CONTEXT_HTML: &str = include_str!("../ui/context.html");
 const SELMENU_JS: &str = include_str!("../ui/selmenu.js");
@@ -104,6 +107,8 @@ const ASK_HEAD: f64 = 150.0;
 /// The menu for selected text.
 const CTX_W: f64 = 320.0;
 const CTX_H: f64 = 328.0;
+/// The menu for the page itself (same width).
+const CTX_PAGE_H: f64 = 368.0;
 /// The card under a tab (ui/card.html): its width, the height of its two lines and the most the picture may take.
 const CARD_W: f64 = 280.0;
 const CARD_HEAD: f64 = 54.0;
@@ -119,6 +124,8 @@ const EDGE: f64 = 5.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MenuKind {
     Main,
+    /// "Scan QR code": the address of the page as a picture.
+    Qr,
     Tabs,
     /// The list of saved logins or addresses under a field of a page.
     Fill,
@@ -431,6 +438,8 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let (kind, body): (&str, &'static [u8]) = match req.uri().path() {
         "/chrome" => ("text/html; charset=utf-8", CHROME_HTML.as_bytes()),
         "/menu" => ("text/html; charset=utf-8", MENU_HTML.as_bytes()),
+        "/source" => ("text/html; charset=utf-8", SOURCE_HTML.as_bytes()),
+        "/qr" => ("text/html; charset=utf-8", QR_HTML.as_bytes()),
         "/card" => ("text/html; charset=utf-8", CARD_HTML.as_bytes()),
         "/ask" => ("text/html; charset=utf-8", ASK_HTML.as_bytes()),
         "/context" => ("text/html; charset=utf-8", CONTEXT_HTML.as_bytes()),
@@ -549,6 +558,14 @@ pub struct Browser {
     sel_at: (f64, f64),
     sel_asked: Option<Instant>,
     picked: Option<String>,
+    /// The right-click menu that is open (or opening) is the one for the page, not for selected text.
+    page_menu: bool,
+    /// The tab and address whose source was asked for.
+    source_asked: Option<(u32, String)>,
+    /// The sources being shown: by the tab they are shown in, the address and the text.
+    sources: std::collections::HashMap<u32, (String, String)>,
+    /// The address in the QR box, and its picture.
+    qr: Option<(String, Vec<u8>)>,
     /// The card under the tab the pointer rests on, and which tab it shows.
     card: Option<(u32, WebView)>,
     /// When a picture of the page was last taken.
@@ -681,6 +698,10 @@ impl Browser {
             sel_at: (0.0, 0.0),
             sel_asked: None,
             picked: None,
+            page_menu: false,
+            source_asked: None,
+            sources: Default::default(),
+            qr: None,
             icons: Default::default(),
             card: None,
             snapped: None,
@@ -999,16 +1020,39 @@ impl Browser {
         if tab != self.active || self.sel_asked.is_some_and(|t| t.elapsed().as_millis() < 250) {
             return;
         }
-        let Some((x, y)) = body.strip_prefix(SEL_PREFIX).and_then(|b| b.split_once(',')) else { return };
-        let (Ok(x), Ok(y)) = (x.parse::<u16>(), y.parse::<u16>()) else { return };
+        let Some(rest) = body.strip_prefix(SEL_PREFIX) else { return };
+        let at_press = rest.split_once(',').map(|(x, y)| match y.split_once(',') {
+            Some((y, "p")) => (x, y, true),
+            _ => (x, y, false),
+        });
         let (left, top, cw, ch) = self.content_rect();
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
-        let Some(origin) = passwords::site_origin(uri) else { return };
-        if passwords::site_origin(&t.url).as_deref() != Some(origin.as_str()) {
+        let from = passwords::site_origin(uri);
+        let files = uri.starts_with("file:") && t.url.starts_with("file:");
+        if !files && (from.is_none() || passwords::site_origin(&t.url) != from) {
             return;
         }
+        if rest == "u" {
+            if self.sel_asked.is_some_and(|at| at.elapsed() < Duration::from_millis(250)) {
+                return;
+            }
+            self.sel_asked = Some(Instant::now());
+            self.ask_source(false);
+            return;
+        }
+        let Some((x, y, page)) = at_press else { return };
+        let (Ok(x), Ok(y)) = (x.parse::<u16>(), y.parse::<u16>()) else { return };
         // the press is in the page's own units, which zoom makes larger or smaller
         let at = (left + (f64::from(x) * t.zoom).min(cw), top + (f64::from(y) * t.zoom).min(ch));
+        if page {
+            self.sel_at = at;
+            self.sel_asked = Some(Instant::now());
+            self.page_menu = true;
+            self.picked = None;
+            self.menu = None;
+            self.open_popup(MenuKind::Context);
+            return;
+        }
         let p = self.proxy.clone();
         let asked = t.view.evaluate_script_with_callback(ask::SCRIPT, move |answer| {
             let _ = p.send_event(UserEvent::Selection(tab, answer));
@@ -1024,13 +1068,18 @@ impl Browser {
             return;
         }
         self.menu = None;
+        self.page_menu = false;
         self.picked = Some(answer);
         self.open_popup(MenuKind::Context);
     }
 
     /// A line of the menu was chosen. (The message comes from the menu's own view, never from a page.)
     fn sel_do(&mut self, what: &str) {
-        let Some(answer) = self.picked.take() else { return };
+        let answer = self.picked.take();
+        if answer.is_none() && !std::mem::take(&mut self.page_menu) {
+            return;
+        }
+        let answer = answer.unwrap_or_default();
         self.menu = None;
         let text = selected(&answer);
         let Some((url, private)) = self.active_tab().map(|t| (t.url.clone(), t.private)) else { return };
@@ -1074,6 +1123,16 @@ impl Browser {
                 }
             }
             "ads" => self.open_popup(MenuKind::Addons),
+            "back" => self.run_js("history.back()"),
+            "forward" => self.run_js("history.forward()"),
+            "reload" => self.run_js("location.reload()"),
+            "save" => self.ask_source(true),
+            "source" => self.ask_source(false),
+            "qr" => {
+                let picture = pagetools::qr_png(&url).unwrap_or_default();
+                self.qr = Some((url, picture));
+                self.open_popup(MenuKind::Qr);
+            }
             "inspect" => {
                 if let Some(t) = self.active_tab() {
                     t.view.open_devtools();
@@ -1081,6 +1140,80 @@ impl Browser {
             }
             _ => {}
         }
+    }
+
+    // ------------------------------------------------------------ page source, saved pages, QR code
+
+    /// Reads the source of the page in front, to show it or to save it.
+    fn ask_source(&mut self, save: bool) {
+        let Some(t) = self.tabs.iter().find(|t| t.id == self.active) else { return };
+        if is_internal(&t.url) {
+            return;
+        }
+        let (id, url, p) = (t.id, t.url.clone(), self.proxy.clone());
+        let asked = t.view.evaluate_script_with_callback(&pagetools::source_script(), move |answer| {
+            let _ = p.send_event(UserEvent::Source(id, save, answer));
+        });
+        if asked.is_ok() {
+            self.source_asked = Some((id, url));
+        }
+    }
+
+    fn on_source(&mut self, tab: u32, save: bool, answer: String) {
+        let Some((asked, url)) = self.source_asked.take() else { return };
+        if asked != tab {
+            return;
+        }
+        let Ok(text) = serde_json::from_str::<String>(&answer) else { return };
+        let Some((title, private)) = self.tabs.iter().find(|t| t.id == tab).map(|t| (t.title.clone(), t.private)) else {
+            return;
+        };
+        if save {
+            let name = if title.trim().is_empty() { "page".to_string() } else { title.chars().take(60).collect() };
+            let name = dialogs::safe_file_name(&format!("{}.html", name.replace(['/', '\\'], " ")));
+            self.keep_file(&name, text.as_bytes());
+        } else {
+            let id = self.new_tab_with(internal("source"), private);
+            self.sources.insert(id, (url, text));
+        }
+    }
+
+    /// Hands the source to the tab that shows it, once its page is there.
+    fn fill_source(&self, id: u32) {
+        let (Some((url, text)), Some(t)) = (self.sources.get(&id), self.tabs.iter().find(|t| t.id == id)) else {
+            return;
+        };
+        let data = json!({ "url": url, "text": text, "theme": self.state.settings.theme });
+        let _ = t.view.evaluate_script(&only_at(origin(), &format!("window.__src&&window.__src({data})")));
+    }
+
+    /// Puts a file the browser made into the downloads folder and on the Downloads list.
+    fn keep_file(&mut self, name: &str, bytes: &[u8]) {
+        let folder = download_folder(&self.state.settings.download_dir);
+        let (name, status) = match pagetools::save_new(&folder, name, bytes) {
+            Ok(name) => (name, "done"),
+            Err(_) => (name.to_string(), "failed"),
+        };
+        self.state.downloads.insert(
+            0,
+            DownloadItem {
+                name,
+                time: now_human(),
+                folder: folder.display().to_string(),
+                status: status.into(),
+                removed: false,
+                phone_id: 0,
+                op: 0,
+                paused: false,
+            },
+        );
+        self.state.downloads.truncate(500);
+        self.state.save();
+        self.push_all_pages();
+        self.push_chrome();
+        // show where it went
+        self.menu = None;
+        self.open_popup(MenuKind::Downloads);
     }
 
     fn menu_rect(&self) -> Rect {
@@ -1120,11 +1253,17 @@ impl Browser {
             }
             MenuKind::Context => {
                 let (x, y) = self.sel_at;
-                let (mw, mh) = (CTX_W.min(w - 8.0), CTX_H.min(h - 8.0));
+                let tall = if self.page_menu { CTX_PAGE_H } else { CTX_H };
+                let (mw, mh) = (CTX_W.min(w - 8.0), tall.min(h - 8.0));
                 // to the left of the press, or above it, where the window ends
                 let left = x.min(w - mw - 4.0).max(4.0);
                 let top = if y + mh > h - 4.0 { (y - mh).max(4.0) } else { y };
                 rect(left, top, mw, mh)
+            }
+            MenuKind::Qr => {
+                let top = if self.state.settings.vertical_tabs { BAR_H } else { TAB_H + BAR_H };
+                let mw = 300.0_f64.min(w - 16.0);
+                rect(w - mw - 8.0, top, mw, 400.0_f64.min(h - top - 8.0))
             }
             MenuKind::Omni => {
                 let (x, y, ow) = self.omni.at;
@@ -1140,7 +1279,11 @@ impl Browser {
                 .iter()
                 .map(|t| {
                     json!({
-                        "id": t.id, "title": t.title, "url": display(&t.url),
+                        "id": t.id, "title": t.title,
+                        "url": match self.sources.get(&t.id) {
+                            Some((of, _)) if t.url.starts_with(&internal("source")) => format!("view-source:{of}"),
+                            _ => display(&t.url),
+                        },
                         "private": t.private, "active": t.id == self.active,
                         "icon": if passwords::site_origin(&t.url).as_deref() == Some(t.icon_site.as_str()) { t.icon.as_str() } else { "" },
                         "tr": t.tr.button(),
@@ -1190,6 +1333,22 @@ impl Browser {
             }
             MenuKind::Downloads | MenuKind::Addons => {
                 (format!("{}#theme={}", internal("bubble"), theme), format!("window.__B={};", self.bubble_json(kind)))
+            }
+            MenuKind::Qr => {
+                use base64::Engine;
+                let Some((address, picture)) = &self.qr else { return };
+                let img = if picture.is_empty() {
+                    String::new()
+                } else {
+                    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(picture))
+                };
+                let data = json!({ "url": address, "img": img });
+                (format!("{}#theme={}", internal("qr"), theme), format!("window.__QR={data};"))
+            }
+            MenuKind::Context if self.page_menu => {
+                let web = self.active_tab().is_some_and(|t| t.url.starts_with("http"));
+                let data = json!({ "page": true, "web": web, "mac": cfg!(target_os = "macos") });
+                (format!("{}#theme={}", internal("context"), theme), format!("window.__SEL={data};"))
             }
             MenuKind::Context => {
                 let Some(text) = self.picked.as_deref().map(selected) else { return };
@@ -1710,6 +1869,7 @@ impl Browser {
 
     fn close_tab(&mut self, id: u32) {
         self.card = None;
+        self.sources.remove(&id);
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
         if self.tabs[i].downloads > 0 {
             // a download may need the web view: the tab leaves the row, its page stops, the view stays for now
@@ -2170,6 +2330,9 @@ impl Browser {
             }
             UserEvent::Loading(id, on) => {
                 self.set_loading(id, on);
+                if !on {
+                    self.fill_source(id);
+                }
                 // a picture of the new page for its card, once it has had time to be drawn
                 if !on && id == self.active {
                     let p = self.proxy.clone();
@@ -2179,6 +2342,7 @@ impl Browser {
                     });
                 }
             }
+            UserEvent::Source(id, save, answer) => self.on_source(id, save, answer),
             UserEvent::Snap(id) => {
                 if id == self.active {
                     self.snap();
@@ -2805,6 +2969,17 @@ impl Browser {
         match v["cmd"].as_str().unwrap_or("") {
             "closeMenu" => self.dismiss_menu(),
             "selDo" => self.sel_do(v["what"].as_str().unwrap_or("")),
+            "qr" => {
+                let Some((address, picture)) = self.qr.take() else { return };
+                self.menu = None;
+                if v["what"].as_str() == Some("save") {
+                    let site = address.split('/').nth(2).unwrap_or("page");
+                    let name = dialogs::safe_file_name(&format!("qrcode {site}.png"));
+                    self.keep_file(&name, &picture);
+                } else {
+                    set_clipboard(&address);
+                }
+            }
             "dlOpen" => self.bubble_open(v),
             "dlPause" => {
                 self.control_download("pause", v);

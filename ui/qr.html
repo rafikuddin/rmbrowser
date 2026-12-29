@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>QR code</title>
+<style>
+:root{--surface:#fff;--fg:#1f1f1f;--muted:#5f6368;--line:#dadce0;--hover:#f1f3f4;--accent:#0b57d0;--on:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#292a2d;--fg:#e8eaed;--muted:#9aa0a6;--line:#3c4043;--hover:#3c4043;--accent:#a8c7fa;--on:#062e6f}}
+:root[data-theme="dark"]{--surface:#292a2d;--fg:#e8eaed;--muted:#9aa0a6;--line:#3c4043;--hover:#3c4043;--accent:#a8c7fa;--on:#062e6f}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--surface);color:var(--fg);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:auto}
+body{border:1px solid var(--line);padding:16px;display:flex;flex-direction:column;align-items:center;gap:10px}
+h1{font-size:15px;margin:0;align-self:flex-start}
+img{width:240px;height:240px;flex:none;border-radius:8px;background:#fff;image-rendering:pixelated}
+#u{width:100%;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.row{display:flex;gap:8px;margin-top:auto;width:100%;justify-content:flex-end}
+button{height:32px;font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:16px;padding:0 16px;cursor:default}
+button:hover{background:var(--hover)}
+button.pri{background:var(--accent);border-color:var(--accent);color:var(--on)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Scan QR code</h1>
+<img id="i" alt="QR code">
+<p id="no" hidden>This address is too long for a QR code.</p>
+<div id="u" translate="no"></div>
+<div class="row"><button data-w="copy">Copy link</button><button class="pri" data-w="save">Download</button></div>
+<script>
+const post = m => window.ipc.postMessage(JSON.stringify(m));
+const o = window.__QR || {};
+document.getElementById('u').textContent = o.url || '';
+if (o.img) document.getElementById('i').src = o.img;
+else {
+  document.getElementById('i').hidden = true;
+  document.getElementById('no').hidden = false;
+  document.querySelector('[data-w="save"]').hidden = true;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b) post({ cmd: 'qr', what: b.dataset.w });
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('keydown', e => { if (e.key === 'Escape') post({ cmd: 'closeMenu' }); });
+const th = new URLSearchParams(location.hash.slice(1)).get('theme');
+if (th === 'Light') document.documentElement.dataset.theme = 'light';
+else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
+</script>
+</body>
+</html>

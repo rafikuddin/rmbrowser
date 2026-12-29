@@ -43,6 +43,7 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 - 🖱️ **Menu for selected text** — right-click it on a computer: copy, copy a link to the highlight, Ask Claude, search, print, reading mode, translate, ad blocker, Inspect. On Android the selection bar gets Ask Claude, Search, Translate and Link to highlight
 - 🌐 **Site logos on tabs**
 - 🖼️ **Tab preview on hover** (Windows, Linux)
+- 🔎 **View page source and QR code** in the right-click menu (computers)
 - 🧹 **No more blank tabs** — a tab a site opens only to download a file closes by itself (computers)
 - 🗣️ **9 languages** for the browser's menus and main screens
 

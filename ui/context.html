@@ -18,6 +18,7 @@ hr{border:0;border-top:1px solid var(--line);margin:5px 6px}
 </style>
 </head>
 <body>
+<div id="sel">
 <button data-w="copy"><span>Copy</span><span class="k" id="kc">Ctrl+C</span></button>
 <button data-w="link"><span>Copy link to highlight</span></button>
 <button data-w="claude"><span>Ask Claude about</span><span class="q"></span></button>
@@ -29,9 +30,30 @@ hr{border:0;border-top:1px solid var(--line);margin:5px 6px}
 <button data-w="ads"><span>Ad blocker</span><span class="k">›</span></button>
 <hr>
 <button data-w="inspect"><span>Inspect</span></button>
+</div>
+<div id="pg" hidden>
+<button data-w="back"><span>Back</span><span class="k">Alt+&#8592;</span></button>
+<button data-w="forward"><span>Forward</span><span class="k">Alt+&#8594;</span></button>
+<button data-w="reload"><span>Reload</span><span class="k" id="pr">Ctrl+R</span></button>
+<hr>
+<button data-w="save"><span>Save page</span></button>
+<button data-w="print"><span>Print…</span><span class="k" id="pp">Ctrl+P</span></button>
+<button data-w="reading"><span>Open in reading mode</span></button>
+<hr>
+<button data-w="qr" id="qr"><span>Create QR code for this page</span></button>
+<button data-w="source"><span>View page source</span><span class="k" id="pu">Ctrl+U</span></button>
+<hr>
+<button data-w="ads"><span>Ad blocker</span><span class="k">›</span></button>
+<button data-w="inspect"><span>Inspect</span></button>
+</div>
 <script>
 const post = m => window.ipc.postMessage(JSON.stringify(m));
 const o = window.__SEL || {};
+// the menu for the page, or the one for selected text
+document.getElementById('sel').hidden = !!o.page;
+document.getElementById('pg').hidden = !o.page;
+if (!o.web) document.getElementById('qr').hidden = true;
+if (o.mac) { document.getElementById('pr').textContent = '\u2318R'; document.getElementById('pp').textContent = '\u2318P'; document.getElementById('pu').textContent = '\u2318U'; }
 for (const q of document.querySelectorAll('.q')) q.textContent = '\u201C' + (o.q || '') + '\u201D';
 document.getElementById('se').textContent = 'Search ' + (o.engine || 'Google') + ' for';
 if (o.lang) document.getElementById('lang').textContent = o.lang; else document.getElementById('tr').hidden = true;
@@ -46,7 +68,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') return post({ cmd: 'selDo', what: 'copy' });
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
   e.preventDefault();
-  const all = [...document.querySelectorAll('button:not([hidden])')];
+  const all = [...document.querySelectorAll('div:not([hidden]) > button:not([hidden])')];
   const i = all.indexOf(document.activeElement);
   const n = e.key === 'ArrowDown' ? i + 1 : (i < 0 ? all.length - 1 : i - 1);
   all[(n + all.length) % all.length].focus();

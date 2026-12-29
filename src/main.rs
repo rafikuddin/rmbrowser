@@ -14,6 +14,7 @@ mod dlctl;
 mod files;
 mod favicon;
 mod thumb;
+mod pagetools;
 mod devside;
 mod hls;
 mod launch;
@@ -81,6 +82,8 @@ pub enum UserEvent {
     Icon(u32, String, String),
     /// The logo was fetched: tab, what was asked for, the picture as a data: address (empty if there is none).
     IconReady(u32, String, String),
+    /// The source of a tab's page: tab, to be saved as a file (or shown), the answer of the script.
+    Source(u32, bool, String),
     /// Time to take a picture of the page in this tab.
     Snap(u32),
     /// The picture: tab, the site it was taken on, the picture as a data: address.

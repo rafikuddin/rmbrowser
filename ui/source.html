@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Page source</title>
+<style>
+:root{--bg:#fff;--fg:#1f1f1f;--muted:#80868b;--line:#dadce0;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#202124;--fg:#e8eaed;--muted:#80868b;--line:#3c4043;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#202124;--fg:#e8eaed;--muted:#80868b;--line:#3c4043;color-scheme:dark}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--fg)}
+body{display:flex;align-items:flex-start;font:13px/1.45 ui-monospace,Consolas,"Liberation Mono",monospace}
+pre{margin:0;padding:8px 10px;font:inherit;tab-size:4}
+#n{flex:none;text-align:right;color:var(--muted);border-right:1px solid var(--line);user-select:none;position:sticky;left:0;background:var(--bg)}
+#s{white-space:pre}
+p{font:14px system-ui,sans-serif;padding:16px;margin:0}
+</style>
+</head>
+<body translate="no">
+<p id="e">Choose View page source on a page to see it here.</p>
+<pre id="n" hidden></pre>
+<pre id="s" hidden></pre>
+<script>
+// The browser hands the source over after this page has loaded. It is only ever shown as text.
+window.__src = d => {
+  if (d.theme === 'Light') document.documentElement.dataset.theme = 'light';
+  if (d.theme === 'Dark') document.documentElement.dataset.theme = 'dark';
+  document.title = 'view-source:' + d.url;
+  const text = d.text.replace(/\r\n?/g, '\n');
+  const lines = text.split('\n').length;
+  const nums = [];
+  for (let i = 1; i <= lines; i++) nums.push(i);
+  document.getElementById('n').textContent = nums.join('\n');
+  document.getElementById('s').textContent = text;
+  document.getElementById('e').hidden = true;
+  document.getElementById('n').hidden = document.getElementById('s').hidden = false;
+};
+</script>
+</body>
+</html>
