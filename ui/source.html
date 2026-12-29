@@ -4,36 +4,147 @@
 <meta charset="utf-8">
 <title>Page source</title>
 <style>
-:root{--bg:#fff;--fg:#1f1f1f;--muted:#80868b;--line:#dadce0;color-scheme:light}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#202124;--fg:#e8eaed;--muted:#80868b;--line:#3c4043;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#202124;--fg:#e8eaed;--muted:#80868b;--line:#3c4043;color-scheme:dark}
-html,body{margin:0;min-height:100%;background:var(--bg);color:var(--fg)}
-body{display:flex;align-items:flex-start;font:13px/1.45 ui-monospace,Consolas,"Liberation Mono",monospace}
-pre{margin:0;padding:8px 10px;font:inherit;tab-size:4}
-#n{flex:none;text-align:right;color:var(--muted);border-right:1px solid var(--line);user-select:none;position:sticky;left:0;background:var(--bg)}
-#s{white-space:pre}
+/* the colours and sizes of Chrome's view-source */
+:root{--bg:#fff;--fg:#000;--bar:#fff;--rule:#bbb;--gutter:#f0f0f0;--num:#808080;--tag:#881280;--name:#994500;--value:#1a1aa6;--link:#00e;--doc:#a0a0a0;--note:#236e25;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121212;--fg:#fff;--bar:#3c3c3c;--gutter:#3c3c3c;--tag:#5db0d7;--name:#9bbbdc;--value:#f29766;--link:#9e9eff;--doc:#c0c0c0;--note:#898989;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121212;--fg:#fff;--bar:#3c3c3c;--gutter:#3c3c3c;--tag:#5db0d7;--name:#9bbbdc;--value:#f29766;--link:#9e9eff;--doc:#c0c0c0;--note:#898989;color-scheme:dark}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:13px/17px Consolas,"Liberation Mono",Menlo,monospace}
+#bar{position:sticky;top:0;left:0;z-index:1;background:var(--bar);border-bottom:1px solid var(--rule);padding:2px 1px}
+#bar label{display:inline-flex;align-items:center;gap:6px;user-select:none}
+#bar input{margin:0;width:13px;height:13px}
+#s{position:relative;padding-left:var(--g);width:max-content;min-width:100%;box-sizing:border-box;counter-reset:line;tab-size:4;min-height:calc(100vh - 22px)}
+#s::before{content:"";position:absolute;left:0;top:0;bottom:0;width:var(--g);box-sizing:border-box;background:var(--gutter);border-right:1px solid var(--rule)}
+.l{position:relative;white-space:pre;padding:0 4px}
+.l::before{counter-increment:line;content:counter(line);position:absolute;left:calc(-1 * var(--g));width:calc(var(--g) - 4px);text-align:right;color:var(--num);font-size:11px;user-select:none}
+#s.wrap{width:auto}
+#s.wrap .l{white-space:pre-wrap;overflow-wrap:anywhere}
+.t{color:var(--tag)}
+.a{color:var(--name)}
+.v{color:var(--value)}
+.d{color:var(--doc)}
+.c{color:var(--note)}
+a{color:var(--link);text-decoration:underline}
 p{font:14px system-ui,sans-serif;padding:16px;margin:0}
+[hidden]{display:none!important}
 </style>
 </head>
-<body translate="no">
+<body>
 <p id="e">Choose View page source on a page to see it here.</p>
-<pre id="n" hidden></pre>
-<pre id="s" hidden></pre>
+<div id="bar" hidden><label><span>Line wrap</span><input type="checkbox" id="w"></label></div>
+<div id="s" translate="no" hidden></div>
 <script>
-// The browser hands the source over after this page has loaded. It is only ever shown as text.
-window.__src = d => {
-  if (d.theme === 'Light') document.documentElement.dataset.theme = 'light';
-  if (d.theme === 'Dark') document.documentElement.dataset.theme = 'dark';
-  document.title = 'view-source:' + d.url;
-  const text = d.text.replace(/\r\n?/g, '\n');
-  const lines = text.split('\n').length;
-  const nums = [];
-  for (let i = 1; i <= lines; i++) nums.push(i);
-  document.getElementById('n').textContent = nums.join('\n');
-  document.getElementById('s').textContent = text;
-  document.getElementById('e').hidden = true;
-  document.getElementById('n').hidden = document.getElementById('s').hidden = false;
-};
+// The browser hands the source over after this page has loaded. It is only ever shown as text: every piece is put in
+// with textContent, and a link is made only for a web address.
+(() => {
+  'use strict';
+  const box = document.getElementById('s');
+  const wrap = document.getElementById('w');
+  const setWrap = on => { wrap.checked = on; box.classList.toggle('wrap', on); };
+  wrap.addEventListener('change', () => {
+    setWrap(wrap.checked);
+    try { localStorage.setItem('wrap', wrap.checked ? '1' : ''); } catch (e) {}
+  });
+  try { setWrap(localStorage.getItem('wrap') === '1'); } catch (e) {}
+
+  /** Where an href or src leads, or '' when that is not a web page. */
+  const linkTo = (value, base) => {
+    try {
+      const u = new URL(value.replace(/&amp;/g, '&').trim(), base);
+      return /^https?:$/.test(u.protocol) && u.hostname !== 'app.localhost' ? u.href : '';
+    } catch (e) { return ''; }
+  };
+
+  /** Cuts HTML into coloured pieces: put(class, text, link). */
+  const cut = (text, base, put) => {
+    const start = /<!--|<![^>]*>?|<\/?[A-Za-z][^\s\/>]*/g;
+    const part = /(\s+)|(\/?>)|([^\s\/>="'][^\s\/>=]*)(\s*=\s*)?/y;
+    const worth = /"([^"]*)("?)|'([^']*)('?)|([^\s>]+)/y;
+    let at = 0, m;
+    while ((start.lastIndex = at, m = start.exec(text))) {
+      put('', text.slice(at, m.index));
+      at = start.lastIndex;
+      if (m[0] === '<!--') {
+        const end = text.indexOf('-->', at);
+        at = end < 0 ? text.length : end + 3;
+        put('c', text.slice(m.index, at));
+        continue;
+      }
+      if (m[0][1] === '!') { put('d', m[0]); continue; }
+      put('t', m[0]);
+      while (at < text.length) {
+        part.lastIndex = at;
+        const p = part.exec(text);
+        if (!p) { put('', text[at++]); continue; }
+        at = part.lastIndex;
+        if (p[1]) { put('', p[1]); continue; }
+        if (p[2]) { put('t', p[2]); break; }
+        put('a', p[3]);
+        if (!p[4]) continue;
+        put('', p[4]);
+        worth.lastIndex = at;
+        const v = worth.exec(text);
+        if (!v) continue;
+        at = worth.lastIndex;
+        const quote = v[5] === undefined ? v[0][0] : '';
+        const value = v[5] ?? v[1] ?? v[3];
+        put('', quote);
+        put('v', value, /^(href|src)$/i.test(p[3]) && value ? linkTo(value, base) : '');
+        put('', v[2] ?? v[4] ?? '');
+      }
+      // inside these, "<" does not start a tag
+      const raw = /^<(script|style|textarea|title)$/i.exec(m[0]);
+      if (raw) {
+        const close = new RegExp('</' + raw[1] + '(?=[\\s/>])', 'ig');
+        close.lastIndex = at;
+        const c = close.exec(text);
+        const end = c ? c.index : text.length;
+        put('', text.slice(at, end));
+        at = end;
+      }
+    }
+    put('', text.slice(at));
+  };
+
+  const draw = (text, base) => {
+    const all = document.createDocumentFragment();
+    let line;
+    const next = () => { line = document.createElement('div'); line.className = 'l'; all.appendChild(line); };
+    const end = () => { if (!line.firstChild) line.appendChild(document.createElement('br')); };
+    next();
+    const put = (cls, piece, link) => {
+      if (!piece) return;
+      piece.split('\n').forEach((s, i) => {
+        if (i) { end(); next(); }
+        if (!s) return;
+        if (link) {
+          const a = document.createElement('a');
+          a.href = link; a.rel = 'noreferrer'; a.textContent = s;
+          line.appendChild(a);
+        } else if (cls) {
+          const span = document.createElement('span');
+          span.className = cls; span.textContent = s;
+          line.appendChild(span);
+        } else line.appendChild(document.createTextNode(s));
+      });
+    };
+    // colours for pages; other files (and very large ones) stay plain
+    if (text.length <= 1000000 && /^\s*</.test(text)) cut(text, base, put);
+    else put('', text);
+    end();
+    box.style.setProperty('--g', 'max(31px, calc(' + String(all.childNodes.length).length + 'ch + 10px))');
+    box.replaceChildren(all);
+  };
+
+  window.__src = d => {
+    if (d.theme === 'Light') document.documentElement.dataset.theme = 'light';
+    if (d.theme === 'Dark') document.documentElement.dataset.theme = 'dark';
+    document.title = 'view-source:' + d.url;
+    draw(d.text.replace(/\r\n?/g, '\n'), d.url);
+    document.getElementById('e').hidden = true;
+    document.getElementById('bar').hidden = box.hidden = false;
+  };
+})();
 </script>
 </body>
 </html>

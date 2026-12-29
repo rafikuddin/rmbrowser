@@ -28,6 +28,7 @@ Create QR code for this page|এই পেজের QR কোড বানান
 Scan QR code|QR কোড স্ক্যান করুন|QR कोड स्कैन करें|امسح رمز QR|Escanear código QR|Scanner le code QR|Ler código QR|Отсканируйте QR-код|扫描二维码
 Copy link|লিংক কপি করুন|लिंक कॉपी करें|نسخ الرابط|Copiar enlace|Copier le lien|Copiar link|Копировать ссылку|复制链接
 This address is too long for a QR code.|ঠিকানাটি QR কোডের জন্য খুব বড়।|यह पता QR कोड के लिए बहुत लंबा है।|هذا العنوان أطول من أن يتسع له رمز QR.|Esta dirección es demasiado larga para un código QR.|Cette adresse est trop longue pour un code QR.|Este endereço é longo demais para um código QR.|Адрес слишком длинный для QR-кода.|网址太长，无法生成二维码。
+Line wrap|লাইন র‍্যাপ|लाइन रैप|التفاف السطر|Ajuste de línea|Retour à la ligne|Quebra de linha|Перенос строк|自动换行
 Inspect|পরিদর্শন|जाँचें|فحص|Inspeccionar|Inspecter|Inspecionar|Просмотреть код|检查
 New tab|নতুন ট্যাব|नया टैब|علامة تبويب جديدة|Nueva pestaña|Nouvel onglet|Nova guia|Новая вкладка|新标签页
 New Incognito tab|নতুন ইনকগনিটো ট্যাব|नया गुप्त टैब|علامة تبويب جديدة للتصفح المتخفي|Nueva pestaña de incógnito|Nouvel onglet de navigation privée|Nova guia anônima|Новая вкладка инкогнито|新的无痕标签页

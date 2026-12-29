@@ -599,6 +599,10 @@ gives the system's menu. The source is asked from the site again with the page's
 that fails, the page as it is now is shown. Save page writes only that HTML file, not the pictures. The QR picture is
 made on the computer; nothing is sent anywhere.
 
+The source page (`ui/source.html`) is coloured like Chrome's view-source, has Line wrap, and follows the browser's
+theme. `href` and `src` values are links only when they lead to a web page. Sources over 1,000,000 characters and
+files that do not start with `<` are shown without colours.
+
 ## Downloads
 
 Settings, Downloads looks like Chrome's:

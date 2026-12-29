@@ -1278,14 +1278,20 @@ impl Browser {
             self.tabs
                 .iter()
                 .map(|t| {
+                    // a source tab shows the picture of the site it is the source of
+                    let of = self.sources.get(&t.id).filter(|_| t.url.starts_with(&internal("source")));
+                    let site = passwords::site_origin(of.map_or(t.url.as_str(), |(u, _)| u.as_str()));
+                    let icon = self
+                        .tabs
+                        .iter()
+                        .filter(|o| o.id == t.id || of.is_some())
+                        .find(|o| !o.icon.is_empty() && site.as_deref() == Some(o.icon_site.as_str()))
+                        .map_or("", |o| o.icon.as_str());
                     json!({
                         "id": t.id, "title": t.title,
-                        "url": match self.sources.get(&t.id) {
-                            Some((of, _)) if t.url.starts_with(&internal("source")) => format!("view-source:{of}"),
-                            _ => display(&t.url),
-                        },
+                        "url": of.map_or_else(|| display(&t.url), |(u, _)| format!("view-source:{u}")),
                         "private": t.private, "active": t.id == self.active,
-                        "icon": if passwords::site_origin(&t.url).as_deref() == Some(t.icon_site.as_str()) { t.icon.as_str() } else { "" },
+                        "icon": icon,
                         "tr": t.tr.button(),
                         "loading": is_loading(t.loading)
                     })
