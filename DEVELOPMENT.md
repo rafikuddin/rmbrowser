@@ -603,6 +603,25 @@ The source page (`ui/source.html`) is coloured like Chrome's view-source, has Li
 theme. `href` and `src` values are links only when they lead to a web page. Sources over 1,000,000 characters and
 files that do not start with `<` are shown without colours.
 
+## Extensions page (computers)
+
+`about:extensions` (menu, Extensions, or the add-ons panel) is laid out like Chrome's: search, My extensions / Paused
+sites, a card per built-in add-on with Details and a switch (`pageExtensions` in `ui/pages.html`). Phones keep the
+Extensions section of Settings.
+
+## Claude usage tracker (add-on)
+
+`ui/claudeusage.js`, switch `claude_usage`. It runs in the page on `https://claude.ai` only (top frame; also in the Ask
+Claude side panel) and has no way to send the browser anything. It reads, with the page's own sign-in:
+
+- `/api/organizations/{org}/usage` (session and week; often empty on a free account),
+- the `message_limit` report at the end of a reply's stream (the free account's figures; kept in claude.ai's own
+  localStorage until the reset time),
+- `/api/organizations/{org}/chat_conversations/{id}` for the length estimate and the time of the last message (the
+  prompt cache is taken to last one hour).
+
+None of these is a published interface. No code from other usage trackers is used.
+
 ## Downloads
 
 Settings, Downloads looks like Chrome's:

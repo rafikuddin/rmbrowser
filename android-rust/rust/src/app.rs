@@ -39,6 +39,7 @@ const READER_JS: &str = include_str!("../../../ui/reader.js");
 /// The add-ons (ad, tracker and pop-up blocker, cookie banners, dark pages, text size): the same script the other versions
 /// use, in its "live" mode. The web view takes its start-up scripts once, so the switches are also sent to every page.
 const ADDONS_JS: &str = include_str!("../../../ui/addons.js");
+const CLAUDE_USAGE_JS: &str = include_str!("../../../ui/claudeusage.js");
 /// The Download button on videos. See ui/video.js.
 const VIDEO_JS: &str = include_str!("../../../ui/video.js");
 /// Says where a page's logo is, for the list of tabs.
@@ -213,10 +214,11 @@ fn run() {
         .replace("/*__RM_I18N__*/ null", &i18n)
         .replace("__RM_TOKEN__", &token);
     let addons_js = format!(
-        "window.__RM_CFG={};window.__RM_LIST={};\n{}",
+        "window.__RM_CFG={};window.__RM_LIST={};\n{}\n;{}",
         app.addon_cfg(),
         rules::json_string(BLOCKLIST),
-        ADDONS_JS
+        ADDONS_JS,
+        CLAUDE_USAGE_JS
     );
     let video_js = format!("window.__RM_VID={};\n{}", app.video_cfg(), VIDEO_JS);
     let (p_ipc, p_page, p_title) = (proxy.clone(), proxy.clone(), proxy.clone());

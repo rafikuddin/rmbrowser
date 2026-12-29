@@ -262,6 +262,8 @@ impl<H: Host> App<H> {
                         crate::hls::Why::Failed => "failed",
                     },
                 }),
+                // only computers ask where to save it
+                crate::video::Note::Placed(..) => {}
                 crate::video::Note::Done(_, _, path, ok) => {
                     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("video.ts").to_string();
                     tell(Done::VideoSaved { path: path.to_string_lossy().into_owned(), name, ok });

@@ -172,6 +172,41 @@ body:has(.sp){background:var(--bg)}
 .rd[aria-checked="true"] .dot::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--accent)}
 .row label{display:block}
 details.how{margin:8px 4px 0;color:var(--muted);font-size:13px}
+.exm{min-height:100vh;background:var(--bg)}
+.exh{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:16px;min-height:64px;padding:8px 20px;background:var(--bg)}
+.exlogo{display:flex;align-items:center;gap:12px;width:220px}
+.exlogo h1{font:500 22px/1.2 system-ui,sans-serif;letter-spacing:0;margin:0}
+.exh .sbox.flt{flex:1;max-width:690px;height:36px;margin:0 auto;padding:0 14px;border-color:transparent;border-radius:18px;background:var(--hover)}
+.exh .sbox.flt:focus-within{border-color:var(--accent);background:var(--surface)}
+.exbody{display:grid;grid-template-columns:240px minmax(0,1fr)}
+.exnav{display:flex;flex-direction:column;gap:4px;align-self:start;position:sticky;top:64px;padding:8px 8px 8px 0}
+.exnav button{display:flex;align-items:center;gap:16px;height:40px;padding:0 20px;border:0;border-radius:0 20px 20px 0;background:transparent;text-align:start;font-weight:500}
+.exnav button:hover{background:var(--hover)}
+.exnav button[aria-current="true"]{background:var(--tint);color:var(--accent)}
+.exbody main{min-width:0;width:100%;max-width:1264px;margin:0 auto;padding:4px 24px 56px}
+.exttl{font-size:16px;font-weight:500;margin:16px 0}
+.exgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),400px));gap:14px}
+.exc{display:flex;flex-direction:column;justify-content:space-between;gap:14px;min-height:182px;padding:18px 16px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.exh2{display:flex;gap:18px;align-items:flex-start}
+.exh2 .tx{flex:1;min-width:0}
+.exn{font-size:14px;font-weight:600;margin-bottom:4px}
+.exb2{margin-top:6px;font-size:12px;color:var(--muted)}
+.exi{width:48px;height:48px;flex:none;display:grid;place-items:center;border-radius:14px;color:#fff;background:#0b6e5f}
+.exi svg{width:28px;height:28px}
+.exi.block_ads{background:#d93025}.exi.block_trackers{background:#1a73e8}.exi.block_popups{background:#8e24aa}.exi.hide_cookie_popups{background:#e8710a}.exi.dark_pages{background:#3949ab}.exi.claude_usage{background:#c2410c}
+.exf{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.exbtn{height:32px;padding:0 18px;border:1px solid var(--line);border-radius:16px;background:transparent;color:var(--accent);font-weight:600}
+.exbtn:hover{background:var(--tint)}
+.exm .sw{width:34px;height:20px;border-radius:10px}
+.exm .sw i{width:16px;height:16px}
+.exd{max-width:720px;margin:0 auto}
+.exdh{display:flex;align-items:center;gap:14px;margin:12px 0 16px}
+.exdh h2{font-size:18px;font-weight:600}
+.exback{display:grid;place-items:center;width:36px;height:36px;flex:none;border:0;border-radius:50%;background:transparent}
+.exback:hover{background:var(--hover)}
+.exbox{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
+.exbox .row.col{flex-direction:column;align-items:flex-start;gap:4px;padding-block:12px}
+@media (max-width:700px){.exlogo{width:auto}.exlogo h1{display:none}.exbody{grid-template-columns:minmax(0,1fr)}.exnav{flex-direction:row;position:static;padding:0 12px;overflow-x:auto}.exnav button{border-radius:20px;white-space:nowrap}.exbody main{padding:4px 12px 40px}}
 .xgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
 .xc{display:flex;flex-direction:column;gap:12px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
 .xh{display:flex;gap:14px;align-items:flex-start}
@@ -280,7 +315,7 @@ const I = {
 };
 
 const route = (location.pathname.replace(/^\/+/, '').split('/')[0]) || 'newtab';
-const TITLES = { newtab: 'New tab', private: 'New private tab', settings: 'Settings', history: 'History', bookmarks: 'Bookmarks', downloads: 'Downloads', passwords: 'Passwords', addresses: 'Addresses', help: 'Help and About', welcome: 'Welcome to RM Browser' };
+const TITLES = { newtab: 'New tab', private: 'New private tab', settings: 'Settings', history: 'History', bookmarks: 'Bookmarks', downloads: 'Downloads', passwords: 'Passwords', addresses: 'Addresses', extensions: 'Extensions', help: 'Help and About', welcome: 'Welcome to RM Browser' };
 document.title = TITLES[route] || 'Browser';
 
 // ui/i18n.js, put in by the app (a page opened on its own has none): the browser's words in other languages.
@@ -1100,6 +1135,7 @@ const XI = {
   pop: ico('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/><path d="M10 12.5l4 4M14 12.5l-4 4"/>'),
   cook: ico('<path d="M12 3a9 9 0 109 9 4 4 0 01-4-4 4 4 0 01-5-5z"/><circle cx="9" cy="11" r=".7"/><circle cx="14" cy="15" r=".7"/><circle cx="9.5" cy="15.5" r=".7"/>'),
   dark: ico('<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>'),
+  use: ico('<path d="M4 17a8 8 0 1116 0"/><path d="M12 17l4-5"/><path d="M3 20h18"/>'),
 };
 const ADDONS = [
   { key: 'block_ads', name: 'Ad blocker', icon: XI.ads, desc: 'Blocks ads and hides the empty boxes they leave on web pages. Also skips video ads on YouTube.',
@@ -1118,6 +1154,11 @@ const ADDONS = [
   { key: 'dark_pages', name: 'Dark pages', icon: XI.dark, desc: 'Shows light websites in dark colours. Pages that are already dark are left alone.',
     more: ['Pictures and videos keep their real colours.',
       'It is a colour filter, so a few pages can look odd. Pause the add-ons on those sites.'] },
+  { key: 'claude_usage', name: 'Claude usage tracker', icon: XI.use, desc: 'Shows on claude.ai how long the chat is, how much of your session limit is used and when it resets.',
+    more: ['It runs on claude.ai only. It reads your chat and limits from claude.ai with your own sign-in and sends nothing anywhere else.',
+      'The chat length is an estimate. Claude\'s own instructions and thinking are not counted.',
+      'On a free account the session figure shows after your next message.',
+      'It uses addresses claude.ai does not publish, so a change at Claude can stop it.'] },
 ];
 
 function xcards() {
@@ -1148,6 +1189,59 @@ function secExtensions() {
     `<form class="row" id="xform"><input id="xsite" class="inp" data-keep="1" placeholder="example.com" aria-label="Site to pause add-ons on" autocomplete="off" spellcheck="false" style="flex:1;width:auto" value="${esc(F.xsite || '')}">` +
     `<button class="btn" type="submit">Pause</button></form></div>` +
     `<p class="note">Pausing a site also pauses its subdomains. The main menu can pause the site you are looking at.</p>`;
+}
+
+// ---------------------------------------------------------------- the extensions manager (computers)
+// Laid out like Chrome's chrome://extensions: a bar with search, a side menu, a card for each add-on and a page of
+// details for it. The add-ons are built in, so there is no Remove.
+const exIcon = a => `<span class="exi ${a.key}">${a.icon}</span>`;
+const exSwitch = a => `<button class="sw" role="switch" aria-checked="${!!S.settings[a.key]}" aria-label="${esc(a.name)}" data-a="tog" data-k="${a.key}"><i></i></button>`;
+
+function exCards() {
+  const q = (F.xq || '').trim().toLowerCase();
+  const list = ADDONS.filter(a => !q || (a.name + ' ' + a.desc).toLowerCase().includes(q));
+  if (!list.length) return empty('No add-ons match', 'Try another word.');
+  return `<div class="exgrid">` + list.map(a =>
+    `<section class="exc" aria-label="${esc(a.name)}"><div class="exh2">${exIcon(a)}<div class="tx"><div class="exn">${esc(a.name)}</div>` +
+    `<div class="sub">${esc(a.desc)}</div><div class="exb2"><span>Built in</span></div></div></div>` +
+    `<div class="exf"><button class="exbtn" data-a="xview" data-k="${a.key}">Details</button>${exSwitch(a)}</div></section>`).join('') + `</div>`;
+}
+
+function exDetails(a) {
+  const on = !!S.settings[a.key], off = S.settings.addon_off_sites || [];
+  return `<div class="exd"><div class="exdh"><button class="exback" data-a="xback" aria-label="Back">${ico('<path d="M19 12H5M11 6l-6 6 6 6"/>')}</button>${exIcon(a)}<h2>${esc(a.name)}</h2></div>` +
+    `<div class="exbox"><div class="row"><div class="tx">${on ? '<b>On</b>' : '<b>Off</b>'}</div>${exSwitch(a)}</div>` +
+    `<div class="row col"><div class="sub">Description</div><div>${esc(a.desc)}</div></div>` +
+    `<div class="row col"><div class="sub">What it does</div><ul class="xm">${a.more.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` +
+    `<div class="row col"><div class="sub">Site access</div><div>${off.length ? 'Runs on all sites except the paused ones.' : 'Runs on all sites.'}</div></div>` +
+    `<button class="row b" data-a="xnav" data-v="sites"><div class="tx">Paused sites</div><span class="sub">${off.length}</span></button></div></div>`;
+}
+
+function exPaused() {
+  const off = S.settings.addon_off_sites || [];
+  return `<div class="exd"><h2 class="exttl">Sites where add-ons are paused</h2><div class="exbox">` +
+    (off.length
+      ? off.map(h => `<div class="row"><div class="tx">${esc(h)}</div><button class="btn txt" data-a="xon" data-h="${esc(h)}">Turn back on</button></div>`).join('')
+      : `<div class="row"><div class="tx sub">None. Every add-on works on every site.</div></div>`) +
+    `<form class="row" id="xform"><input id="xsite" class="inp" data-keep="1" placeholder="example.com" aria-label="Site to pause add-ons on" autocomplete="off" spellcheck="false" style="flex:1;width:auto" value="${esc(F.xsite || '')}">` +
+    `<button class="btn" type="submit">Pause</button></form></div>` +
+    `<p class="note">Pausing a site also pauses its subdomains. The main menu can pause the site you are looking at.</p></div>`;
+}
+
+function pageExtensions() {
+  const nav = F.xnav || 'mine';
+  const seen = nav === 'mine' && ADDONS.find(a => a.key === F.xview);
+  const item = (v, name, icon) => `<button data-a="xnav" data-v="${v}"${nav === v ? ' aria-current="true"' : ''}>${icon}<span>${name}</span></button>`;
+  return `<div class="exm"><header class="exh"><div class="exlogo"><img src="/logo.png" alt="" width="30" height="30"><h1>Extensions</h1></div>` +
+    `<form class="sbox flt" onsubmit="return false" role="search">${I.search}<input id="xq" aria-label="Search extensions" placeholder="Search extensions" autocomplete="off" value="${esc(F.xq || '')}"></form></header>` +
+    `<div class="exbody"><nav class="exnav" aria-label="Extensions">` +
+    item('mine', 'My extensions', ico('<path d="M9.5 5.5a2 2 0 014 0V7H18v4.5h-1.5a2 2 0 000 4H18V20h-4.500v-1.5a2 2 0 00-4 0V20H5v-4.500h1.500a2 2 0 000-4H5V7h4.500z"/>')) +
+    item('sites', 'Paused sites', ico('<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>')) +
+    `</nav><main>` + (nav === 'sites' ? exPaused() : seen ? exDetails(seen)
+      : `<h2 class="exttl">All extensions</h2><div id="xlist">${exCards()}</div>` +
+        `<p class="note">These add-ons are built into RM Browser. Extensions from the Chrome Web Store cannot be installed here. ` +
+        `When you change a switch, open tabs load again the next time you switch to them.</p>`) +
+    `</main></div></div>`;
 }
 
 // Choosing the backup password. The boxes keep what is typed while the page is drawn again.
@@ -1403,7 +1497,7 @@ const sectionBody = sec => ({ legal: secLegal, appearance: secAppearance, shortc
 // opens that section under a header with a back arrow. Only sections the phone app really has are listed.
 function phoneRows() {
   const s = S.settings;
-  const n = ['block_ads', 'block_trackers', 'block_popups', 'hide_cookie_popups', 'dark_pages'].filter(k => s[k]).length;
+  const n = ['block_ads', 'block_trackers', 'block_popups', 'hide_cookie_popups', 'dark_pages', 'claude_usage'].filter(k => s[k]).length;
   return [
     ['Basics', [
       ['backup', 'Backup and Sync', connected() ? 'OneDrive · ' + (S.backup.account || 'connected') : 'Off', 'backup sync onedrive microsoft restore cloud account uninstall'],
@@ -1448,6 +1542,7 @@ function pageSettingsPhone() {
 function pageSettings() {
   if (isAndroid()) return pageSettingsPhone();
   const sec = section();
+  if (sec === 'extensions') return pageExtensions();
   const body = sectionBody(sec);
   return `<div class="set"><nav class="snav" aria-label="Settings sections">` +
     sections().map(s => `<button data-a="sec" data-s="${s[0]}"${s[0] === sec ? ' aria-current="true"' : ''}>${s[1]}</button>`).join('') +
@@ -1533,7 +1628,7 @@ function render() {
   if (route === 'settings' && section() === 'default' && !F.defAsked && !isAndroid()) { F.defAsked = true; post({ cmd: 'defaultCheck' }); }
   const ae = document.activeElement;
   const refocus = ae && (ae.id === 'q' || ae.id === 'flt' || ae.id === 'dlq' || ae.id === 'xq' || (ae.dataset && ae.dataset.keep)) ? ae.id : null;
-  const page = { newtab: pageNewtab, private: pagePrivate, settings: pageSettings, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, passwords: pagePasswords, addresses: pageAddresses, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
+  const page = { newtab: pageNewtab, private: pagePrivate, settings: pageSettings, extensions: pageExtensions, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, passwords: pagePasswords, addresses: pageAddresses, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
   applyLanguage();
   app.innerHTML = page() + dialogHtml();
   if (refocus) {
@@ -1588,6 +1683,9 @@ function act(a, d) {
     case 'wifi': post({ cmd: 'setWifi', value: !S.backup.wifi_only }); break;
     case 'xdet': F.xopen = F.xopen || {}; F.xopen[d.k] = !F.xopen[d.k]; render(); break;
     case 'xon': post({ cmd: 'addonSite', host: d.h, off: false }); break;
+    case 'xnav': F.xnav = d.v; F.xview = ''; render(); scrollTo(0, 0); break;
+    case 'xview': F.xview = d.k; render(); scrollTo(0, 0); break;
+    case 'xback': F.xview = ''; render(); break;
     case 'restartApp': post({ cmd: 'restartApp' }); break;
     case 'clearHist': post({ cmd: 'clearHistory' }); break;
     case 'rmBm': post({ cmd: 'removeBookmark', url: d.u }); break;
@@ -1811,8 +1909,10 @@ document.addEventListener('input', e => {
   if (e.target.id === 'q') F.q = e.target.value;
   else if (e.target.id === 'xq') {
     F.xq = e.target.value;
+    // typing in the search box of the extensions page goes back to the list
+    if (!isAndroid() && (F.xview || (F.xnav || 'mine') !== 'mine')) { F.xview = ''; F.xnav = 'mine'; render(); return; }
     const l = $('#xlist');
-    if (l) l.innerHTML = xcards();
+    if (l) l.innerHTML = isAndroid() ? xcards() : exCards();
   }
   else if (e.target.id === 'lgq') { F.lgq = e.target.value; render(); }
   else if (e.target.id === 'sq') { F.sq = e.target.value; render(); }

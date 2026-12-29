@@ -55,6 +55,7 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 - 📥 **Downloads** — search and sort by file type, open a file; on computers also rename or delete it; pause and resume on Windows; a Download button on videos, including open HLS streams
 - 🔎 **Address bar** — suggestions from your own sites and your search engine (Google, Bing, DuckDuckGo, Ecosia)
 - 🛡️ **Built-in blockers** — ads, trackers, pop-ups and cookie banners, plus dark pages. Android blocks the most; no blocker catches every ad
+- 📊 **Claude usage tracker** — on claude.ai, shows the chat's length, cache time, how much of the session limit is used and when it resets. Estimates; claude.ai can change
 - 🔑 **Passwords and autofill** — kept encrypted on your device
 - 🌐 **Translate pages** with Google Translate
 - 🗣️ **Browser in 9 languages**: English, বাংলা, हिन्दी, العربية, Español, Français, Português, Русский, 中文 (menus and main screens)

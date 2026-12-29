@@ -305,12 +305,13 @@ impl<H: Host> App<H> {
         let off: Vec<String> =
             s.addon_off_sites.iter().map(String::as_str).chain(AUTH_HOSTS).map(rules::json_string).collect();
         format!(
-            "{{\"live\":true,\"ads\":{},\"trk\":{},\"pop\":{},\"cookies\":{},\"dark\":{},\"zoom\":{},\"off\":[{}]}}",
+            "{{\"live\":true,\"ads\":{},\"trk\":{},\"pop\":{},\"cookies\":{},\"dark\":{},\"claude\":{},\"zoom\":{},\"off\":[{}]}}",
             s.block_ads,
             s.block_trackers,
             s.block_popups,
             s.hide_cookie_popups,
             s.dark_pages,
+            s.claude_usage,
             s.page_zoom,
             off.join(",")
         )
@@ -1137,6 +1138,7 @@ impl<H: Host> App<H> {
                 "block_popups" => st.block_popups = flag,
                 "hide_cookie_popups" => st.hide_cookie_popups = flag,
                 "dark_pages" => st.dark_pages = flag,
+                "claude_usage" => st.claude_usage = flag,
                 "page_zoom" => st.page_zoom = text.trim().parse::<u32>().unwrap_or(100).clamp(25, 300),
                 "show_home" => st.show_home = flag,
                 "ui_language" if state::UI_LANGUAGES.contains(&text.as_str()) => st.ui_language = text,
@@ -1661,7 +1663,7 @@ pub(super) mod tests {
         // the defaults of the other versions: ads, trackers and pop-ups on, cookie banners and dark pages off
         let c = app.addon_cfg();
         assert!(c.starts_with(
-            "{\"live\":true,\"ads\":true,\"trk\":true,\"pop\":true,\"cookies\":false,\"dark\":false,\"zoom\":100,"
+            "{\"live\":true,\"ads\":true,\"trk\":true,\"pop\":true,\"cookies\":false,\"dark\":false,\"claude\":true,\"zoom\":100,"
         ));
         set(&mut app, "block_ads", "false");
         set(&mut app, "block_trackers", "false");

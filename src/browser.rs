@@ -53,6 +53,8 @@ const LICENSES_JS: &str = include_str!("../ui/licenses.js");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/mark-256.png");
 /// The built-in add-ons (ad blocker and the others) run inside every web page. See ui/addons.js.
 const ADDONS_JS: &str = include_str!("../ui/addons.js");
+/// The Claude usage tracker: does nothing anywhere but on claude.ai.
+const CLAUDE_USAGE_JS: &str = include_str!("../ui/claudeusage.js");
 /// The Download button on videos. See ui/video.js.
 const VIDEO_JS: &str = include_str!("../ui/video.js");
 /// Finds login and address fields in every page and fills them when the browser asks. See ui/autofill.js.
@@ -909,7 +911,16 @@ impl Browser {
             &self.window,
             &self.surface,
         );
-        // No command handler and none of the browser's scripts: claude.ai is a web page like any other.
+        // No command handler: claude.ai is a web page like any other. Of the browser's scripts it gets only the usage
+        // tracker, which cannot send the browser anything.
+        let tracker = format!(
+            "window.__RM_CFG={};\n{}",
+            json!({
+                "claude": self.state.settings.claude_usage
+                    && !self.state.settings.addon_off_sites.iter().any(|s| s == "claude.ai"),
+            }),
+            CLAUDE_USAGE_JS
+        );
         let p = self.proxy.clone();
         let address: permissions::PageAddress = std::sync::Arc::new(std::sync::Mutex::new(ask::URL.to_string()));
         let shown = address.clone();
@@ -917,6 +928,7 @@ impl Browser {
             permissions::before_build(with_lang_args(WebViewBuilder::new()), self.site_rules.clone(), address)
                 .with_bounds(rest)
                 .with_url(ask::URL)
+                .with_initialization_script(tracker.as_str())
                 .with_on_page_load_handler(move |_, u: String| {
                     *shown.lock().unwrap_or_else(|e| e.into_inner()) = u;
                 })
@@ -1231,7 +1243,7 @@ impl Browser {
                 let mw = 340.0_f64.min(w - 16.0);
                 // the heading and the last line, and a row for each entry
                 let rows = if self.menu_kind == MenuKind::Addons {
-                    5 + self.site_of_active().is_some() as usize
+                    6 + self.site_of_active().is_some() as usize
                 } else {
                     self.state.downloads.len().clamp(1, BUBBLE_DOWNLOADS)
                 };
@@ -1566,11 +1578,11 @@ impl Browser {
         let s = &self.state.settings;
         let cfg = json!({
             "ads": s.block_ads, "trk": s.block_trackers, "pop": s.block_popups,
-            "cookies": s.hide_cookie_popups, "dark": s.dark_pages,
+            "cookies": s.hide_cookie_popups, "dark": s.dark_pages, "claude": s.claude_usage,
             "off": s.addon_off_sites.iter().map(String::as_str).chain(AUTH_HOSTS).collect::<Vec<_>>(),
         });
         let list = serde_json::to_string(BLOCKLIST).unwrap_or_else(|_| "\"\"".to_string());
-        format!("window.__RM_CFG={};window.__RM_LIST={};\n{}", cfg, list, ADDONS_JS)
+        format!("window.__RM_CFG={};window.__RM_LIST={};\n{}\n;{}", cfg, list, ADDONS_JS, CLAUDE_USAGE_JS)
     }
 
     /// The add-on settings changed.
@@ -2176,8 +2188,7 @@ impl Browser {
             return None;
         }
         if let Some(p) = t.strip_prefix("about:") {
-            // about:extensions is the Extensions section of the settings page
-            return Some(internal(if p == "extensions" { "settings#extensions" } else { p }));
+            return Some(internal(p));
         }
         if let Some(rest) = t.strip_prefix("http://") {
             let local = rest.starts_with("localhost") || rest.starts_with("127.0.0.1");
@@ -3071,6 +3082,7 @@ impl Browser {
                     "block_popups" => st.block_popups = on,
                     "hide_cookie_popups" => st.hide_cookie_popups = on,
                     "dark_pages" => st.dark_pages = on,
+                    "claude_usage" => st.claude_usage = on,
                     _ => return,
                 }
                 self.bump_addons();
@@ -3086,7 +3098,7 @@ impl Browser {
             }
             "addonManage" => {
                 self.menu = None;
-                self.open_internal("settings#extensions");
+                self.open_internal("extensions");
             }
             "omniReady" => self.omni_push(),
             "omniPick" => {
@@ -3162,7 +3174,7 @@ impl Browser {
                     "history" => self.open_internal("history"),
                     "downloads" => self.open_internal("downloads"),
                     "sync" => self.open_internal("settings#backup"),
-                    "extensions" => self.open_internal("settings#extensions"),
+                    "extensions" => self.open_internal("extensions"),
                     "siteAddons" => self.toggle_site_addons(),
                     "translatePage" => self.translate_active(),
                     "askClaude" => {
@@ -3208,7 +3220,7 @@ impl Browser {
                 "kind": "addons",
                 "on": {
                     "block_ads": s.block_ads, "block_trackers": s.block_trackers, "block_popups": s.block_popups,
-                    "hide_cookie_popups": s.hide_cookie_popups, "dark_pages": s.dark_pages,
+                    "hide_cookie_popups": s.hide_cookie_popups, "dark_pages": s.dark_pages, "claude_usage": s.claude_usage,
                 },
                 "site": site, "paused": paused,
                 "blocked": self.active_tab().map(|t| t.blocked).unwrap_or(0),
@@ -4368,6 +4380,7 @@ impl Browser {
                         "block_popups" => st.block_popups = flag,
                         "hide_cookie_popups" => st.hide_cookie_popups = flag,
                         "dark_pages" => st.dark_pages = flag,
+                        "claude_usage" => st.claude_usage = flag,
                         "show_home" => st.show_home = flag,
                         "ui_language" if crate::state::UI_LANGUAGES.contains(&text.as_str()) => st.ui_language = text,
                         "home_url" => st.home_url = text.trim().to_string(),
@@ -4406,6 +4419,7 @@ impl Browser {
                         | "block_popups"
                         | "hide_cookie_popups"
                         | "dark_pages"
+                        | "claude_usage"
                         | "spell_check"
                         | "use_translate"
                 ) {

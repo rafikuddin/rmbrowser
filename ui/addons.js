@@ -402,7 +402,7 @@
     W.__rmCfg = function (n) {
       safe(function () {
         if (!n || typeof n !== 'object') return;
-        ['ads', 'trk', 'pop', 'cookies', 'dark'].forEach(function (k) { C[k] = n[k] === true; });
+        ['ads', 'trk', 'pop', 'cookies', 'dark', 'claude'].forEach(function (k) { C[k] = n[k] === true; });
         if (Array.isArray(n.off)) C.off = n.off.map(String);
         C.zoom = +n.zoom || 100;
         media(styleAds, on('ads'));
