@@ -609,6 +609,19 @@ files that do not start with `<` are shown without colours.
 sites, a card per built-in add-on with Details and a switch (`pageExtensions` in `ui/pages.html`). Phones keep the
 Extensions section of Settings.
 
+## Notifications on Windows
+
+WebView2 shows no question of its own for notifications: left unanswered, a page gets "denied". `src/permissions.rs`
+asks in a message box on its own thread (the request is held with a deferral), remembers the answer in the Site settings,
+and sets the web view profile from them on every navigation so `Notification.permission` is right. WebView2 shows only
+notifications made while the page is open; push and service-worker notifications do not arrive.
+
+## Sign-in windows
+
+Pages' new windows become tabs, except sign-in popups (`sign_in_popup` in `src/browser.rs`: Google, Apple, Microsoft,
+GitHub, Facebook, and the empty window claude.ai may open first). Those are left to the web view, so `window.opener` and
+the page's `window.open` result keep working.
+
 ## Claude usage tracker (add-on)
 
 `ui/claudeusage.js`, switch `claude_usage`. It runs in the page on `https://claude.ai` only (top frame; also in the Ask

@@ -75,6 +75,26 @@ const OMNIBOX_HTML: &str = include_str!("../ui/omnibox.html");
 const AUTH_HOSTS: [&str; 4] =
     ["login.microsoftonline.com", "login.live.com", "account.live.com", "login.microsoft.com"];
 const BLOCKLIST: &str = include_str!("../ui/blocklist.txt");
+
+/// A "Continue with Google" (or Apple, Microsoft, GitHub, Facebook) window hands its answer back to the page that
+/// opened it, so it has to stay a window: made into a tab, the page is told that nothing opened and the sign-in fails.
+/// `page` is the address of the page that asks.
+fn sign_in_popup(address: &str, page: &str) -> bool {
+    // some pages open an empty window first and send it to the sign-in page afterwards
+    if address.is_empty() || address == "about:blank" {
+        return url::Url::parse(page).is_ok_and(|p| p.scheme() == "https" && p.host_str() == Some("claude.ai"));
+    }
+    let Ok(u) = url::Url::parse(address) else { return false };
+    if u.scheme() != "https" {
+        return false;
+    }
+    match u.host_str().unwrap_or_default() {
+        "accounts.google.com" | "appleid.apple.com" | "login.microsoftonline.com" | "login.live.com" => true,
+        "github.com" => u.path().starts_with("/login/oauth"),
+        "www.facebook.com" | "m.facebook.com" | "web.facebook.com" => u.path().contains("/dialog/oauth"),
+        _ => false,
+    }
+}
 /// A page may also tell the browser how many things the add-ons blocked on it. Only a plain number is read.
 const BLOCKED_PREFIX: &str = r#"{"cmd":"blocked","n":"#;
 
@@ -933,9 +953,8 @@ impl Browser {
                     *shown.lock().unwrap_or_else(|e| e.into_inner()) = u;
                 })
                 .with_new_window_req_handler(move |u, _| {
-                    let host = url::Url::parse(&u).ok().and_then(|u| u.host_str().map(str::to_string));
                     // a sign-in window has to stay a window, to hand its answer back
-                    if matches!(host.as_deref(), Some("accounts.google.com" | "appleid.apple.com")) {
+                    if sign_in_popup(&u, ask::URL) {
                         NewWindowResponse::Allow
                     } else {
                         let _ = p.send_event(UserEvent::SignInTab(u));
@@ -1628,6 +1647,7 @@ impl Browser {
         let address: permissions::PageAddress = std::sync::Arc::new(std::sync::Mutex::new(url.clone()));
         let shown = address.clone();
         let shown_nav = address.clone();
+        let opened_from = address.clone();
         // has this view shown a page of its own yet?
         let arrived = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let arrived_load = arrived.clone();
@@ -1721,8 +1741,12 @@ impl Browser {
                     }
                     let _ = p_url.send_event(UserEvent::Url(id, u));
                 })
-                // target=_blank links and window.open open a new tab.
+                // target=_blank links and window.open open a new tab. A sign-in window stays a window.
                 .with_new_window_req_handler(move |u, _| {
+                    let page = opened_from.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    if sign_in_popup(&u, &page) {
+                        return NewWindowResponse::Allow;
+                    }
                     let _ = p_win.send_event(UserEvent::OpenTab(id, u));
                     NewWindowResponse::Deny
                 })
@@ -2385,6 +2409,14 @@ impl Browser {
                 }
                 self.state.save();
                 self.push_all_pages();
+            }
+            UserEvent::NotificationAnswer(question, allow) => {
+                if let Some((site, allow)) = permissions::answer(question, allow) {
+                    sites::set_choice(&mut self.state.settings, &site, sites::NOTIFICATIONS, if allow { 1 } else { 2 });
+                    self.state.save();
+                    // the views read the Site settings from a copy, which saving refreshes
+                    self.push_all_pages();
+                }
             }
             UserEvent::Loading(id, on) => {
                 self.set_loading(id, on);
@@ -4932,4 +4964,22 @@ fn set_clipboard(text: &str) -> bool {
 #[cfg(not(target_os = "linux"))]
 fn set_clipboard(text: &str) -> bool {
     arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sign_in_popup;
+
+    #[test]
+    fn sign_in_windows_stay_windows() {
+        let page = "https://claude.ai/login";
+        assert!(sign_in_popup("https://accounts.google.com/o/oauth2/v2/auth?x=1", page));
+        assert!(sign_in_popup("https://appleid.apple.com/auth/authorize", page));
+        assert!(sign_in_popup("https://github.com/login/oauth/authorize", page));
+        assert!(sign_in_popup("about:blank", page));
+        assert!(!sign_in_popup("about:blank", "https://ads.example/"));
+        assert!(!sign_in_popup("https://example.com/?next=accounts.google.com", page));
+        assert!(!sign_in_popup("http://accounts.google.com/", page));
+        assert!(!sign_in_popup("https://github.com/rafikuddin", page));
+    }
 }

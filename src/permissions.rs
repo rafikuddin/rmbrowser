@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use tao::event_loop::EventLoopProxy;
 use wry::{WebView, WebViewBuilder};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::sites;
 use crate::sites::{Rules, Verdict};
 use crate::UserEvent;
@@ -44,15 +44,92 @@ pub fn before_build<'a>(builder: WebViewBuilder<'a>, _rules: SharedRules, _page:
     builder
 }
 
-/// Windows: WebView2 says who is asking. "Ask first" is WebView2's own question. Nothing is kept in the web view's
-/// profile, so that the Site settings here stay the only memory.
+/// Windows: a question about notifications that is on the screen, waiting for its answer.
 #[cfg(target_os = "windows")]
-pub fn after_build(view: &WebView, rules: SharedRules, _private: bool, _proxy: EventLoopProxy<UserEvent>) {
+struct Waiting {
+    args: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2PermissionRequestedEventArgs,
+    deferral: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Deferral,
+    site: String,
+    private: bool,
+}
+
+#[cfg(target_os = "windows")]
+thread_local! {
+    /// One question at a time: a page cannot pile windows on top of each other.
+    static WAITING: std::cell::RefCell<Option<(u64, Waiting)>> = const { std::cell::RefCell::new(None) };
+    static QUESTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The person answered (None: closed without choosing). Returns what is to be remembered in the Site settings.
+#[cfg(target_os = "windows")]
+pub fn answer(question: u64, allow: Option<bool>) -> Option<(String, bool)> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    let waiting = WAITING.with(|w| {
+        let mut w = w.borrow_mut();
+        if w.as_ref().is_some_and(|(n, _)| *n == question) {
+            w.take().map(|(_, waiting)| waiting)
+        } else {
+            None
+        }
+    })?;
+    unsafe {
+        if let Some(allow) = allow {
+            let state =
+                if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY };
+            let _ = waiting.args.SetState(state);
+        }
+        let _ = waiting.deferral.Complete();
+    }
+    match allow {
+        Some(allow) if !waiting.private => Some((waiting.site, allow)),
+        _ => None,
+    }
+}
+#[cfg(not(target_os = "windows"))]
+pub fn answer(_question: u64, _allow: Option<bool>) -> Option<(String, bool)> {
+    None
+}
+
+/// WebView2 shows no question of its own for notifications, so RM Browser asks. The window runs on its own thread:
+/// the browser keeps working while it is open.
+#[cfg(target_os = "windows")]
+fn ask_notifications(site: &str, question: u64, proxy: EventLoopProxy<UserEvent>) {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDNO, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNOCANCEL,
+    };
+    let text = format!(
+        "{site} wants to show notifications.\n\nYes: allow\nNo: block\nCancel: decide later"
+    );
+    std::thread::spawn(move || {
+        let pressed = unsafe {
+            MessageBoxW(
+                None,
+                &HSTRING::from(text),
+                &HSTRING::from("RM Browser"),
+                MB_YESNOCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
+            )
+        };
+        let allow = match pressed {
+            IDYES => Some(true),
+            IDNO => Some(false),
+            _ => None,
+        };
+        let _ = proxy.send_event(UserEvent::NotificationAnswer(question, allow));
+    });
+}
+
+/// WebView2 says who is asking. For location, camera and microphone "Ask first" is WebView2's own question, and
+/// nothing is kept in the web view's profile. Notifications are different: a page reads `Notification.permission`
+/// from the profile, so the profile is set from the Site settings each time a page is opened.
+#[cfg(target_os = "windows")]
+pub fn after_build(view: &WebView, rules: SharedRules, private: bool, proxy: EventLoopProxy<UserEvent>) {
     use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::*, PermissionRequestedEventHandler};
     use windows_core::{Interface, PWSTR};
     use wry::WebViewExtWindows;
 
     let core = view.webview();
+    notifications_from_settings(&core, rules.clone());
     let handler = PermissionRequestedEventHandler::create(Box::new(move |sender, args| {
         let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
         unsafe {
@@ -66,8 +143,10 @@ pub fn after_build(view: &WebView, rules: SharedRules, _private: bool, _proxy: E
                 _ => return Ok(()),
             };
             // Older WebView2 runtimes cannot be told not to remember: they keep their own answer then.
-            if let Ok(args3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
-                let _ = args3.SetSavesInProfile(false);
+            if kind != COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
+                if let Ok(args3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                    let _ = args3.SetSavesInProfile(false);
+                }
             }
             let mut text = PWSTR::null();
             args.Uri(&mut text)?;
@@ -78,6 +157,19 @@ pub fn after_build(view: &WebView, rules: SharedRules, _private: bool, _proxy: E
             match verdict(&rules, &page, &origin, &[perm]) {
                 Verdict::Allow => args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?,
                 Verdict::Deny => args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?,
+                Verdict::Ask if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => {
+                    let busy = WAITING.with(|w| w.borrow().is_some());
+                    if let (false, Some(site)) = (busy, sites::site_of(&origin)) {
+                        let question = QUESTIONS.with(|q| {
+                            q.set(q.get() + 1);
+                            q.get()
+                        });
+                        let waiting =
+                            Waiting { args: args.clone(), deferral: args.GetDeferral()?, site: site.clone(), private };
+                        WAITING.with(|w| *w.borrow_mut() = Some((question, waiting)));
+                        ask_notifications(&site, question, proxy.clone());
+                    }
+                }
                 Verdict::Ask => {}
             }
         }
@@ -86,6 +178,49 @@ pub fn after_build(view: &WebView, rules: SharedRules, _private: bool, _proxy: E
     let mut token = 0i64;
     unsafe {
         let _ = core.add_PermissionRequested(&handler, &mut token);
+    }
+}
+
+/// Sets what `Notification.permission` says for the page being opened to what the Site settings say.
+#[cfg(target_os = "windows")]
+fn notifications_from_settings(
+    core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    rules: SharedRules,
+) {
+    use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler};
+    use windows_core::{Interface, HSTRING, PWSTR};
+
+    let handler = NavigationStartingEventHandler::create(Box::new(move |sender, args| {
+        let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+        unsafe {
+            let mut text = PWSTR::null();
+            args.Uri(&mut text)?;
+            let address = take_pwstr(text);
+            if sites::site_of(&address).is_none() {
+                return Ok(());
+            }
+            let state = match verdict(&rules, &address, &address, &[sites::NOTIFICATIONS]) {
+                Verdict::Allow => COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                Verdict::Deny => COREWEBVIEW2_PERMISSION_STATE_DENY,
+                Verdict::Ask => COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+            };
+            // older runtimes have no way to set this; they keep their own answer
+            if let Ok(profile) = sender.cast::<ICoreWebView2_13>().and_then(|c| c.Profile()) {
+                if let Ok(profile) = profile.cast::<ICoreWebView2Profile4>() {
+                    let _ = profile.SetPermissionState(
+                        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+                        &HSTRING::from(address),
+                        state,
+                        None::<&ICoreWebView2SetPermissionStateCompletedHandler>,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let _ = core.add_NavigationStarting(&handler, &mut token);
     }
 }
 

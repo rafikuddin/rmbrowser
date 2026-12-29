@@ -106,6 +106,9 @@ pub enum UserEvent {
     /// Linux: the person answered a website's question and asked to have it remembered: site, what, allowed.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SiteAnswer(String, Vec<usize>, bool),
+    /// Windows: the answer to RM Browser's own question about notifications (None: decide later).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    NotificationAnswer(u64, Option<bool>),
     /// The search engine's suggestions for the text typed in the address bar: the number of that change, the text and the answers.
     Suggest(u64, String, Vec<String>),
     /// Ctrl+Tab (false) or Ctrl+Shift+Tab (true) pressed in the page of this tab.
