@@ -611,7 +611,9 @@ Settings, Downloads looks like Chrome's:
   the system Downloads folder again stores "no choice", so it keeps following the system. *Use the system Downloads folder*
   appears while a folder of your own is set.
 - **Ask where to save each file before downloading**: off by default. When it is on, every download first opens a Save As
-  window, starting in the saved folder with the suggested file name. Closing that window cancels the download.
+  window, starting in the saved folder with the suggested file name. Closing that window cancels the download. On Windows
+  the download waits on a WebView2 deferral and the window is opened on another thread (`src/dlctl.rs`), so the browser
+  keeps working meanwhile; on Linux and macOS the browser still waits for the window.
 - **Show downloads when they're done**: on by default. When a download finishes, the Downloads page opens in a tab in the
   background (the page you are reading stays in front). If a Downloads tab is already open, it is just refreshed.
 - **The Downloads page** (menu, Downloads, or `about:downloads`) is laid out like Edge's:
@@ -966,6 +968,8 @@ shape depends on the `wry` / `tao` version:
 - Tabs opened only for a download (computers): a tab a page opened (`target=_blank`, `window.open`) that starts a
   download before showing anything leaves the tab row, and `window.close()` closes such a tab. Its hidden web view is kept
   until the download has ended (`park_tab` in `src/browser.rs`). Tried on Linux against a test site; not on Windows or macOS
+- **Ask where to save** on Windows (the download on hold while the Save As window is open): compiled for Windows, never
+  run there
 - Downloads **Pause, Resume, Cancel** (Windows only, `src/dlctl.rs`): compiled for Windows, never run there. The module adds a
   second `DownloadStarting` handler to reach WebView2's download operation, and on Windows it, not `wry`, says when a
   download has ended (a pause looks like an interruption). Things to look for: a download that stays on *Downloading*

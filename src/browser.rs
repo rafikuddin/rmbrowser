@@ -1493,7 +1493,9 @@ impl Browser {
         let zoom = self.state.settings.page_zoom as f64 / 100.0;
         let view = self.build_view(id, url.clone(), private, rect(x, y, cw, ch), zoom);
         let baked = self.addons_gen;
-        self.tabs.push(Tab {
+        // next to the tab the person is on, not at the far end
+        let at = self.tabs.iter().position(|t| t.id == self.active).map_or(self.tabs.len(), |i| i + 1);
+        self.tabs.insert(at, Tab {
             id,
             view,
             url,
@@ -1727,6 +1729,11 @@ impl Browser {
                     };
                     let folder = download_folder(&dir);
                     let mut target = folder.join(&name);
+                    // Windows asks in dlctl, without stopping the browser while the window is open
+                    if ask && cfg!(windows) {
+                        *path = target;
+                        return true;
+                    }
                     if ask {
                         match dialogs::pick_save(&folder, &name) {
                             Ok(Some(chosen)) => target = chosen,
@@ -1769,7 +1776,8 @@ impl Browser {
         });
         let view = attach(builder, &self.window, &self.surface);
         permissions::after_build(&view, self.site_rules.clone(), private, self.proxy.clone());
-        dlctl::watch(&view, id, self.proxy.clone());
+        let prefs = self.dl_prefs.clone();
+        dlctl::watch(&view, id, move || prefs.lock().unwrap_or_else(|e| e.into_inner()).ask, self.proxy.clone());
         netblock::watch(&view);
         if (zoom - 1.0).abs() > 0.001 {
             let _ = view.zoom(zoom);
@@ -1974,6 +1982,26 @@ impl Browser {
         }
     }
 
+    /// Windows: the person answered the "Save As" window of a download that was waiting.
+    fn save_answer(&mut self, op: u64, tab: u32, chosen: Option<String>) {
+        if dlctl::answer(op, chosen.as_deref()) {
+            if let Some(path) = chosen {
+                let file = std::path::Path::new(&path);
+                let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("download").to_string();
+                let folder = file.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+                self.add_download(tab, name, folder);
+                // its number, so that it can be paused and cancelled
+                if let Some(d) = self.state.downloads.first_mut() {
+                    d.op = op;
+                }
+                self.push_all_pages();
+                self.refresh_bubble();
+            }
+        }
+        // the count taken while it waited
+        self.tab_download_ended(tab);
+    }
+
     /// A download began: it goes on top of the list.
     fn add_download(&mut self, from: u32, name: String, folder: String) {
         self.state.downloads.insert(
@@ -2044,29 +2072,27 @@ impl Browser {
                     (g.dir.clone(), g.ask)
                 };
                 let folder = download_folder(&dir);
-                let mut target = video::place(&folder, &name);
+                let target = video::place(&folder, &name);
                 if ask {
-                    match dialogs::pick_save(&folder, &name) {
-                        Ok(Some(chosen)) => target = chosen,
-                        Ok(None) => {
-                            let _ = answer.send(None);
-                            return;
+                    let p = self.proxy.clone();
+                    std::thread::spawn(move || match dialogs::pick_save(&folder, &name) {
+                        Ok(chosen) => match chosen {
+                            Some(chosen) => {
+                                let _ = p.send_event(UserEvent::Video(video::Note::Placed(tab, op, chosen, answer)));
+                            }
+                            None => {
+                                let _ = answer.send(None);
+                            }
+                        },
+                        Err(_) => {
+                            let _ = p.send_event(UserEvent::Video(video::Note::Placed(tab, op, target, answer)));
                         }
-                        Err(_) => {}
-                    }
+                    });
+                } else {
+                    self.video_placed(tab, op, target, answer);
                 }
-                let file = target.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
-                let saved_in = target.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
-                self.add_download(tab, file, saved_in);
-                // its number, so that it can be paused and cancelled
-                if let Some(d) = self.state.downloads.first_mut() {
-                    d.op = op;
-                }
-                self.push_all_pages();
-                self.refresh_bubble();
-                let _ = answer.send(Some(target));
-                self.video_say(tab, "started");
             }
+            video::Note::Placed(tab, op, target, answer) => self.video_placed(tab, op, target, answer),
             video::Note::Refused(tab, why) => self.video_say(
                 tab,
                 match why {
@@ -2084,6 +2110,21 @@ impl Browser {
                 let _ = self.proxy.send_event(UserEvent::DownloadDone(tab, Some(op), Some(path), ok));
             }
         }
+    }
+
+    /// A video's file name is settled: the download starts.
+    fn video_placed(&mut self, tab: u32, op: u64, target: PathBuf, answer: std::sync::mpsc::Sender<Option<PathBuf>>) {
+        let file = target.file_name().and_then(|n| n.to_str()).unwrap_or("video").to_string();
+        let saved_in = target.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+        self.add_download(tab, file, saved_in);
+        // its number, so that it can be paused and cancelled
+        if let Some(d) = self.state.downloads.first_mut() {
+            d.op = op;
+        }
+        self.push_all_pages();
+        self.refresh_bubble();
+        let _ = answer.send(Some(target));
+        self.video_say(tab, "started");
     }
 
     /// The place of the downloads-list entry a page means: it names the entry by name, folder and time.
@@ -2447,6 +2488,12 @@ impl Browser {
                 self.signin_tab = Some(id);
             }
             UserEvent::Download(from, name, folder) => self.add_download(from, name, folder),
+            // counted as a download of the tab already now: a tab opened only for it leaves the row at once
+            UserEvent::SaveAsk(_, tab) => {
+                self.set_loading(tab, false);
+                self.tab_download_started(tab);
+            }
+            UserEvent::SaveAnswer(op, tab, chosen) => self.save_answer(op, tab, chosen),
             UserEvent::WebVideo(tab, uri, body) => {
                 self.touch();
                 self.on_web_video(tab, &uri, &body);
@@ -4130,6 +4177,8 @@ impl Browser {
             return;
         }
         match cmd {
+            // a press anywhere on the page closes the menu or the list of suggestions, on the browser's own pages too
+            "dismissMenu" => self.dismiss_menu(),
             "getState" => self.push_state(id),
             "checkUpdate" => self.start_check(true),
             "downloadUpdate" => {

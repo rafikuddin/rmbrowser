@@ -67,6 +67,12 @@ pub enum UserEvent {
     /// Windows: the download that was just started can be paused by this number; the path its file goes to.
     #[cfg_attr(not(windows), allow(dead_code))]
     DownloadControl(u64, String),
+    /// Windows: a download (its number, its tab) waits while the "Save As" window is open.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    SaveAsk(u64, u32),
+    /// The "Save As" window was answered: the download's number, its tab and the chosen path (None: closed).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    SaveAnswer(u64, u32, Option<String>),
     /// A download ended: its tab, its number (Windows), the path of the file (if the web view says) and whether
     /// the whole file was saved.
     DownloadDone(u32, Option<u64>, Option<String>, bool),

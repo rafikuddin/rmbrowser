@@ -55,6 +55,8 @@ pub enum Note {
     Found(u32, u64, String, Sender<Option<PathBuf>>),
     /// The address does not lead to a video that may be saved, or cannot be reached.
     Refused(u32, Why),
+    /// "Ask where to save": the person chose the file.
+    Placed(u32, u64, PathBuf, Sender<Option<PathBuf>>),
     /// The download ended: well or not.
     Done(u32, u64, PathBuf, bool),
 }
