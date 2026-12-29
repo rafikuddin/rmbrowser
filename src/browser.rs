@@ -800,6 +800,7 @@ impl Browser {
 
     pub fn shutdown(&mut self) {
         self.state.save();
+        State::flush();
     }
 
     // ------------------------------------------------------------ layout
@@ -3223,6 +3224,7 @@ impl Browser {
                     }
                     "exit" => {
                         self.state.save();
+                        State::flush();
                         std::process::exit(0);
                     }
                     _ => {}

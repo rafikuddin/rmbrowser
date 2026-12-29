@@ -321,13 +321,31 @@
     }
     return null;
   }
-  function hideLabelled() {
-    if (!on('ads') || !D.body) return;
-    var walk = D.createTreeWalker(D.body, 4), node, found = [];
-    while ((node = walk.nextNode())) {
-      if (/traffic\s*factory/i.test(node.nodeValue) && node.parentElement) found.push(node.parentElement);
+  var WORD = /traffic\s*factory/i;
+  // Only what has arrived since the last look is read: walking the whole page again and again made busy pages stutter.
+  var fresh = [], known = [];
+  function read(root, found) {
+    if (root.nodeType === 3) {
+      if (WORD.test(root.nodeValue) && root.parentElement) found.push(root.parentElement);
+      return;
     }
-    found.forEach(function (el) {
+    var walk = D.createTreeWalker(root, 4), node;
+    while ((node = walk.nextNode())) {
+      if (WORD.test(node.nodeValue) && node.parentElement) found.push(node.parentElement);
+    }
+  }
+  function hideLabelled(all) {
+    var roots = fresh;
+    fresh = [];
+    if (!on('ads') || !D.body) return;
+    var found = [];
+    // too much at once to tell apart: the whole page is as quick
+    if (all || roots.length > 400) read(D.body, found);
+    else for (var i = 0; i < roots.length; i++) if (roots[i].isConnected) read(roots[i], found);
+    // a label whose advert had not arrived yet is looked at again
+    known = known.filter(function (el) { return el.isConnected; });
+    found.forEach(function (el) { if (known.length < 40 && known.indexOf(el) < 0) known.push(el); });
+    known.forEach(function (el) {
       var box = boxOf(el);
       if (box && box.style.display !== 'none') {
         box.style.setProperty('display', 'none', 'important');
@@ -336,12 +354,29 @@
     });
   }
   if (LIVE || on('ads')) {
-    var labelWait = 0;
+    var labelWait = 0, whole = true;
     var lookSoon = function () {
-      if (!labelWait) labelWait = setTimeout(function () { labelWait = 0; safe(hideLabelled); }, 600);
+      if (!labelWait) labelWait = setTimeout(function () {
+        var all = whole;
+        labelWait = 0;
+        whole = false;
+        safe(function () { hideLabelled(all); });
+      }, 600);
     };
     whenRoot(function () {
-      new MutationObserver(lookSoon).observe(D.documentElement, { childList: true, subtree: true });
+      new MutationObserver(function (recs) {
+        for (var i = 0; i < recs.length; i++) {
+          var add = recs[i].addedNodes;
+          for (var j = 0; j < add.length; j++) {
+            if (fresh.length <= 400 && (add[j].nodeType === 1 || add[j].nodeType === 3)) fresh.push(add[j]);
+          }
+        }
+        lookSoon();
+      }).observe(D.documentElement, { childList: true, subtree: true });
+      // once the page is all there, one look at the whole of it
+      var again = function () { whole = true; lookSoon(); };
+      D.addEventListener('DOMContentLoaded', again);
+      W.addEventListener('load', again);
       lookSoon();
     });
   }

@@ -367,13 +367,26 @@ impl State {
         (st, first_run)
     }
 
+    /// Saves everything. On computers the writing happens on a thread of its own (a page saves its history on every
+    /// move, and the window must not wait for the disk); `flush` waits for it before the browser closes. A phone may
+    /// end an app at any moment, so there it is written at once.
     pub fn save(&self) {
-        let p = path();
-        if let Some(dir) = p.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = fs::write(p, json);
+            #[cfg(any(test, target_os = "android", target_os = "ios"))]
+            write_whole(&path(), &json);
+            #[cfg(not(any(test, target_os = "android", target_os = "ios")))]
+            let _ = writer().send(Write::Save(path(), json));
+        }
+    }
+
+    /// Waits until everything saved so far is on the disk.
+    pub fn flush() {
+        #[cfg(not(any(test, target_os = "android", target_os = "ios")))]
+        {
+            let (done, wait) = std::sync::mpsc::channel();
+            if writer().send(Write::Flush(done)).is_ok() {
+                let _ = wait.recv_timeout(std::time::Duration::from_secs(5));
+            }
         }
     }
 
@@ -384,4 +397,58 @@ impl State {
         self.history.insert(0, HistoryItem { title: title.into(), url: url.into(), time: now_human() });
         self.history.truncate(500);
     }
+}
+
+/// Writes beside the file first and then puts it in its place: a crash in the middle leaves the old file whole.
+fn write_whole(p: &std::path::Path, json: &str) {
+    if let Some(dir) = p.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let beside = p.with_extension("tmp");
+    if fs::write(&beside, json).is_err() || fs::rename(&beside, p).is_err() {
+        let _ = fs::write(p, json);
+        let _ = fs::remove_file(&beside);
+    }
+}
+
+#[cfg(not(any(test, target_os = "android", target_os = "ios")))]
+enum Write {
+    Save(std::path::PathBuf, String),
+    Flush(std::sync::mpsc::Sender<()>),
+}
+
+/// The thread that writes. Saves that pile up are written once, as the last of them.
+#[cfg(not(any(test, target_os = "android", target_os = "ios")))]
+fn writer() -> &'static std::sync::mpsc::Sender<Write> {
+    static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<Write>> = std::sync::OnceLock::new();
+    WRITER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Write>();
+        std::thread::spawn(move || {
+            while let Ok(first) = rx.recv() {
+                let mut latest = None;
+                let mut waiting = Vec::new();
+                let mut next = Some(first);
+                let started = std::time::Instant::now();
+                while let Some(w) = next {
+                    match w {
+                        Write::Save(p, json) => latest = Some((p, json)),
+                        Write::Flush(done) => waiting.push(done),
+                    }
+                    // a moment for more to arrive, unless someone is waiting
+                    next = if waiting.is_empty() && started.elapsed() < std::time::Duration::from_secs(2) {
+                        rx.recv_timeout(std::time::Duration::from_millis(250)).ok()
+                    } else {
+                        rx.try_recv().ok()
+                    };
+                }
+                if let Some((p, json)) = latest {
+                    write_whole(&p, &json);
+                }
+                for done in waiting {
+                    let _ = done.send(());
+                }
+            }
+        });
+        tx
+    })
 }

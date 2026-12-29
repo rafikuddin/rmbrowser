@@ -194,7 +194,7 @@ window.__state = s => {
   else if (s.theme === 'Dark') document.documentElement.dataset.theme = 'dark';
   else delete document.documentElement.dataset.theme;
 
-  $('#tabs').innerHTML =
+  paint($('#tabs'), s.uiLang,
     (s.tabSearch ? `<button class="ib ts" data-c="tabSearch" aria-label="Search tabs" title="Search tabs"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><span class="lbl">Search tabs</span></button>` : '') +
     s.tabs.map(t =>
       `<div class="tab${t.active ? ' on' : ''}${t.private ? ' pv' : ''}" role="tab" aria-selected="${t.active}" data-sel="${t.id}">` +
@@ -202,8 +202,8 @@ window.__state = s => {
       `<span class="tt"${t.title ? ' translate="no"' : ''}>${esc(t.private ? 'Private: ' + name(t) : name(t))}</span>` +
       `<button class="x" data-close="${t.id}" aria-label="Close tab">${X}</button></div>`).join('') +
     `<button class="ib plus" data-c="new" aria-label="New tab" title="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New tab</span></button>` +
-    (s.frameless && !s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : '');
-  $('#capsV').innerHTML = s.frameless && s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : '';
+    (s.frameless && !s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : ''));
+  paint($('#capsV'), s.uiLang, s.frameless && s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : '');
   window.__tabs = s.tabs;
 
   setLoading(!!act.loading);
@@ -225,9 +225,39 @@ window.__state = s => {
   $('#menuBtn').classList.toggle('upd', !!s.update);
   $('#menuBtn').title = s.update ? 'Update ready. Open the menu to restart.' : 'Menu';
   $('#bm').style.display = s.showBar ? '' : 'none';
-  $('#bm').innerHTML = s.bookmarks.map(b =>
-    `<button translate="no" data-go="${esc(b.url)}"><span class="f">${esc((b.title || b.url)[0].toUpperCase())}</span>${esc(b.title || b.url)}</button>`).join('');
+  paint($('#bm'), s.uiLang, s.bookmarks.map(b =>
+    `<button translate="no" data-go="${esc(b.url)}"><span class="f">${esc((b.title || b.url)[0].toUpperCase())}</span>${esc(b.title || b.url)}</button>`).join(''));
 };
+
+// Puts `html` into `box`, leaving alone every part that is as it was. The browser sends the toolbar's state on each
+// small change of a page: rebuilding all of it each time lost the hover and made the loading circles jump.
+function paint(box, lang, html) {
+  const next = document.createElement('template');
+  next.innerHTML = html;
+  const key = e => e.dataset.sel ? 'tab ' + e.dataset.sel : null;
+  const old = [...box.children];
+  const byTab = new Map(old.filter(key).map(e => [key(e), e]));
+  let at = box.firstElementChild;
+  for (const fresh of [...next.content.children]) {
+    const src = lang + '\n' + fresh.outerHTML;
+    let keep = key(fresh) ? byTab.get(key(fresh)) : old.find(e => e._src === src);
+    if (keep && keep._src !== src) {
+      // a tab that changed: its circle goes on turning where it was
+      const spin = keep.querySelector('.f.load');
+      const place = fresh.querySelector('.f.load');
+      if (spin && place) place.replaceWith(spin);
+      keep = null;
+    }
+    const el = keep || fresh;
+    el._src = src;
+    const i = old.indexOf(el);
+    if (i >= 0) old.splice(i, 1);
+    if (el === at) at = el.nextElementSibling;
+    else box.insertBefore(el, at);
+  }
+  // what is left from before goes
+  while (at) { const gone = at; at = at.nextElementSibling; gone.remove(); }
+}
 
 // ---- reload / stop, downloads and the add-ons count
 let loadTimer;

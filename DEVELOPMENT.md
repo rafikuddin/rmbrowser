@@ -616,6 +616,13 @@ asks in a message box on its own thread (the request is held with a deferral), r
 and sets the web view profile from them on every navigation so `Notification.permission` is right. WebView2 shows only
 notifications made while the page is open; push and service-worker notifications do not arrive.
 
+## Smoothness
+
+- The toolbar gets the whole state on every small change; `paint()` in `ui/chrome.html` replaces only what differs.
+- `State::save` hands the file to a writer thread on computers (saves close together are written once; `State::flush`
+  before exit). It writes beside the file and renames, so a crash leaves the old one whole.
+- The advert-label search in `ui/addons.js` reads only newly added nodes.
+
 ## Sign-in windows
 
 Pages' new windows become tabs, except sign-in popups (`sign_in_popup` in `src/browser.rs`: Google, Apple, Microsoft,
