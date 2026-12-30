@@ -20,6 +20,8 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .f.fi,.tab.pv .f.fi{background:none;border-radius:3px;object-fit:contain}
 .tab.pv .f{background:var(--incog-fg);color:var(--incog)}
 .f{width:16px;height:16px;border-radius:50%;background:var(--accent);color:var(--surface);display:grid;place-items:center;font-size:9px;font-weight:700;flex:none}
+.f.pg{background:none;border-radius:0;color:var(--fg)}
+.f.pg svg{width:16px;height:16px;stroke-width:1.8}
 .tt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .x,.ib{display:grid;place-items:center;border-radius:50%}
 .x{width:24px;height:24px;flex:none}
@@ -168,6 +170,21 @@ const $ = s => document.querySelector(s);
 const post = m => window.ipc.postMessage(JSON.stringify(m));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+// The browser's own pages have no site logo: Settings shows a gear, Extensions a puzzle piece, the others RM's logo.
+const PAGE_ICON = {
+  settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M10.3 3h3.4l.5 2.600 1.700.700 2.200-1.500 2.400 2.400-1.500 2.200.700 1.700 2.600.500v3.400l-2.600.500-.700 1.700 1.500 2.200-2.400 2.400-2.200-1.500-1.700.700-.500 2.600h-3.400l-.500-2.600-1.700-.700-2.200 1.500-2.400-2.400 1.500-2.200-.700-1.700L1.700 13.700v-3.400l2.600-.500.700-1.700-1.500-2.200 2.400-2.400 2.200 1.500 1.700-.700z"/></svg>',
+  extensions: '<svg viewBox="0 0 24 24"><path d="M9.5 5.500a2 2 0 014 0V7H18v4.500h-1.500a2 2 0 000 4H18V20h-4.500v-1.500a2 2 0 00-4 0V20H5v-4.500h1.500a2 2 0 000-4H5V7h4.500z"/></svg>',
+};
+function tabIcon(t) {
+  if (t.loading) return '<span class="f load"></span>';
+  const own = !t.private && /^about:([a-z]+)/.exec(t.url);
+  if (own && own[1] !== 'blank') {
+    const svg = PAGE_ICON[own[1]];
+    return svg ? `<span class="f pg">${svg}</span>` : '<img class="f fi" src="logo.png" alt="">';
+  }
+  if (t.icon) return `<img class="f fi" src="${esc(t.icon)}" alt="">`;
+  return `<span class="f">${t.private ? 'P' : esc(name(t)[0].toUpperCase())}</span>`;
+}
 const name = t => t.title || (t.url === 'about:newtab' ? 'New tab' : t.url);
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, '') || u; } catch (_) { return u; } };
 let hover = false;   // show a card when the pointer rests on a tab
@@ -198,7 +215,7 @@ window.__state = s => {
     (s.tabSearch ? `<button class="ib ts" data-c="tabSearch" aria-label="Search tabs" title="Search tabs"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><span class="lbl">Search tabs</span></button>` : '') +
     s.tabs.map(t =>
       `<div class="tab${t.active ? ' on' : ''}${t.private ? ' pv' : ''}" role="tab" aria-selected="${t.active}" data-sel="${t.id}">` +
-      (t.icon && !t.loading ? `<img class="f fi" src="${esc(t.icon)}" alt="">` : `<span class="f${t.loading ? ' load' : ''}">${t.private ? 'P' : esc(name(t)[0].toUpperCase())}</span>`) +
+      tabIcon(t) +
       `<span class="tt"${t.title ? ' translate="no"' : ''}>${esc(t.private ? 'Private: ' + name(t) : name(t))}</span>` +
       `<button class="x" data-close="${t.id}" aria-label="Close tab">${X}</button></div>`).join('') +
     `<button class="ib plus" data-c="new" aria-label="New tab" title="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New tab</span></button>` +

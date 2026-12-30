@@ -1088,3 +1088,25 @@ shape depends on the `wry` / `tao` version:
   child web views, not tested on a real window. If the menu still does not show, say which system and what happens
 
 `Cargo.toml` pins `tao 0.37` and `wry 0.56`. If a method is missing, check its docs on docs.rs for that version.
+
+## Facebook videos
+
+The player takes a video in pieces (its address is a `blob:`), but the page's data lists it as one MP4 as well:
+`progressive_urls`, or the older `browser_native_hd_url` / `playable_url` names. `ui/video.js` (facebook.com only)
+reads the video's number from the player's React properties or from the address, then looks for a file listed under
+that number: in the page's JSON blocks, in the answers to the page's GraphQL requests, and last on
+`/watch/?v=<number>`. Only `https://*.fbcdn.net/....mp4` is accepted, and never a file listed under another number.
+Facebook changes these names from time to time; when it does, the button says the video streams in pieces again.
+
+## Notification question
+
+`src/permissions.rs` holds the web view's request and `Browser::show_note` shows "site wants to show
+notifications" (`ui/bubble.html`, kind `notify`) under the address bar, on Windows and Linux. It belongs to its tab,
+stays through clicks elsewhere, and is dropped without an answer when the page is left or the tab closed.
+
+## Settings tab and tab icons
+
+`Browser::open_internal` brings an open Settings (or Extensions) tab to the front instead of making a second one.
+Tabs of the browser's own pages show a gear, a puzzle piece or RM's logo (`tabIcon` in `ui/chrome.html`). "Default
+browser" is listed in a computer's Settings only while RM Browser is not the default.
+

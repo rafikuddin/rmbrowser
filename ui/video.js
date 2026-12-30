@@ -168,11 +168,129 @@
     }).catch(function () { stream(); });
   }
 
+  // ---------------------------------------------------------------- Facebook
+  // Facebook's player takes a video in pieces, but the data of the page also lists it as one MP4 file, under the
+  // video's number. Only a file listed under the number of the video whose button was pressed is taken.
+  var facebook = /(^|\.)facebook\.com$/.test(host);
+  var files = Object.create(null), kept = 0;
+  var LISTS = /progressive_url|browser_native_(hd|sd)_url|playable_url/;
+  // best first
+  var KEYS = ['hd', 'browser_native_hd_url', 'playable_url_quality_hd', 'sd', 'browser_native_sd_url', 'playable_url'];
+
+  function fileAt(s) {
+    if (typeof s !== 'string') return false;
+    try {
+      var u = new W.URL(s);
+      return u.protocol === 'https:' && /(^|\.)fbcdn\.net$/.test(u.hostname) && /\.mp4$/i.test(u.pathname);
+    } catch (e) { return false; }
+  }
+  // The number of the video this object describes, or the one it already sits in.
+  function numberOf(o, within) {
+    var own = o.videoId || o.video_id || o.videoID || o.videoFBID;
+    if (!own && (o.__typename === 'Video' || o.videoDeliveryResponseFragment || o.playable_url || o.browser_native_sd_url || o.browser_native_hd_url)) own = o.id;
+    // the list of files may carry a number of its own, which counts only when nothing around it has one
+    if (!own && !within && (o.videoDeliveryResponseResult || o.progressive_urls)) own = o.id;
+    return /^\d{5,25}$/.test(String(own)) ? String(own) : within;
+  }
+  function keep(id, key, url) {
+    if (!files[id]) {
+      if (kept >= 400) { files = Object.create(null); kept = 0; }
+      files[id] = {};
+      kept++;
+    }
+    files[id][key] = url;
+  }
+  // Goes through a piece of the page's data: every file found is kept under the number of the video it sits in.
+  function gather(node, id, depth) {
+    if (!node || typeof node !== 'object' || depth > 60) return;
+    if (Array.isArray(node)) {
+      for (var i = 0; i < node.length; i++) gather(node[i], id, depth + 1);
+      return;
+    }
+    id = numberOf(node, id);
+    if (id) {
+      if (fileAt(node.progressive_url)) {
+        keep(id, node.metadata && node.metadata.quality === 'HD' ? 'hd' : 'sd', node.progressive_url);
+      }
+      KEYS.forEach(function (k) { if (k.length > 2 && fileAt(node[k])) keep(id, k, node[k]); });
+    }
+    for (var name in node) gather(node[name], id, depth + 1);
+  }
+  function learn(json) {
+    if (!LISTS.test(json)) return;
+    try { gather(JSON.parse(json), null, 0); } catch (e) { /* not what it was taken for */ }
+  }
+  function fileFor(id) {
+    var f = files[id];
+    if (!f) return '';
+    for (var i = 0; i < KEYS.length; i++) if (f[KEYS[i]]) return f[KEYS[i]];
+    return '';
+  }
+
+  if (facebook) {
+    // videos that come in while scrolling are listed in the answers to the page's own requests
+    try {
+      var xhr = W.XMLHttpRequest.prototype, sendIt = xhr.send;
+      var answered = function () {
+        try {
+          if (String(this.responseURL).indexOf('/api/graphql') < 0 || (this.responseType && this.responseType !== 'text')) return;
+          var all = this.responseText;
+          if (all.length < 6000000 && LISTS.test(all)) all.split('\n').forEach(learn);
+        } catch (e) { /* the page's request is none of our business beyond this */ }
+      };
+      xhr.send = function () {
+        try { this.addEventListener('load', answered); } catch (e) { /* not a real request object */ }
+        return sendIt.apply(this, arguments);
+      };
+    } catch (e) { /* only what the page was loaded with */ }
+  }
+
+  // The number of the video, from what the player was made with, or else from the page's address.
+  function videoNumber(v) {
+    var el = v, up = 0;
+    for (; el && up < 8; el = el.parentElement, up++) {
+      var key = Object.keys(el).filter(function (k) { return k.indexOf('__reactFiber$') === 0; })[0];
+      if (!key) continue;
+      for (var f = el[key], n = 0; f && n < 60; f = f.return, n++) {
+        var p = f.memoizedProps;
+        var id = p && (p.videoId || p.videoID || p.videoFBID);
+        if (/^\d{5,25}$/.test(String(id))) return String(id);
+      }
+      break;
+    }
+    var at = /\/(?:reel|videos)\/(?:[^\/?#]+\/)?(\d{5,25})(?:[\/?#]|$)/.exec(L.href) || /[?&]v=(\d{5,25})(?:[&#]|$)/.exec(L.href);
+    return at ? at[1] : '';
+  }
+
+  function saveFacebook(v) {
+    var id = videoNumber(v);
+    if (!id) return stream();
+    var give = function () {
+      var url = fileFor(id);
+      if (url) send({ u: url, ua: W.navigator.userAgent, r: L.href });
+      return !!url;
+    };
+    var data = D.querySelectorAll('script[type="application/json"]');
+    for (var i = 0; i < data.length; i++) {
+      var t = data[i].textContent;
+      if (t.indexOf(id) >= 0) learn(t);
+    }
+    if (give()) return;
+    // not listed here: the video's own page lists it
+    W.fetch(L.origin + '/watch/?v=' + id, { credentials: 'include' }).then(function (r) { return r.text(); }).then(function (html) {
+      var found, blocks = /<script type="application\/json"[^>]*>([\s\S]*?)<\/script>/g;
+      while ((found = blocks.exec(html))) if (found[1].indexOf(id) >= 0) learn(found[1]);
+      if (!give()) stream();
+    }).catch(function () { stream(); });
+  }
+
   function press(v) {
     if (v.mediaKeys || v.webkitKeys) return say(PROTECTED);
     if (isYouTube()) return say(STREAMED);
     var url = address(v);
     if (!url) return v.srcObject ? stream() : say(NOT_YET);
+    // "bytestart" marks one piece of a file
+    if (facebook && (/^blob:/i.test(url) || /[?&]bytestart=/.test(url))) return saveFacebook(v);
     if (/^https?:/i.test(url)) {
       if (/\.mpd([?#]|$)/i.test(url)) return stream();
       if (/\.m3u8([?#]|$)/i.test(url)) return stream(url);

@@ -44,7 +44,8 @@ pub fn before_build<'a>(builder: WebViewBuilder<'a>, _rules: SharedRules, _page:
     builder
 }
 
-/// Windows: a question about notifications that is on the screen, waiting for its answer.
+/// A question about notifications that is on the screen, waiting for its answer. RM Browser asks it itself, in a
+/// bubble under the address bar (browser.rs, "show_note").
 #[cfg(target_os = "windows")]
 struct Waiting {
     args: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2PermissionRequestedEventArgs,
@@ -52,26 +53,48 @@ struct Waiting {
     site: String,
     private: bool,
 }
+#[cfg(target_os = "linux")]
+struct Waiting {
+    request: webkit2gtk::PermissionRequest,
+    site: String,
+    private: bool,
+}
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 thread_local! {
-    /// One question at a time: a page cannot pile windows on top of each other.
+    /// One question at a time: a page cannot pile them on top of each other.
     static WAITING: std::cell::RefCell<Option<(u64, Waiting)>> = const { std::cell::RefCell::new(None) };
     static QUESTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// The person answered (None: closed without choosing). Returns what is to be remembered in the Site settings.
-#[cfg(target_os = "windows")]
-pub fn answer(question: u64, allow: Option<bool>) -> Option<(String, bool)> {
-    use webview2_com::Microsoft::Web::WebView2::Win32::*;
-    let waiting = WAITING.with(|w| {
+/// Keeps the question until it is answered, and returns its number.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn hold(waiting: Waiting) -> u64 {
+    let question = QUESTIONS.with(|q| {
+        q.set(q.get() + 1);
+        q.get()
+    });
+    WAITING.with(|w| *w.borrow_mut() = Some((question, waiting)));
+    question
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn take(question: u64) -> Option<Waiting> {
+    WAITING.with(|w| {
         let mut w = w.borrow_mut();
         if w.as_ref().is_some_and(|(n, _)| *n == question) {
             w.take().map(|(_, waiting)| waiting)
         } else {
             None
         }
-    })?;
+    })
+}
+
+/// The person answered (None: closed without choosing). Returns what is to be remembered in the Site settings.
+#[cfg(target_os = "windows")]
+pub fn answer(question: u64, allow: Option<bool>) -> Option<(String, bool)> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    let waiting = take(question)?;
     unsafe {
         if let Some(allow) = allow {
             let state =
@@ -85,45 +108,37 @@ pub fn answer(question: u64, allow: Option<bool>) -> Option<(String, bool)> {
         _ => None,
     }
 }
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+pub fn answer(question: u64, allow: Option<bool>) -> Option<(String, bool)> {
+    use webkit2gtk::PermissionRequestExt;
+    let waiting = take(question)?;
+    // closing the question is "no" for now; only a button is remembered
+    if allow == Some(true) {
+        waiting.request.allow();
+    } else {
+        waiting.request.deny();
+    }
+    match allow {
+        Some(allow) if !waiting.private => Some((waiting.site, allow)),
+        _ => None,
+    }
+}
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn answer(_question: u64, _allow: Option<bool>) -> Option<(String, bool)> {
     None
-}
-
-/// WebView2 shows no question of its own for notifications, so RM Browser asks. The window runs on its own thread:
-/// the browser keeps working while it is open.
-#[cfg(target_os = "windows")]
-fn ask_notifications(site: &str, question: u64, proxy: EventLoopProxy<UserEvent>) {
-    use windows::core::HSTRING;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDNO, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNOCANCEL,
-    };
-    let text = format!(
-        "{site} wants to show notifications.\n\nYes: allow\nNo: block\nCancel: decide later"
-    );
-    std::thread::spawn(move || {
-        let pressed = unsafe {
-            MessageBoxW(
-                None,
-                &HSTRING::from(text),
-                &HSTRING::from("RM Browser"),
-                MB_YESNOCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
-            )
-        };
-        let allow = match pressed {
-            IDYES => Some(true),
-            IDNO => Some(false),
-            _ => None,
-        };
-        let _ = proxy.send_event(UserEvent::NotificationAnswer(question, allow));
-    });
 }
 
 /// WebView2 says who is asking. For location, camera and microphone "Ask first" is WebView2's own question, and
 /// nothing is kept in the web view's profile. Notifications are different: a page reads `Notification.permission`
 /// from the profile, so the profile is set from the Site settings each time a page is opened.
 #[cfg(target_os = "windows")]
-pub fn after_build(view: &WebView, rules: SharedRules, private: bool, proxy: EventLoopProxy<UserEvent>) {
+pub fn after_build(
+    view: &WebView,
+    rules: SharedRules,
+    private: bool,
+    tab: Option<u32>,
+    proxy: EventLoopProxy<UserEvent>,
+) {
     use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::*, PermissionRequestedEventHandler};
     use windows_core::{Interface, PWSTR};
     use wry::WebViewExtWindows;
@@ -160,14 +175,10 @@ pub fn after_build(view: &WebView, rules: SharedRules, private: bool, proxy: Eve
                 Verdict::Ask if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => {
                     let busy = WAITING.with(|w| w.borrow().is_some());
                     if let (false, Some(site)) = (busy, sites::site_of(&origin)) {
-                        let question = QUESTIONS.with(|q| {
-                            q.set(q.get() + 1);
-                            q.get()
-                        });
                         let waiting =
                             Waiting { args: args.clone(), deferral: args.GetDeferral()?, site: site.clone(), private };
-                        WAITING.with(|w| *w.borrow_mut() = Some((question, waiting)));
-                        ask_notifications(&site, question, proxy.clone());
+                        let question = hold(waiting);
+                        let _ = proxy.send_event(UserEvent::NotificationAsk(question, tab, site));
                     }
                 }
                 Verdict::Ask => {}
@@ -226,7 +237,14 @@ fn notifications_from_settings(
 
 /// Linux: WebKitGTK waits for an answer, so RM Browser asks in a window of its own.
 #[cfg(target_os = "linux")]
-pub fn after_build(view: &WebView, rules: SharedRules, private: bool, proxy: EventLoopProxy<UserEvent>) {
+pub fn after_build(
+    view: &WebView,
+    rules: SharedRules,
+    private: bool,
+    tab: Option<u32>,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    use gtk::glib::Cast;
     use gtk::prelude::*;
     use webkit2gtk::{
         GeolocationPermissionRequest, NotificationPermissionRequest, PermissionRequestExt, SettingsExt,
@@ -267,6 +285,17 @@ pub fn after_build(view: &WebView, rules: SharedRules, private: bool, proxy: Eve
                     request.deny();
                     return true;
                 };
+                // Notifications are asked in the browser's own bubble, which waits for the tab to be in front.
+                if request.is::<NotificationPermissionRequest>() {
+                    if WAITING.with(|w| w.borrow().is_some()) {
+                        request.deny();
+                    } else {
+                        let waiting = Waiting { request: request.clone(), site: site.clone(), private };
+                        let question = hold(waiting);
+                        let _ = proxy.send_event(UserEvent::NotificationAsk(question, tab, site));
+                    }
+                    return true;
+                }
                 // Only the tab in front may ask.
                 if !web.is_mapped() || ASKING.with(|a| a.replace(true)) {
                     request.deny();
@@ -317,4 +346,11 @@ pub fn after_build(view: &WebView, rules: SharedRules, private: bool, proxy: Eve
 
 /// macOS was set up before the web view was made.
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-pub fn after_build(_view: &WebView, _rules: SharedRules, _private: bool, _proxy: EventLoopProxy<UserEvent>) {}
+pub fn after_build(
+    _view: &WebView,
+    _rules: SharedRules,
+    _private: bool,
+    _tab: Option<u32>,
+    _proxy: EventLoopProxy<UserEvent>,
+) {
+}

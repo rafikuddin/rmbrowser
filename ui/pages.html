@@ -932,7 +932,9 @@ const ALL_SECTIONS = [['appearance', 'Appearance'], ['shortcut', 'Toolbar shortc
 const isAndroid = () => OS === 'android';
 // The phone's Settings has no Default browser section: the ⋮ menu has "Make RM Browser default".
 // On the phone, notifications are a switch in the phone's own settings (a row of the settings list), not a section.
-const sections = () => ALL_SECTIONS.filter(s => isAndroid() ? s[0] !== 'default' && s[0] !== 'notifications' : s[0] !== 'shortcut');
+// On a computer "Default browser" is offered only while another browser is the default.
+const isDefault = () => !!(S && S.default_browser && S.default_browser.status === 'yes');
+const sections = () => ALL_SECTIONS.filter(s => isAndroid() ? s[0] !== 'default' && s[0] !== 'notifications' : s[0] !== 'shortcut' && !(s[0] === 'default' && isDefault()));
 const DEV = () => isAndroid() ? 'phone' : 'computer';
 const section = () => {
   const h = (location.hash || '').slice(1).split('/')[0]; // "sites/location" is the Location page inside Site settings
@@ -1625,7 +1627,9 @@ function render() {
   if (S.pw && !S.pw.ready && !F.vaultAsked && ((route === 'settings' && section() === 'autofill') || route === 'passwords' || route === 'addresses')) {
     F.vaultAsked = true; post({ cmd: 'vaultOpen' });
   }
-  if (route === 'settings' && section() === 'default' && !F.defAsked && !isAndroid()) { F.defAsked = true; post({ cmd: 'defaultCheck' }); }
+  // asked on every visit of Settings, so the list is right even after the choice was changed in the system
+  if (route === 'settings' && !F.defAsked && !isAndroid()) { F.defAsked = true; post({ cmd: 'defaultCheck' }); }
+  if (isDefault() && !isAndroid() && route === 'settings' && location.hash.startsWith('#default')) location.replace('#appearance');
   const ae = document.activeElement;
   const refocus = ae && (ae.id === 'q' || ae.id === 'flt' || ae.id === 'dlq' || ae.id === 'xq' || (ae.dataset && ae.dataset.keep)) ? ae.id : null;
   const page = { newtab: pageNewtab, private: pagePrivate, settings: pageSettings, extensions: pageExtensions, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, passwords: pagePasswords, addresses: pageAddresses, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
@@ -1896,7 +1900,7 @@ document.addEventListener('submit', e => {
 });
 
 window.addEventListener('focus', () => {
-  if (S && route === 'settings' && section() === 'default' && !isAndroid()) post({ cmd: 'defaultCheck' });
+  if (S && route === 'settings' && !isAndroid()) post({ cmd: 'defaultCheck' });
 });
 
 

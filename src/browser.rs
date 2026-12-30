@@ -122,6 +122,8 @@ fn is_loading(since: Option<Instant>) -> bool {
     since.map(|t| t.elapsed() < LOADING_LIMIT).unwrap_or(false)
 }
 const MENU_W: f64 = 300.0;
+const NOTE_W: f64 = 330.0;
+const NOTE_H: f64 = 162.0;
 const MENU_H: f64 = 690.0;
 /// The Ask Claude panel: its width, and the height of its row of buttons.
 const ASK_W: f64 = 400.0;
@@ -536,6 +538,17 @@ struct Omni {
     seq: Arc<AtomicU64>,
 }
 
+/// "site wants to show notifications", waiting for Allow or Block in a small view of its own.
+struct NoteAsk {
+    view: WebView,
+    question: u64,
+    /// The tab that asked (None: the Ask Claude panel) and the site it was on then.
+    tab: Option<u32>,
+    page: Option<String>,
+    /// Who wants to show notifications.
+    site: String,
+}
+
 struct Tab {
     id: u32,
     view: WebView,
@@ -596,6 +609,7 @@ pub struct Browser {
     icons: std::collections::HashMap<String, String>,
     /// Only exists while the menu (or the tab search list) is open (see open_popup).
     menu: Option<WebView>,
+    note: Option<NoteAsk>,
     menu_kind: MenuKind,
     /// Downloads started since the browser was opened: the toolbar's button shows once there is one.
     dl_seq: u32,
@@ -766,6 +780,7 @@ impl Browser {
             fill_ctx: None,
             fill_box: (0.0, 0.0, 300.0, 120.0),
             default_status: None,
+            note: None,
             default_msg: None,
             default_checking: false,
         };
@@ -789,6 +804,8 @@ impl Browser {
         if let Some(u) = launch::from_args(std::env::args().skip(1)) {
             b.new_tab_with(u, false);
         }
+        // Settings leaves "Default browser" out while RM Browser is the default: known before it is first opened
+        b.start_default_check(0, false);
         // DevTools opens beside the browser
         #[cfg(windows)]
         {
@@ -887,8 +904,66 @@ impl Browser {
             let _ = a.head.set_visible(a.open);
             let _ = a.chat.set_visible(a.open);
         }
+        if let Some(n) = &self.note {
+            let _ = n.view.set_bounds(self.note_rect(&n.site));
+            // it belongs to its tab, and is there again when the person comes back to it
+            let _ = n.view.set_visible(n.tab.map_or(true, |t| t == self.active));
+        }
         if let Some(m) = &self.menu {
             let _ = m.set_bounds(self.menu_rect());
+        }
+    }
+
+    /// Where "site wants to show notifications" goes: under the start of the address bar, as in Chrome.
+    fn note_rect(&self, site: &str) -> Rect {
+        let (w, h) = self.size();
+        let vertical = self.state.settings.vertical_tabs;
+        let top = if vertical { BAR_H } else { TAB_H + BAR_H };
+        let side = if vertical { SIDE_W.min(w * 0.6) } else { 0.0 };
+        let mw = NOTE_W.min(w - 16.0);
+        // a long name of a site takes more lines: it is never cut short, since its end says whose it is
+        let more = (site.chars().count() / 24).min(6) as f64;
+        rect((side + 112.0).min(w - mw - 8.0).max(8.0), top - 4.0, mw, (NOTE_H + more * 22.0).min(h - top - 8.0))
+    }
+
+    fn show_note(&mut self, question: u64, tab: Option<u32>, site: String) {
+        let page = match tab {
+            Some(id) => match self.tabs.iter().find(|t| t.id == id) {
+                Some(t) => sites::site_of(&t.url),
+                None => {
+                    permissions::answer(question, None);
+                    return;
+                }
+            },
+            None => None,
+        };
+        self.card = None;
+        let url = format!("{}#theme={}", internal("bubble"), self.state.settings.theme);
+        let init = format!("window.__B={};", json!({ "kind": "notify", "site": site }));
+        let p = self.proxy.clone();
+        let builder = with_lang_args(WebViewBuilder::new())
+            .with_bounds(self.note_rect(&site))
+            .with_url(url)
+            .with_initialization_script(init.as_str())
+            .with_custom_protocol("app".into(), |_, req| serve(&req))
+            .with_ipc_handler(move |req: Request<String>| {
+                if is_internal(&req.uri().to_string()) {
+                    let _ = p.send_event(UserEvent::Ipc { from: Source::Menu, msg: req.into_body() });
+                }
+            });
+        let view = attach(builder, &self.window, &self.surface);
+        let _ = view.set_visible(tab.map_or(true, |t| t == self.active));
+        self.note = Some(NoteAsk { view, question, tab, page, site });
+    }
+
+    /// Allow (true), Block (false), or closed without choosing (None).
+    fn answer_note(&mut self, allow: Option<bool>) {
+        let Some(note) = self.note.take() else { return };
+        if let Some((site, allow)) = permissions::answer(note.question, allow) {
+            sites::set_choice(&mut self.state.settings, &site, sites::NOTIFICATIONS, if allow { 1 } else { 2 });
+            self.state.save();
+            // the views read the Site settings from a copy, which saving refreshes
+            self.push_all_pages();
         }
     }
 
@@ -965,7 +1040,7 @@ impl Browser {
             &self.window,
             &self.surface,
         );
-        permissions::after_build(&chat, self.site_rules.clone(), false, self.proxy.clone());
+        permissions::after_build(&chat, self.site_rules.clone(), false, None, self.proxy.clone());
         AskPanel { head, chat, open: true }
     }
 
@@ -1812,7 +1887,7 @@ impl Browser {
             true
         });
         let view = attach(builder, &self.window, &self.surface);
-        permissions::after_build(&view, self.site_rules.clone(), private, self.proxy.clone());
+        permissions::after_build(&view, self.site_rules.clone(), private, Some(id), self.proxy.clone());
         let prefs = self.dl_prefs.clone();
         dlctl::watch(&view, id, move || prefs.lock().unwrap_or_else(|e| e.into_inner()).ask, self.proxy.clone());
         netblock::watch(&view);
@@ -1920,6 +1995,9 @@ impl Browser {
 
     fn close_tab(&mut self, id: u32) {
         self.card = None;
+        if self.note.as_ref().is_some_and(|n| n.tab == Some(id)) {
+            self.answer_note(None);
+        }
         self.sources.remove(&id);
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
         if self.tabs[i].downloads > 0 {
@@ -1942,6 +2020,9 @@ impl Browser {
     /// Takes a tab out of the tab row without closing its web view yet: a download it started could be cancelled
     /// with it. The view is hidden, and dropped when its downloads have ended (or, without one, a minute later).
     fn park_tab(&mut self, id: u32) {
+        if self.note.as_ref().is_some_and(|n| n.tab == Some(id)) {
+            self.answer_note(None);
+        }
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(i);
         let _ = tab.view.set_visible(false);
@@ -2195,6 +2276,25 @@ impl Browser {
     /// Opens a browser page (settings, history ...) in the current tab if it is blank, else a new tab.
     fn open_internal(&mut self, page: &str) {
         let url = internal(page);
+        // Settings is open once, as in Chrome: its tab comes to the front, at the section that was asked for
+        let settings = |u: &str| {
+            let at = u.split('#').next();
+            at == Some(internal("settings").as_str()) || at == Some(internal("extensions").as_str())
+        };
+        if settings(&url) {
+            if let Some(id) = self.tabs.iter().find(|t| settings(&t.url)).map(|t| t.id) {
+                self.select(id);
+                // plain "Settings" leaves the tab where the person was in it
+                if page != "settings" {
+                    if let Some(t) = self.active_tab_mut() {
+                        t.url = url.clone();
+                        let _ = t.view.load_url(&url);
+                    }
+                    self.push_chrome();
+                }
+                return;
+            }
+        }
         let blank = self.active_tab().map(|t| t.url == internal("newtab")).unwrap_or(false);
         if blank {
             if let Some(t) = self.active_tab_mut() {
@@ -2411,15 +2511,12 @@ impl Browser {
                 self.state.save();
                 self.push_all_pages();
             }
-            UserEvent::NotificationAnswer(question, allow) => {
-                if let Some((site, allow)) = permissions::answer(question, allow) {
-                    sites::set_choice(&mut self.state.settings, &site, sites::NOTIFICATIONS, if allow { 1 } else { 2 });
-                    self.state.save();
-                    // the views read the Site settings from a copy, which saving refreshes
-                    self.push_all_pages();
-                }
-            }
+            UserEvent::NotificationAsk(question, tab, site) => self.show_note(question, tab, site),
             UserEvent::Loading(id, on) => {
+                // the page that asked about notifications is being left
+                if on && self.note.as_ref().is_some_and(|n| n.tab == Some(id)) {
+                    self.answer_note(None);
+                }
                 self.set_loading(id, on);
                 if !on {
                     self.fill_source(id);
@@ -2446,6 +2543,9 @@ impl Browser {
                 }
             }
             UserEvent::Url(id, url) => {
+                if self.note.as_ref().is_some_and(|n| n.tab == Some(id) && n.page != sites::site_of(&url)) {
+                    self.answer_note(None);
+                }
                 let mut record = None;
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                     if t.url != url {
@@ -3065,6 +3165,7 @@ impl Browser {
     fn on_menu(&mut self, v: &Value) {
         match v["cmd"].as_str().unwrap_or("") {
             "closeMenu" => self.dismiss_menu(),
+            "noteAnswer" => self.answer_note(v["allow"].as_bool()),
             "selDo" => self.sel_do(v["what"].as_str().unwrap_or("")),
             "qr" => {
                 let Some((address, picture)) = self.qr.take() else { return };
@@ -4921,6 +5022,7 @@ impl Browser {
             }
             CloudMsg::DefaultBrowser { page: _, status, msg } => {
                 self.default_checking = false;
+                let became = status == defaultbrowser::Status::Yes && self.default_status == Some(defaultbrowser::Status::No);
                 self.default_status = Some(status);
                 if msg.is_some() {
                     self.default_msg = msg;
@@ -4928,6 +5030,11 @@ impl Browser {
                     self.default_msg = None;
                 }
                 self.push_all_pages();
+                // its section leaves Settings at this moment, so say why
+                if became {
+                    let page = self.active;
+                    self.toast(page, "RM Browser is now your default browser");
+                }
             }
             CloudMsg::DownloadDir { page, result } => match result {
                 Ok(Some(dir)) => {

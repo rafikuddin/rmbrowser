@@ -267,6 +267,11 @@ Show all downloads|সব ডাউনলোড দেখান|सभी डा
 Save password?|পাসওয়ার্ড সেভ করবেন?|पासवर्ड सेव करें?|حفظ كلمة المرور؟|¿Guardar contraseña?|Enregistrer le mot de passe ?|Salvar senha?|Сохранить пароль?|要保存密码吗？
 Update password?|পাসওয়ার্ড আপডেট করবেন?|पासवर्ड अपडेट करें?|تحديث كلمة المرور؟|¿Actualizar contraseña?|Mettre à jour le mot de passe ?|Atualizar senha?|Обновить пароль?|要更新密码吗？
 Not now|এখন না|अभी नहीं|ليس الآن|Ahora no|Pas maintenant|Agora não|Не сейчас|以后再说
+wants to|অনুমতি চায়|अनुमति चाहता है|يريد|quiere|souhaite|quer|запрашивает разрешение|请求权限
+Show notifications|নোটিফিকেশন দেখাতে|सूचनाएँ दिखाना|إظهار الإشعارات|Mostrar notificaciones|Afficher des notifications|Mostrar notificações|Показывать уведомления|显示通知
+Allow|অনুমতি দিন|अनुमति दें|سماح|Permitir|Autoriser|Permitir|Разрешить|允许
+Block|ব্লক করুন|ब्लॉक करें|حظر|Bloquear|Bloquer|Bloquear|Блокировать|拦截
+RM Browser is now your default browser|RM Browser এখন আপনার ডিফল্ট ব্রাউজার|RM Browser अब आपका डिफ़ॉल्ट ब्राउज़र है|أصبح RM Browser متصفحك الافتراضي|RM Browser es ahora tu navegador predeterminado|RM Browser est maintenant votre navigateur par défaut|O RM Browser agora é o seu navegador padrão|RM Browser теперь ваш браузер по умолчанию|RM Browser 现在是您的默认浏览器
 Never for this site|এই সাইটের জন্য কখনো নয়|इस साइट के लिए कभी नहीं|أبدًا لهذا الموقع|Nunca en este sitio|Jamais pour ce site|Nunca para este site|Никогда для этого сайта|永不保存此网站
 Passwords and addresses|পাসওয়ার্ড ও ঠিকানা|पासवर्ड और पते|كلمات المرور والعناوين|Contraseñas y direcciones|Mots de passe et adresses|Senhas e endereços|Пароли и адреса|密码和地址
 HTTPS only, trackers, browsing history|শুধু HTTPS, ট্র্যাকার, ব্রাউজিং ইতিহাস|सिर्फ़ HTTPS, ट्रैकर, ब्राउज़िंग इतिहास|HTTPS فقط وأدوات التتبع وسجل التصفح|Solo HTTPS, rastreadores, historial|HTTPS uniquement, traqueurs, historique|Somente HTTPS, rastreadores, histórico|Только HTTPS, трекеры, история|仅 HTTPS、跟踪器、浏览记录
