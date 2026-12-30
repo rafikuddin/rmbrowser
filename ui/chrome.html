@@ -78,6 +78,13 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .addr:focus-within{border-color:var(--accent);background:var(--surface)}
 .addr input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:14px;user-select:text}
 .addr .ib{width:30px;height:30px}
+/* what stands before a web page's address: its site menu */
+#lock[hidden]{display:none}
+.addr #siteBtn{margin-left:-8px;color:var(--muted)}
+#siteBtn .warn{display:none}
+#siteBtn.bad{color:#c0392b}
+#siteBtn.bad .warn{display:block}
+#siteBtn.bad .tune{display:none}
 .bm{display:flex;gap:4px;height:32px;padding:2px 8px;overflow:hidden;background:var(--surface);border-bottom:1px solid var(--line)}
 .bm button{display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:14px;white-space:nowrap}
 .bm button:hover{background:var(--hover)}
@@ -149,6 +156,7 @@ body.fl:not(.mx) .rz{display:block}
       <button class="ib" data-c="home" id="home" aria-label="Home" title="Home" hidden><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 01-1 1h-4v-6H9v6H5a1 1 0 01-1-1z"/></svg></button>
       <form class="addr" id="form" autocomplete="off">
         <svg viewBox="0 0 24 24" id="lock"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <button type="button" class="ib" data-c="siteInfo" id="siteBtn" aria-label="Site information" title="Site information" aria-haspopup="dialog" hidden><svg class="tune" viewBox="0 0 24 24"><circle cx="8" cy="7" r="2.500"/><path d="M13 7h7M4 17h7"/><circle cx="16" cy="17" r="2.500"/></svg><svg class="warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17h.01"/></svg></button>
         <input id="addr" aria-label="Address or search" spellcheck="false" placeholder="Search or enter address">
         <button type="button" class="ib" data-c="translate" id="trBtn" aria-label="Translate this page" title="Translate this page" hidden><svg viewBox="0 0 24 24"><path d="M3.5 6h9M8 4v2M5 6c.6 3 2.7 5.4 5.8 6.8M11.5 6c-.6 3-2.7 5.4-5.8 6.8M12.5 20l4-10 4 10M13.8 17h5.4"/></svg></button>
         <button type="button" class="ib" data-c="star" id="star" aria-label="Bookmark this page"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg></button>
@@ -230,6 +238,11 @@ window.__state = s => {
   $('#sync').hidden = !s.syncBtn;
   $('#addr').placeholder = 'Search ' + (s.engine || 'the web') + ' or type a URL';
   if (document.activeElement !== $('#addr')) $('#addr').value = act.url === 'about:newtab' ? '' : act.url;
+  // a web page has its site menu where the other pages have the magnifying glass
+  const web = !s.internal && /^https?:/i.test(act.url);
+  $('#siteBtn').hidden = !web;
+  $('#lock').toggleAttribute('hidden', web);
+  $('#siteBtn').classList.toggle('bad', web && (!!s.badCert || /^http:/i.test(act.url)));
   $('#star').classList.toggle('on', s.starred);
   $('#star').hidden = s.internal;
   const tr = s.internal ? '' : (act.tr || '');
@@ -361,7 +374,9 @@ document.addEventListener('pointerdown', e => {
   post(inField ? { cmd: 'dismiss', keep: 'omni' } : { cmd: 'dismiss' });
 }, true);
 document.addEventListener('click', e => {
-  const c = e.target.closest('[data-c]'); if (c) return post({ cmd: c.dataset.c });
+  const c = e.target.closest('[data-c]');
+  // the site menu opens under its button, so it is told where that is
+  if (c) return post(c.id === 'siteBtn' ? { cmd: c.dataset.c, x: c.getBoundingClientRect().left } : { cmd: c.dataset.c });
   const x = e.target.closest('[data-close]'); if (x) return post({ cmd: 'close', id: +x.dataset.close });
   const t = e.target.closest('[data-sel]'); if (t) return post({ cmd: 'select', id: +t.dataset.sel });
   const g = e.target.closest('[data-go]'); if (g) post({ cmd: 'go', text: g.dataset.go });

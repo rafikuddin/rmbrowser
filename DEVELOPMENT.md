@@ -1110,3 +1110,11 @@ stays through clicks elsewhere, and is dropped without an answer when the page i
 Tabs of the browser's own pages show a gear, a puzzle piece or RM's logo (`tabIcon` in `ui/chrome.html`). "Default
 browser" is listed in a computer's Settings only while RM Browser is not the default.
 
+## Site menu
+
+A web page has a button before its address (`#siteBtn` in `ui/chrome.html`; a warning sign for http). It opens
+`ui/bubble.html` (kind `site`): how the page is connected, cookies and site data, and Site settings for the site.
+"Delete site data" removes the cookies the page can read, then its storage, databases and caches from inside the
+page, and loads it again. On Windows a host whose certificate was refused is remembered for the run
+(`permissions::bad_certificate`), so that the menu does not call it secure. Computers only; the Android app has no
+such menu yet.

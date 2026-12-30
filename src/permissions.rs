@@ -44,6 +44,52 @@ pub fn before_build<'a>(builder: WebViewBuilder<'a>, _rules: SharedRules, _page:
     builder
 }
 
+/// Windows: hosts whose certificate was refused in this run. WebView2 lets the person go on anyway, and the site
+/// menu must not call such a page secure.
+static BAD_CERTIFICATES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The host part of an address, without a name or a port.
+fn host_in(address: &str) -> Option<&str> {
+    let rest = address.split_once("://")?.1.split(['/', '?', '#']).next()?;
+    let host = rest.rsplit('@').next()?;
+    let host = match host.rfind(':') {
+        Some(at) if host[at + 1..].bytes().all(|b| b.is_ascii_digit()) => &host[..at],
+        _ => host,
+    };
+    (!host.is_empty()).then_some(host)
+}
+
+/// True when this address is on a host whose certificate was refused.
+pub fn bad_certificate(address: &str) -> bool {
+    let bad = BAD_CERTIFICATES.lock().unwrap_or_else(|e| e.into_inner());
+    host_in(address).is_some_and(|host| bad.iter().any(|b| b.eq_ignore_ascii_case(host)))
+}
+
+#[cfg(target_os = "windows")]
+fn note_certificates(core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2) {
+    use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::*, ServerCertificateErrorDetectedEventHandler};
+    use windows_core::{Interface, PWSTR};
+
+    let Ok(core) = core.cast::<ICoreWebView2_14>() else { return };
+    let handler = ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut text = PWSTR::null();
+        unsafe { args.RequestUri(&mut text)? };
+        let address = take_pwstr(text);
+        if let Some(host) = host_in(&address) {
+            let mut bad = BAD_CERTIFICATES.lock().unwrap_or_else(|e| e.into_inner());
+            if bad.len() < 500 && !bad.iter().any(|b| b == host) {
+                bad.push(host.to_string());
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let _ = core.add_ServerCertificateErrorDetected(&handler, &mut token);
+    }
+}
+
 /// A question about notifications that is on the screen, waiting for its answer. RM Browser asks it itself, in a
 /// bubble under the address bar (browser.rs, "show_note").
 #[cfg(target_os = "windows")]
@@ -145,6 +191,7 @@ pub fn after_build(
 
     let core = view.webview();
     notifications_from_settings(&core, rules.clone());
+    note_certificates(&core);
     let handler = PermissionRequestedEventHandler::create(Box::new(move |sender, args| {
         let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
         unsafe {

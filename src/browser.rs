@@ -118,11 +118,30 @@ const BUBBLE_DOWNLOADS: usize = 6;
 /// A web view that never says the page has finished must not leave Stop and the spinner there for good.
 const LOADING_LIMIT: Duration = Duration::from_secs(60);
 
+/// The host of a web page as the site menu names it (no "www."), or None for the browser's own pages and the rest.
+fn web_host(address: &str) -> Option<String> {
+    let u = url::Url::parse(address).ok()?;
+    if !matches!(u.scheme(), "http" | "https") || is_internal(address) {
+        return None;
+    }
+    u.host_str().map(|h| h.strip_prefix("www.").unwrap_or(h).to_string())
+}
+
+/// What a page keeps apart from cookies. It can only be removed from inside the page.
+const CLEAR_SITE_JS: &str = "(async()=>{try{localStorage.clear();sessionStorage.clear();\
+if(indexedDB.databases)for(const d of await indexedDB.databases())indexedDB.deleteDatabase(d.name);\
+if(window.caches)for(const k of await caches.keys())await caches.delete(k);\
+if(navigator.serviceWorker)for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister()\
+}catch(e){}location.reload()})()";
+
 fn is_loading(since: Option<Instant>) -> bool {
     since.map(|t| t.elapsed() < LOADING_LIMIT).unwrap_or(false)
 }
 const MENU_W: f64 = 300.0;
 const NOTE_W: f64 = 330.0;
+const SITE_W: f64 = 320.0;
+/// The site menu until it says how tall it is.
+const SITE_H: f64 = 204.0;
 const NOTE_H: f64 = 162.0;
 const MENU_H: f64 = 690.0;
 /// The Ask Claude panel: its width, and the height of its row of buttons.
@@ -163,6 +182,8 @@ enum MenuKind {
     Downloads,
     /// The add-ons with their switches, under the puzzle button.
     Addons,
+    /// The menu of the site in front, under the button before its address.
+    Site,
     /// What can be done with selected text, where it was right-clicked.
     Context,
 }
@@ -610,6 +631,10 @@ pub struct Browser {
     /// Only exists while the menu (or the tab search list) is open (see open_popup).
     menu: Option<WebView>,
     note: Option<NoteAsk>,
+    /// The site menu: where its button is, how tall it is, and the tab and site it was opened for.
+    site_x: f64,
+    site_h: f64,
+    site_for: (u32, String),
     menu_kind: MenuKind,
     /// Downloads started since the browser was opened: the toolbar's button shows once there is one.
     dl_seq: u32,
@@ -781,6 +806,9 @@ impl Browser {
             fill_box: (0.0, 0.0, 300.0, 120.0),
             default_status: None,
             note: None,
+            site_x: 0.0,
+            site_h: SITE_H,
+            site_for: (0, String::new()),
             default_msg: None,
             default_checking: false,
         };
@@ -1333,6 +1361,11 @@ impl Browser {
                 rect(w - mw - 8.0, top, mw, mh)
             }
             MenuKind::Tabs => rect(8.0, TAB_H, TABS_W.min(w - 16.0), TABS_H.min(h - TAB_H - 8.0)),
+            MenuKind::Site => {
+                let top = if self.state.settings.vertical_tabs { BAR_H } else { TAB_H + BAR_H };
+                let mw = SITE_W.min(w - 16.0);
+                rect((self.site_x - 6.0).min(w - mw - 8.0).max(8.0), top - 4.0, mw, self.site_h.min(h - top - 8.0))
+            }
             MenuKind::Downloads | MenuKind::Addons => {
                 let top = if self.state.settings.vertical_tabs { BAR_H } else { TAB_H + BAR_H };
                 let mw = 340.0_f64.min(w - 16.0);
@@ -1444,7 +1477,7 @@ impl Browser {
             MenuKind::Tabs => {
                 (format!("{}#theme={}", internal("tabsearch"), theme), format!("window.__TABS={};", self.tabs_json()))
             }
-            MenuKind::Downloads | MenuKind::Addons => {
+            MenuKind::Downloads | MenuKind::Addons | MenuKind::Site => {
                 (format!("{}#theme={}", internal("bubble"), theme), format!("window.__B={};", self.bubble_json(kind)))
             }
             MenuKind::Qr => {
@@ -2368,6 +2401,7 @@ impl Browser {
         let v = json!({
             "tabs": tabs,
             "starred": starred,
+            "badCert": active.map(|t| permissions::bad_certificate(&t.url)).unwrap_or(false),
             "internal": active.map(|t| is_internal(&t.url)).unwrap_or(true),
             "sync": self.state.backup.provider.is_some(),
             "bookmarks": self.state.bookmarks,
@@ -3021,6 +3055,16 @@ impl Browser {
                 self.push_chrome();
             }
             "addons" => self.toggle_popup(MenuKind::Addons),
+            "siteInfo" => {
+                let Some((id, url)) = self.active_tab().map(|t| (t.id, t.url.clone())) else { return };
+                let Some(site) = web_host(&url) else { return };
+                if self.menu.is_none() {
+                    self.site_x = v["x"].as_f64().unwrap_or(0.0).max(0.0);
+                    self.site_h = SITE_H;
+                    self.site_for = (id, site);
+                }
+                self.toggle_popup(MenuKind::Site);
+            }
             "ask" => {
                 self.dismiss_menu();
                 self.toggle_ask();
@@ -3166,6 +3210,23 @@ impl Browser {
         match v["cmd"].as_str().unwrap_or("") {
             "closeMenu" => self.dismiss_menu(),
             "noteAnswer" => self.answer_note(v["allow"].as_bool()),
+            "siteSize" if self.menu_kind == MenuKind::Site => {
+                self.site_h = v["h"].as_f64().unwrap_or(SITE_H).clamp(120.0, 420.0);
+                if let Some(m) = &self.menu {
+                    let _ = m.set_bounds(self.menu_rect());
+                }
+            }
+            "siteClear" if self.menu_kind == MenuKind::Site => {
+                self.menu = None;
+                self.clear_site_data();
+            }
+            "siteSettings" if self.menu_kind == MenuKind::Site => {
+                self.menu = None;
+                // only https pages (and pages of this computer) have permissions of their own
+                let page = self.active_tab().and_then(|t| sites::site_of(&t.url));
+                let page = page.map_or_else(|| "settings#sites".to_string(), |s| format!("settings#sites/site/{s}"));
+                self.open_internal(&page);
+            }
             "selDo" => self.sel_do(v["what"].as_str().unwrap_or("")),
             "qr" => {
                 let Some((address, picture)) = self.qr.take() else { return };
@@ -3347,6 +3408,18 @@ impl Browser {
     }
 
     fn bubble_json(&self, kind: MenuKind) -> Value {
+        if kind == MenuKind::Site {
+            let Some(t) = self.active_tab() else { return Value::Null };
+            let state = if permissions::bad_certificate(&t.url) {
+                "bad"
+            } else if t.url.starts_with("https:") {
+                "secure"
+            } else {
+                "insecure"
+            };
+            let cookies = t.view.cookies_for_url(&t.url).map(|all| all.len()).unwrap_or(0);
+            return json!({ "kind": "site", "site": self.site_for.1, "state": state, "cookies": cookies });
+        }
         if kind == MenuKind::Addons {
             let s = &self.state.settings;
             let site = self.site_of_active();
@@ -3383,6 +3456,25 @@ impl Browser {
                 let _ = m.set_bounds(self.menu_rect());
                 let _ = m.evaluate_script(&format!("window.__set&&window.__set({})", self.bubble_json(self.menu_kind)));
             }
+        }
+    }
+
+    /// "Delete site data" of the site menu: the page's cookies and what it has stored, then the page loads again.
+    fn clear_site_data(&mut self) {
+        let (id, site) = self.site_for.clone();
+        let Some(t) = self.tabs.iter().find(|t| t.id == id) else { return };
+        // not another site that has taken the page's place since the menu was opened
+        if web_host(&t.url).as_deref() != Some(site.as_str()) {
+            return;
+        }
+        let root = url::Url::parse(&t.url).ok().and_then(|u| u.join("/").ok()).map(String::from);
+        for address in std::iter::once(t.url.clone()).chain(root) {
+            for cookie in t.view.cookies_for_url(&address).unwrap_or_default() {
+                let _ = t.view.delete_cookie(&cookie);
+            }
+        }
+        if let Some(origin) = passwords::site_origin(&t.url) {
+            let _ = t.view.evaluate_script(&only_at(&origin, CLEAR_SITE_JS));
         }
     }
 

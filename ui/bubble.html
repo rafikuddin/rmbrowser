@@ -46,6 +46,20 @@ h1{margin:0;padding:12px 16px 8px;font-size:15px;font-weight:600;flex:none}
 .x{position:absolute;top:12px;right:12px;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}
 .x:hover{background:var(--hover)}
 .x svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.sitem{height:auto}
+.sitem h1{display:flex;align-items:center;gap:6px;padding:14px 48px 10px 18px;overflow-wrap:anywhere}
+.sitem h1 .back{width:30px;height:30px;margin:-4px 0 -4px -10px;border-radius:50%;display:grid;place-items:center;flex:none}
+.sitem .list{padding:0 6px 8px}
+.line{display:flex;align-items:center;gap:14px;width:100%;min-height:44px;padding:6px 12px;border-radius:8px;text-align:left}
+.line:hover,.sitem h1 .back:hover{background:var(--hover)}
+.line span{flex:1;min-width:0}
+.sitem svg{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.say{margin:0;padding:0 12px 10px;color:var(--muted)}
+.say b{display:block;margin-bottom:4px;color:var(--fg);font-weight:600}
+.say.bad b{color:#c0392b}
+.sitem .acts{display:flex;justify-content:flex-end;gap:8px;padding:0 12px 6px}
+.sitem .act{height:34px;border-radius:17px;font-size:13px}
+.sitem .act:disabled{opacity:.45;cursor:default}
 </style>
 </head>
 <body>
@@ -102,7 +116,47 @@ function notify() {
   $('#foot').innerHTML = '<button data-note="1">Allow</button><button data-note="0">Block</button>';
 }
 
-const draw = () => { if (data.kind === 'notify') notify(); else if (data.kind === 'addons') addons(); else downloads(); };
+// The menu of the site in front: how it is connected, what it keeps here and its permissions.
+let view = 'main', sure = false;
+const ico = d => `<svg viewBox="0 0 24 24">${d}</svg>`;
+const ICON = {
+  lock: ico('<rect x="5" y="10.500" width="14" height="10" rx="2"/><path d="M8 10.500V8a4 4 0 018 0v2.500"/>'),
+  warn: ico('<path d="M12 4l9 16H3zM12 10v4M12 17h.01"/>'),
+  cookie: ico('<path d="M12 3a9 9 0 109 9 3.500 3.500 0 01-4.500-4.500A3.500 3.500 0 0112 3z"/><path d="M8.500 9.500h.01M9 15h.01M14 14h.01"/>'),
+  gear: ico('<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M18.400 5.600l-2.100 2.100M7.700 16.300l-2.100 2.100"/>'),
+  next: ico('<path d="M9 5l7 7-7 7"/>'),
+  out: ico('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>'),
+};
+const CONNECTION = {
+  secure: ['Connection is secure', 'This page was loaded over HTTPS, so what you send to it, such as passwords, is encrypted on the way. That does not say who runs the site.'],
+  insecure: ['Connection is not secure', 'This page uses HTTP. Don’t type passwords or card numbers here: others on the network could read them.'],
+  bad: ['Certificate problem', 'This site’s security certificate was not accepted. Don’t type anything private here.'],
+};
+const line = (to, icon, text, end) => `<button class="line" ${to}>${icon}<span>${text}</span>${end}</button>`;
+function sitePanel() {
+  $('#m').classList.add('sitem');
+  const [title, about] = CONNECTION[data.state] || CONNECTION.insecure;
+  const head = view === 'main' ? `<span translate="no">${esc(data.site)}</span>`
+    : `<button class="back" data-view="main" aria-label="Back">${ico('<path d="M15 5l-7 7 7 7"/>')}</button><span>${view === 'conn' ? 'Connection' : 'Cookies and site data'}</span>`;
+  $('#h').innerHTML = head + `<button class="x" data-act="close" aria-label="Close">${ico('<path d="M5 5l14 14M19 5L5 19"/>')}</button>`;
+  let body;
+  if (view === 'conn') {
+    body = `<p class="say${data.state === 'secure' ? '' : ' bad'}"><b>${title}</b><span>${about}</span></p>`;
+  } else if (view === 'cookies') {
+    body = `<p class="say"><span>Cookies this page can read: </span><span translate="no">${+data.cookies || 0}</span></p>` +
+      `<p class="say">${sure ? 'This signs you out of the site and removes what it saved on this computer.' : 'Sites use cookies and saved data to keep you signed in and to remember your choices.'}</p>` +
+      `<div class="acts">${sure ? '<button class="act" data-view="cookies">Cancel</button><button class="act warn" data-act="clear">Delete and sign out</button>' : '<button class="act" data-act="ask">Delete site data</button>'}</div>`;
+  } else {
+    body = line('data-view="conn"', data.state === 'secure' ? ICON.lock : ICON.warn, title, ICON.next) +
+      line('data-view="cookies"', ICON.cookie, 'Cookies and site data', ICON.next) +
+      line('data-act="settings"', ICON.gear, 'Site settings', ICON.out);
+  }
+  $('#list').innerHTML = body;
+  $('#foot').hidden = true;
+  post({ cmd: 'siteSize', h: $('#m').offsetHeight });
+}
+
+const draw = () => { if (data.kind === 'site') sitePanel(); else if (data.kind === 'notify') notify(); else if (data.kind === 'addons') addons(); else downloads(); };
 // Rust calls this while the panel is open (a download ended, a switch was changed).
 window.__set = d => { data = d; asked = -1; draw(); };
 
@@ -114,6 +168,13 @@ document.addEventListener('click', e => {
     // not a click that was already on its way when the question came up
     if (v === '1' && performance.now() - shownAt < 500) return;
     return post({ cmd: 'noteAnswer', allow: v === '' ? null : v === '1' });
+  }
+  if (data.kind === 'site') {
+    const to = e.target.closest('[data-view]'), act = e.target.closest('[data-act]');
+    if (to) { view = to.dataset.view; sure = false; draw(); return; }
+    if (!act) return;
+    if (act.dataset.act === 'ask') { sure = true; draw(); return; }
+    return post({ cmd: { close: 'closeMenu', clear: 'siteClear', settings: 'siteSettings' }[act.dataset.act] });
   }
   const open = e.target.closest('[data-open]');
   if (open) {
