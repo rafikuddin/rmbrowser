@@ -326,6 +326,8 @@ pub struct State {
     pub updates: UpdateCfg,
     /// Tabs to open again on the next start (set just before a restart to finish an update).
     pub restore_tabs: Vec<String>,
+    /// The pinned tabs, opened again at every start.
+    pub pinned_tabs: Vec<String>,
 }
 
 fn path() -> PathBuf {

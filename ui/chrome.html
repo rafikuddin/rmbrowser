@@ -14,7 +14,17 @@ button{border:0;background:transparent;cursor:pointer}
 svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 #root{display:flex;flex-direction:column;height:100%}
 .tabs{display:flex;align-items:flex-end;gap:2px;height:40px;padding:6px 8px 0;overflow:hidden;flex:none}
-.tab{display:flex;align-items:center;gap:8px;flex:0 1 200px;min-width:90px;max-width:220px;height:34px;padding:0 4px 0 12px;border-radius:10px 10px 0 0;color:var(--muted);cursor:default}
+/* Like Chrome: the tabs share the strip and get narrower as more are opened, so all of them stay in sight */
+.tab{display:flex;align-items:center;gap:8px;flex:0 1 220px;min-width:0;max-width:220px;height:34px;padding:0 4px 0 12px;border-radius:10px 10px 0 0;color:var(--muted);cursor:default;overflow:hidden}
+.tab.on{min-width:60px}
+/* narrow tabs (see fit()): the icon alone; the tab in front keeps its close button */
+.tab.s{gap:2px;padding:0;justify-content:center}
+.tab.s .tt,.tab.s .x{display:none}
+.tab.s.on .x{display:grid}
+.tab.pin{flex:none;width:40px;min-width:40px;padding:0;justify-content:center}
+.tab.pin .tt,.tab.pin .x{display:none}
+.tab img{pointer-events:none}
+.tab.moving{opacity:.75;box-shadow:0 0 0 1px var(--accent) inset}
 .tab:hover{background:var(--hover)}
 .tab.on{background:var(--surface);color:var(--fg)}
 .f.fi,.tab.pv .f.fi{background:none;border-radius:3px;object-fit:contain}
@@ -96,6 +106,8 @@ body.vt #root{display:grid;grid-template-columns:var(--sidew) minmax(0,1fr);grid
 body.vt .tabs{flex-direction:column;align-items:stretch;gap:2px;height:100%;padding:8px;overflow-x:hidden;overflow-y:auto}
 body.vt .tab{flex:none;max-width:none;min-width:0;height:36px;padding:0 4px 0 10px;border-radius:8px}
 body.vt .tab .x{opacity:0}
+body.vt .tab.pin{width:auto;justify-content:flex-start;padding:0 4px 0 10px}
+body.vt .tab.pin .tt{display:block}
 body.vt .tab:hover .x,body.vt .tab.on .x{opacity:1}
 body.vt .ib.plus,body.vt .ib.ts{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;height:36px;margin:0;padding:0 10px;border-radius:8px;color:var(--muted)}
 body.vt .lbl{display:inline}
@@ -208,6 +220,8 @@ const caps = mx =>
   `<button class="cap cl" data-c="winClose" aria-label="Close" title="Close">${CAP.cl}</button></div>`;
 
 window.__state = s => {
+  // a tab is being dragged: the strip is painted when it has been put down
+  if (drag && drag.on) { drag.later = s; return; }
   const act = s.tabs.find(t => t.active) || { url: '', private: false };
   document.body.classList.toggle('pv', !!act.private);
   document.body.classList.toggle('vt', !!s.vertical);
@@ -222,7 +236,7 @@ window.__state = s => {
   paint($('#tabs'), s.uiLang,
     (s.tabSearch ? `<button class="ib ts" data-c="tabSearch" aria-label="Search tabs" title="Search tabs"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><span class="lbl">Search tabs</span></button>` : '') +
     s.tabs.map(t =>
-      `<div class="tab${t.active ? ' on' : ''}${t.private ? ' pv' : ''}" role="tab" aria-selected="${t.active}" data-sel="${t.id}">` +
+      `<div class="tab${t.active ? ' on' : ''}${t.private ? ' pv' : ''}${t.pinned ? ' pin' : ''}" role="tab" aria-selected="${t.active}" data-sel="${t.id}">` +
       tabIcon(t) +
       `<span class="tt"${t.title ? ' translate="no"' : ''}>${esc(t.private ? 'Private: ' + name(t) : name(t))}</span>` +
       `<button class="x" data-close="${t.id}" aria-label="Close tab">${X}</button></div>`).join('') +
@@ -230,6 +244,7 @@ window.__state = s => {
     (s.frameless && !s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : ''));
   paint($('#capsV'), s.uiLang, s.frameless && s.vertical ? '<div class="drag"></div>' + caps(!!s.maximized) : '');
   window.__tabs = s.tabs;
+  fit();
 
   setLoading(!!act.loading);
   setDownloads(s.dl || {});
@@ -289,6 +304,63 @@ function paint(box, lang, html) {
   while (at) { const gone = at; at = at.nextElementSibling; gone.remove(); }
 }
 
+// Which tabs have no room for their name any more. Measured with the whole tab shown, then marked.
+function fit() {
+  const tabs = [...document.querySelectorAll('#tabs .tab')];
+  for (const t of tabs) t.classList.remove('s');
+  if (document.body.classList.contains('vt')) return;
+  const narrow = tabs.filter(t => !t.classList.contains('pin') && t.offsetWidth < 84);
+  for (const t of narrow) t.classList.add('s');
+}
+window.addEventListener('resize', fit);
+
+// ---- moving a tab by dragging it
+let drag = null;   // the tab under a held button; on: it has moved far enough to count as a drag
+document.addEventListener('pointerdown', e => {
+  const tab = e.target.closest && e.target.closest('#tabs .tab');
+  drag = e.button === 0 && tab && !e.target.closest('.x') ? { el: tab, id: +tab.dataset.sel, x: e.clientX, y: e.clientY, on: false } : null;
+});
+document.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (!(e.buttons & 1)) return drop();
+  const vt = document.body.classList.contains('vt');
+  if (!drag.on) {
+    if (Math.abs(vt ? e.clientY - drag.y : e.clientX - drag.x) < 6) return;
+    drag.on = true;
+    drag.el.classList.add('moving');
+    hideCard();
+  }
+  // pinned tabs stay among the pinned ones, the others among the others
+  const pin = drag.el.classList.contains('pin');
+  const others = [...document.querySelectorAll('#tabs .tab')].filter(t => t !== drag.el && t.classList.contains('pin') === pin);
+  if (!others.length) return;
+  const before = others.find(t => { const r = t.getBoundingClientRect(); return vt ? e.clientY < r.top + r.height / 2 : e.clientX < r.left + r.width / 2; });
+  const to = before || others[others.length - 1].nextElementSibling;
+  if (to !== drag.el && to !== drag.el.nextElementSibling) $('#tabs').insertBefore(drag.el, to);
+});
+function drop() {
+  const d = drag;
+  drag = null;
+  if (!d || !d.on) return;
+  d.el.classList.remove('moving');
+  const to = [...document.querySelectorAll('#tabs .tab')].indexOf(d.el);
+  post({ cmd: 'moveTab', id: d.id, to });
+  post({ cmd: 'select', id: d.id });
+  if (d.later) window.__state(d.later);
+}
+document.addEventListener('pointerup', drop);
+document.addEventListener('pointercancel', drop);
+document.addEventListener('dragstart', e => e.preventDefault());
+
+// ---- the menu of a tab (right click), a view of its own (context.html)
+document.addEventListener('contextmenu', e => {
+  if (!e.target.closest('#tabs')) return;
+  e.preventDefault();
+  const tab = e.target.closest('.tab');
+  hideCard();
+  if (tab) post({ cmd: 'tabMenu', id: +tab.dataset.sel, x: e.clientX, y: e.clientY });
+});
+
 // ---- reload / stop, downloads and the add-ons count
 let loadTimer;
 function setLoading(on) {
@@ -341,7 +413,7 @@ function hideCard() {
 }
 function leftTabs() { overTab = ''; press = null; hideCard(); }
 document.addEventListener('mouseover', e => {
-  if (!hover) return;
+  if (!hover || (drag && drag.on)) return;
   const tab = e.target.closest('.tab');
   if (!tab || e.target.closest('.x')) { leftTabs(); return; }
   const id = tab.dataset.sel;

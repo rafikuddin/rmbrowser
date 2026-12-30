@@ -113,6 +113,8 @@ pub enum UserEvent {
     Suggest(u64, String, Vec<String>),
     /// Ctrl+Tab (false) or Ctrl+Shift+Tab (true) pressed in the page of this tab.
     TabKey(u32, bool),
+    /// Ctrl+T, Ctrl+W and the like pressed in the page of this tab (the message, with its secret).
+    TabCommand(u32, String),
     /// How many ads and trackers the add-ons have blocked on the page of this tab.
     Blocked(u32, u32),
     Cloud(browser::CloudMsg),

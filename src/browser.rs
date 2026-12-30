@@ -110,6 +110,36 @@ const PAGE_CLOSE: &str = r#"{"cmd":"pageClose"}"#;
 /// the tab properly (only a tab that a page opened).
 const PAGE_JS: &str = r#"window.close=function(){try{window.ipc.postMessage('{"cmd":"pageClose"}')}catch(e){}};window.addEventListener('pointerdown',function(){try{window.ipc.postMessage('{"cmd":"dismissMenu"}')}catch(e){}},true);window.addEventListener('keydown',function(e){if(e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key==='Tab'){e.preventDefault();try{window.ipc.postMessage(e.shiftKey?'{"cmd":"prevTab"}':'{"cmd":"nextTab"}')}catch(x){}}},true);"#;
 
+/// Ctrl+T, Ctrl+W, Ctrl+Shift+T and Ctrl+1 to 9 (Command on a Mac), heard before the page can. The script keeps the
+/// web view's own way of sending a message, as it was before any script of the page ran, so the page cannot read the
+/// secret that goes with it, and only real key presses count.
+const TAB_KEYS_JS: &str = r#"(function(){var w=window.chrome&&window.chrome.webview,h=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.ipc;var post=w?w.postMessage.bind(w):h?h.postMessage.bind(h):null;if(!post)return;var mac=RM_MAC;window.addEventListener('keydown',function(e){if(!e.isTrusted||e.altKey||!(mac?e.metaKey&&!e.ctrlKey:e.ctrlKey&&!e.metaKey))return;var k=String(e.key).toLowerCase(),c=String(e.code),a='';if(!/^[a-z]$/.test(k)&&/^Key[A-Z]$/.test(c))k=c.charAt(3).toLowerCase();var d=/^(Digit|Numpad)([1-9])$/.exec(c);if(d&&!e.shiftKey)a=d[2];else if(k==='t')a=e.shiftKey?'reopen':'new';else if(k==='w'&&!e.shiftKey)a='close';if(!a)return;e.preventDefault();if(!e.repeat)post('{"cmd":"tabKey","kt":"RM_KEY","do":"'+a+'"}')},true)})();"#;
+const TAB_KEY_PREFIX: &str = r#"{"cmd":"tabKey","#;
+
+/// Its own secret, not the one of the browser's pages: knowing it would allow these tab keys and nothing else.
+fn key_token() -> &'static str {
+    static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TOKEN.get_or_init(|| format!("{:032x}", rand::random::<u128>()))
+}
+
+fn tab_keys_js() -> &'static str {
+    static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    JS.get_or_init(|| {
+        TAB_KEYS_JS.replace("RM_MAC", if cfg!(target_os = "macos") { "true" } else { "false" }).replace("RM_KEY", key_token())
+    })
+}
+
+/// Closed tabs that can be opened again, at most.
+const CLOSED_KEPT: usize = 25;
+struct ClosedTab {
+    url: String,
+    at: usize,
+    pinned: bool,
+}
+/// The menu of a tab (context.html).
+const TABMENU_W: f64 = 250.0;
+const TABMENU_H: f64 = 290.0;
+
 const TAB_H: f64 = 40.0;
 const BAR_H: f64 = 48.0;
 const BM_H: f64 = 32.0;
@@ -166,6 +196,7 @@ const EDGE: f64 = 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MenuKind {
+    TabMenu,
     Main,
     /// "Scan QR code": the address of the page as a picture.
     Qr,
@@ -571,6 +602,9 @@ struct NoteAsk {
 }
 
 struct Tab {
+    pinned: bool,
+    /// The last web address this tab was at: what is kept of a pinned tab (a page that fails to load shows as blank).
+    web: String,
     id: u32,
     view: WebView,
     url: String,
@@ -616,6 +650,9 @@ pub struct Browser {
     picked: Option<String>,
     /// The right-click menu that is open (or opening) is the one for the page, not for selected text.
     page_menu: bool,
+    /// The tab whose menu is open.
+    tab_menu: u32,
+    closed: Vec<ClosedTab>,
     /// The tab and address whose source was asked for.
     source_asked: Option<(u32, String)>,
     /// The sources being shown: by the tab they are shown in, the address and the text.
@@ -732,6 +769,7 @@ impl Browser {
                 .with_url(internal("chrome"))
                 .with_custom_protocol("app".into(), |_, req| serve(&req))
                 .with_initialization_script(KEY_JS)
+                .with_initialization_script(tab_keys_js())
                 .with_ipc_handler(move |req: Request<String>| {
                     if is_internal(&req.uri().to_string()) {
                         let _ = p.send_event(UserEvent::Ipc { from: Source::Chrome, msg: req.into_body() });
@@ -760,6 +798,8 @@ impl Browser {
             sel_asked: None,
             picked: None,
             page_menu: false,
+            tab_menu: 0,
+            closed: Vec::new(),
             source_asked: None,
             sources: Default::default(),
             qr: None,
@@ -815,12 +855,22 @@ impl Browser {
         b.sync_dl_prefs();
         // After a restart that finished an update, the tabs come back.
         let saved = std::mem::take(&mut b.state.restore_tabs);
+        let pins = b.state.pinned_tabs.clone();
         if saved.is_empty() {
+            for u in pins.iter().take(30) {
+                let id = b.new_tab_with(u.clone(), false);
+                b.mark_pinned(id);
+            }
             // A first launch opens the "Restore your data?" page instead of the new tab page.
             b.new_tab_with(internal(if first_run { "welcome" } else { "newtab" }), false);
         } else {
-            for u in saved.into_iter().take(30) {
-                b.new_tab_with(u, false);
+            for (i, u) in saved.into_iter().take(30).enumerate() {
+                // the pinned tabs are the first ones of the row
+                let pinned = pins.get(i) == Some(&u);
+                let id = b.new_tab_with(u, false);
+                if pinned {
+                    b.mark_pinned(id);
+                }
             }
             b.state.save();
             if let Some(id) = b.tabs.first().map(|t| t.id) {
@@ -1027,6 +1077,7 @@ impl Browser {
                 .with_url(url)
                 .with_custom_protocol("app".into(), |_, req| serve(&req))
                 .with_initialization_script(KEY_JS)
+                .with_initialization_script(tab_keys_js())
                 .with_ipc_handler(move |req: Request<String>| {
                     if is_internal(&req.uri().to_string()) {
                         let _ = p.send_event(UserEvent::Ipc { from: Source::Chrome, msg: req.into_body() });
@@ -1391,6 +1442,13 @@ impl Browser {
                 let mw = 360.0_f64.min(w - 16.0);
                 rect(w - mw - 8.0, top, mw, 276.0_f64.min(h - top - 8.0))
             }
+            MenuKind::TabMenu => {
+                let (x, y) = self.sel_at;
+                let (mw, mh) = (TABMENU_W.min(w - 8.0), TABMENU_H.min(h - 8.0));
+                let left = x.min(w - mw - 4.0).max(4.0);
+                let top = if y + mh > h - 4.0 { (h - mh - 4.0).max(4.0) } else { y };
+                rect(left, top, mw, mh)
+            }
             MenuKind::Context => {
                 let (x, y) = self.sel_at;
                 let tall = if self.page_menu { CTX_PAGE_H } else { CTX_H };
@@ -1433,7 +1491,8 @@ impl Browser {
                         "private": t.private, "active": t.id == self.active,
                         "icon": icon,
                         "tr": t.tr.button(),
-                        "loading": is_loading(t.loading)
+                        "loading": is_loading(t.loading),
+                        "pinned": t.pinned
                     })
                 })
                 .collect(),
@@ -1490,6 +1549,19 @@ impl Browser {
                 };
                 let data = json!({ "url": address, "img": img });
                 (format!("{}#theme={}", internal("qr"), theme), format!("window.__QR={data};"))
+            }
+            MenuKind::TabMenu => {
+                let id = self.tab_menu;
+                let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+                let data = json!({
+                    "tab": true,
+                    "pinned": self.tabs[i].pinned,
+                    "others": self.tabs.iter().any(|t| t.id != id && !t.pinned),
+                    "right": self.tabs[i + 1..].iter().any(|t| !t.pinned),
+                    "reopen": !self.closed.is_empty(),
+                    "mac": cfg!(target_os = "macos")
+                });
+                (format!("{}#theme={}", internal("context"), theme), format!("window.__SEL={data};"))
             }
             MenuKind::Context if self.page_menu => {
                 let web = self.active_tab().is_some_and(|t| t.url.starts_with("http"));
@@ -1633,8 +1705,10 @@ impl Browser {
         let zoom = self.state.settings.page_zoom as f64 / 100.0;
         let view = self.build_view(id, url.clone(), private, rect(x, y, cw, ch), zoom);
         let baked = self.addons_gen;
+        let web = url.clone();
         // next to the tab the person is on, not at the far end
         let at = self.tabs.iter().position(|t| t.id == self.active).map_or(self.tabs.len(), |i| i + 1);
+        let at = at.max(self.pinned_count());
         self.tabs.insert(at, Tab {
             id,
             view,
@@ -1654,6 +1728,8 @@ impl Browser {
             thumb_site: String::new(),
             shown: false,
             downloads: 0,
+            pinned: false,
+            web,
         });
         self.select(id);
         id
@@ -1667,6 +1743,7 @@ impl Browser {
         let zoom = self.state.settings.page_zoom as f64 / 100.0;
         let view = self.build_view(id, url.clone(), false, rect(x, y, cw, ch), zoom);
         let baked = self.addons_gen;
+        let web = url.clone();
         self.tabs.push(Tab {
             id,
             view,
@@ -1686,6 +1763,8 @@ impl Browser {
             thumb_site: String::new(),
             shown: false,
             downloads: 0,
+            pinned: false,
+            web,
         });
         // layout() hides every tab that is not the active one.
         self.layout();
@@ -1781,6 +1860,10 @@ impl Browser {
                             PREV_TAB => {
                                 let _ = p_ipc.send_event(UserEvent::TabKey(id, true));
                             }
+                            // Ctrl+T and the like: the secret in it is checked by tab_key.
+                            body if body.starts_with(TAB_KEY_PREFIX) && body.len() < 96 => {
+                                let _ = p_ipc.send_event(UserEvent::TabCommand(id, body.to_string()));
+                            }
                             PAGE_CLOSE => {
                                 let _ = p_ipc.send_event(UserEvent::PageClose(id));
                             }
@@ -1826,6 +1909,7 @@ impl Browser {
                     }
                 })
                 .with_initialization_script(PAGE_JS)
+                .with_initialization_script(tab_keys_js())
                 .with_initialization_script(addons.as_str())
                 .with_initialization_script(lang.as_str())
                 .with_initialization_script(PAGETR_JS)
@@ -2027,6 +2111,144 @@ impl Browser {
     }
 
     fn close_tab(&mut self, id: u32) {
+        let mut pinned = false;
+        if let Some((at, t)) = self.tabs.iter().enumerate().find(|(_, t)| t.id == id) {
+            pinned = t.pinned;
+            // private tabs are never remembered
+            if !t.private && !t.url.is_empty() && t.url != "about:blank" && t.url != internal("newtab") {
+                self.closed.push(ClosedTab { url: t.url.clone(), at, pinned });
+                if self.closed.len() > CLOSED_KEPT {
+                    self.closed.remove(0);
+                }
+            }
+        }
+        self.drop_tab(id);
+        if pinned {
+            self.save_pins();
+        }
+    }
+
+    fn pinned_count(&self) -> usize {
+        self.tabs.iter().filter(|t| t.pinned).count()
+    }
+
+    fn mark_pinned(&mut self, id: u32) {
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            t.pinned = true;
+        }
+        self.push_chrome();
+    }
+
+    /// The pinned tabs are kept for the next start.
+    fn save_pins(&mut self) {
+        let pins: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|t| t.pinned && !t.private && t.web.starts_with("http") && !is_internal(&t.web))
+            .map(|t| t.web.clone())
+            .collect();
+        if pins != self.state.pinned_tabs {
+            self.state.pinned_tabs = pins;
+            self.state.save();
+        }
+    }
+
+    /// Puts a tab at place `to` of the row. Pinned tabs stay at the front.
+    fn move_tab(&mut self, id: u32, to: usize) {
+        let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let tab = self.tabs.remove(i);
+        let pins = self.pinned_count();
+        let to = if tab.pinned { to.min(pins) } else { to.clamp(pins, self.tabs.len()) };
+        self.tabs.insert(to, tab);
+        self.push_chrome();
+        self.save_pins();
+    }
+
+    /// Puts tab `id` right after tab `after`.
+    fn move_after(&mut self, id: u32, after: u32) {
+        if let Some(i) = self.tabs.iter().filter(|t| t.id != id).position(|t| t.id == after) {
+            self.move_tab(id, i + 1);
+        }
+    }
+
+    /// Pinning puts the tab after the other pinned ones; unpinning, right after the last pinned one.
+    fn set_pinned(&mut self, id: u32, on: bool) {
+        let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let mut tab = self.tabs.remove(i);
+        tab.pinned = on;
+        let at = self.pinned_count();
+        self.tabs.insert(at, tab);
+        self.push_chrome();
+        self.save_pins();
+    }
+
+    fn reopen_tab(&mut self) {
+        let Some(c) = self.closed.pop() else { return };
+        let id = self.new_tab_with(c.url, false);
+        if c.pinned {
+            self.mark_pinned(id);
+        }
+        self.move_tab(id, c.at);
+    }
+
+    /// Ctrl+T, Ctrl+W, Ctrl+Shift+T and Ctrl+1 to 9, from the toolbar or a page (see TAB_KEYS_JS).
+    fn tab_key(&mut self, v: &Value) {
+        if v["kt"].as_str() != Some(key_token()) {
+            return;
+        }
+        match v["do"].as_str().unwrap_or("") {
+            "new" => {
+                self.new_tab_with(internal("newtab"), false);
+            }
+            "close" => self.close_tab(self.active),
+            "reopen" => self.reopen_tab(),
+            n => {
+                let Ok(n @ 1..=9) = n.parse::<usize>() else { return };
+                // 9 is the last tab, however many there are
+                let tab = if n == 9 { self.tabs.last() } else { self.tabs.get(n - 1) };
+                if let Some(id) = tab.map(|t| t.id) {
+                    self.select(id);
+                }
+            }
+        }
+    }
+
+    /// A line of a tab's menu was chosen. (The message comes from the menu's own view, never from a page.)
+    fn tab_do(&mut self, what: &str) {
+        self.menu = None;
+        let id = self.tab_menu;
+        let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let (url, private, pinned) = (self.tabs[i].url.clone(), self.tabs[i].private, self.tabs[i].pinned);
+        match what {
+            "newRight" | "duplicate" => {
+                let (url, private) =
+                    if what == "duplicate" { (url, private) } else { (internal("newtab"), false) };
+                let new = self.new_tab_with(url, private);
+                self.move_after(new, id);
+            }
+            "reload" => {
+                let _ = self.tabs[i].view.evaluate_script("location.reload()");
+            }
+            "pin" | "unpin" => self.set_pinned(id, !pinned),
+            "close" => self.close_tab(id),
+            "others" | "right" => {
+                let from = if what == "right" { i + 1 } else { 0 };
+                let gone: Vec<u32> =
+                    self.tabs[from..].iter().filter(|t| t.id != id && !t.pinned).map(|t| t.id).collect();
+                if gone.contains(&self.active) {
+                    self.select(id);
+                }
+                for g in gone {
+                    self.close_tab(g);
+                }
+            }
+            "reopen" => self.reopen_tab(),
+            _ => {}
+        }
+    }
+
+    /// Takes a tab away (close_tab remembers it first).
+    fn drop_tab(&mut self, id: u32) {
         self.card = None;
         if self.note.as_ref().is_some_and(|n| n.tab == Some(id)) {
             self.answer_note(None);
@@ -2586,9 +2808,15 @@ impl Browser {
                         t.blocked = 0;
                     }
                     t.url = url.clone();
+                    if url.starts_with("http") && !is_internal(&url) {
+                        t.web = url.clone();
+                    }
                     if !t.private && url.starts_with("http") && !is_internal(&url) {
                         record = Some(url.clone());
                     }
+                }
+                if self.tabs.iter().any(|t| t.id == id && t.pinned) {
+                    self.save_pins();
                 }
                 // The list of suggestions belongs to one page: it goes when that tab loads another one.
                 if self.menu_kind == MenuKind::Fill
@@ -2742,6 +2970,13 @@ impl Browser {
             UserEvent::TabKey(id, back) => {
                 if id == self.active {
                     self.cycle_tab(back);
+                }
+            }
+            UserEvent::TabCommand(id, body) => {
+                if id == self.active {
+                    if let Ok(v) = serde_json::from_str::<Value>(&body) {
+                        self.tab_key(&v);
+                    }
                 }
             }
             UserEvent::Blocked(id, n) => {
@@ -3022,6 +3257,17 @@ impl Browser {
             }
             "close" => self.close_tab(id),
             "select" => self.select(id),
+            "moveTab" => self.move_tab(id, v["to"].as_u64().unwrap_or(0) as usize),
+            "tabKey" => self.tab_key(v),
+            "tabMenu" => {
+                if self.tabs.iter().any(|t| t.id == id) {
+                    let at = |k: &str| v[k].as_f64().unwrap_or(0.0).max(0.0);
+                    self.tab_menu = id;
+                    self.sel_at = (at("x"), at("y"));
+                    self.menu = None;
+                    self.open_popup(MenuKind::TabMenu);
+                }
+            }
             "go" => {
                 let text = v["text"].as_str().unwrap_or("").to_string();
                 // After the arrow keys the box holds a line of the list: that line says whether it is a search or a site.
@@ -3228,6 +3474,7 @@ impl Browser {
                 self.open_internal(&page);
             }
             "selDo" => self.sel_do(v["what"].as_str().unwrap_or("")),
+            "tabDo" => self.tab_do(v["what"].as_str().unwrap_or("")),
             "qr" => {
                 let Some((address, picture)) = self.qr.take() else { return };
                 self.menu = None;
@@ -4411,6 +4658,13 @@ impl Browser {
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
         let flag = v["value"].as_bool().unwrap_or(false);
         let cmd = v["cmd"].as_str().unwrap_or("");
+        // Ctrl+T and the like have a secret of their own.
+        if cmd == "tabKey" {
+            if id == self.active {
+                self.tab_key(v);
+            }
+            return;
+        }
         // Ctrl+Tab and a click in the page (KEY_JS, PAGE_JS) carry nothing and need no secret; all else does.
         if !matches!(cmd, "nextTab" | "prevTab" | "dismissMenu") && v["pt"].as_str() != Some(page_token()) {
             return;

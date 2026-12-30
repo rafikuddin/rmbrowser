@@ -49,6 +49,13 @@ Stop loading|লোড করা থামান|लोड करना रो�
 Menu|মেনু|मेन्यू|القائمة|Menú|Menu|Menu|Меню|菜单
 Tabs|ট্যাব|टैब|علامات التبويب|Pestañas|Onglets|Guias|Вкладки|标签页
 Close|বন্ধ করুন|बंद करें|إغلاق|Cerrar|Fermer|Fechar|Закрыть|关闭
+New tab to the right|ডানে নতুন ট্যাব|दाईं ओर नया टैब|علامة تبويب جديدة على اليمين|Nueva pestaña a la derecha|Nouvel onglet à droite|Nova guia à direita|Новая вкладка справа|在右侧新建标签页
+Duplicate|ডুপ্লিকেট করুন|डुप्लीकेट करें|تكرار|Duplicar|Dupliquer|Duplicar|Дублировать|复制标签页
+Pin|পিন করুন|पिन करें|تثبيت|Fijar|Épingler|Fixar|Закрепить|固定
+Unpin|আনপিন করুন|अनपिन करें|إلغاء التثبيت|Dejar de fijar|Détacher|Desafixar|Открепить|取消固定
+Close other tabs|অন্য ট্যাবগুলো বন্ধ করুন|बाकी टैब बंद करें|إغلاق علامات التبويب الأخرى|Cerrar las demás pestañas|Fermer les autres onglets|Fechar as outras guias|Закрыть другие вкладки|关闭其他标签页
+Close tabs to the right|ডানের ট্যাবগুলো বন্ধ করুন|दाईं ओर के टैब बंद करें|إغلاق علامات التبويب على اليمين|Cerrar las pestañas a la derecha|Fermer les onglets à droite|Fechar as guias à direita|Закрыть вкладки справа|关闭右侧标签页
+Reopen closed tab|বন্ধ করা ট্যাব আবার খুলুন|बंद टैब फिर से खोलें|إعادة فتح علامة التبويب المغلقة|Volver a abrir la pestaña cerrada|Rouvrir l’onglet fermé|Reabrir guia fechada|Открыть закрытую вкладку|重新打开关闭的标签页
 Close tab|ট্যাব বন্ধ করুন|टैब बंद करें|إغلاق علامة التبويب|Cerrar pestaña|Fermer l’onglet|Fechar guia|Закрыть вкладку|关闭标签页
 Close all tabs|সব ট্যাব বন্ধ করুন|सभी टैब बंद करें|إغلاق كل علامات التبويب|Cerrar todas las pestañas|Fermer tous les onglets|Fechar todas as guias|Закрыть все вкладки|关闭所有标签页
 Clear|মুছুন|साफ़ करें|مسح|Borrar|Effacer|Limpar|Очистить|清除

@@ -1118,3 +1118,15 @@ A web page has a button before its address (`#siteBtn` in `ui/chrome.html`; a wa
 page, and loads it again. On Windows a host whose certificate was refused is remembered for the run
 (`permissions::bad_certificate`), so that the menu does not call it secure. Computers only; the Android app has no
 such menu yet.
+
+## Tabs, like Chrome
+
+- The tabs share the strip and get narrower as more are opened (`fit()` in `ui/chrome.html`); narrow ones show the icon
+  alone, the tab in front keeps its close button.
+- Right click on a tab: a menu of its own (`ui/context.html`, `tab_do` in `src/browser.rs`).
+- Tabs are moved by dragging. Pinned tabs stay at the front and are opened again at the next start (`pinned_tabs`).
+- Ctrl+T, Ctrl+W, Ctrl+Shift+T and Ctrl+1 to 9 (Command on a Mac): `TAB_KEYS_JS`. It keeps the web view's own message
+  function from before the page's scripts, carries a secret of its own, and takes real key presses only.
+- Not there: muting a tab, dragging a tab out into a new window, and the back/forward history of a duplicated or
+  reopened tab.
+

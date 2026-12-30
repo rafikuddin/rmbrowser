@@ -8,10 +8,12 @@
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#292a2d;--fg:#e8eaed;--muted:#9aa0a6;--line:#3c4043;--hover:#3c4043}}
 :root[data-theme="dark"]{--surface:#292a2d;--fg:#e8eaed;--muted:#9aa0a6;--line:#3c4043;--hover:#3c4043}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;height:100%;background:var(--surface);color:var(--fg);font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:auto}
 body{border:1px solid var(--line);padding:5px}
 button{display:flex;align-items:center;gap:4px;width:100%;height:32px;font:inherit;color:inherit;background:none;border:0;border-radius:6px;padding:0 12px;cursor:default;white-space:nowrap}
 button:hover,button:focus-visible{background:var(--hover);outline:0}
+button:disabled{color:var(--muted);opacity:.6;background:none}
 .q{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .k{margin-left:auto;padding-left:16px;color:var(--muted)}
 hr{border:0;border-top:1px solid var(--line);margin:5px 6px}
@@ -46,12 +48,32 @@ hr{border:0;border-top:1px solid var(--line);margin:5px 6px}
 <button data-w="ads"><span>Ad blocker</span><span class="k">›</span></button>
 <button data-w="inspect"><span>Inspect</span></button>
 </div>
+<div id="tabm" hidden>
+<button data-t="newRight"><span>New tab to the right</span></button>
+<button data-t="reload"><span>Reload</span></button>
+<button data-t="duplicate"><span>Duplicate</span></button>
+<button data-t="pin" id="pin"><span>Pin</span></button>
+<button data-t="unpin" id="unpin"><span>Unpin</span></button>
+<hr>
+<button data-t="close"><span>Close</span><span class="k" id="tw">Ctrl+W</span></button>
+<button data-t="others" id="others"><span>Close other tabs</span></button>
+<button data-t="right" id="right"><span>Close tabs to the right</span></button>
+<hr>
+<button data-t="reopen" id="reopen"><span>Reopen closed tab</span><span class="k" id="tr2">Ctrl+Shift+T</span></button>
+</div>
 <script>
 const post = m => window.ipc.postMessage(JSON.stringify(m));
 const o = window.__SEL || {};
 // the menu for the page, or the one for selected text
-document.getElementById('sel').hidden = !!o.page;
+document.getElementById('sel').hidden = !!(o.page || o.tab);
 document.getElementById('pg').hidden = !o.page;
+// the menu of a tab
+if (o.tab) {
+  document.getElementById('tabm').hidden = false;
+  document.getElementById(o.pinned ? 'pin' : 'unpin').hidden = true;
+  for (const k of ['others', 'right', 'reopen']) document.getElementById(k).disabled = !o[k];
+  if (o.mac) { document.getElementById('tw').textContent = '\u2318W'; document.getElementById('tr2').textContent = '\u21E7\u2318T'; }
+}
 if (!o.web) document.getElementById('qr').hidden = true;
 if (o.mac) { document.getElementById('pr').textContent = '\u2318R'; document.getElementById('pp').textContent = '\u2318P'; document.getElementById('pu').textContent = '\u2318U'; }
 for (const q of document.querySelectorAll('.q')) q.textContent = '\u201C' + (o.q || '') + '\u201D';
@@ -60,15 +82,15 @@ if (o.lang) document.getElementById('lang').textContent = o.lang; else document.
 if (o.mac) { document.getElementById('kc').textContent = '\u2318C'; document.getElementById('kp').textContent = '\u2318P'; }
 document.addEventListener('click', e => {
   const b = e.target.closest('button');
-  if (b) post({ cmd: 'selDo', what: b.dataset.w });
+  if (b) post(b.dataset.t ? { cmd: 'tabDo', what: b.dataset.t } : { cmd: 'selDo', what: b.dataset.w });
 });
 document.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') return post({ cmd: 'closeMenu' });
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') return post({ cmd: 'selDo', what: 'copy' });
+  if (!o.tab && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') return post({ cmd: 'selDo', what: 'copy' });
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
   e.preventDefault();
-  const all = [...document.querySelectorAll('div:not([hidden]) > button:not([hidden])')];
+  const all = [...document.querySelectorAll('div:not([hidden]) > button:not([hidden]):not(:disabled)')];
   const i = all.indexOf(document.activeElement);
   const n = e.key === 'ArrowDown' ? i + 1 : (i < 0 ? all.length - 1 : i - 1);
   all[(n + all.length) % all.length].focus();
