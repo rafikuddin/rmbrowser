@@ -164,6 +164,23 @@ if(window.caches)for(const k of await caches.keys())await caches.delete(k);\
 if(navigator.serviceWorker)for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister()\
 }catch(e){}location.reload()})()";
 
+/// Puts a short key in place of each tab's logo and gives back the logos that are sent for the first time.
+fn new_icons(tabs: &mut Value, sent: &mut std::collections::HashSet<String>) -> serde_json::Map<String, Value> {
+    use std::hash::{Hash, Hasher};
+    let mut new = serde_json::Map::new();
+    for t in tabs.as_array_mut().into_iter().flatten() {
+        let Some(icon) = t["icon"].as_str().filter(|i| !i.is_empty()) else { continue };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        icon.hash(&mut h);
+        let key = format!("#{:x}", h.finish());
+        if sent.insert(key.clone()) {
+            new.insert(key.clone(), json!(icon));
+        }
+        t["icon"] = json!(key);
+    }
+    new
+}
+
 fn is_loading(since: Option<Instant>) -> bool {
     since.map(|t| t.elapsed() < LOADING_LIMIT).unwrap_or(false)
 }
@@ -653,6 +670,8 @@ pub struct Browser {
     /// The tab whose menu is open.
     tab_menu: u32,
     closed: Vec<ClosedTab>,
+    /// Logos the toolbar already has (by their key), so that each is sent once and not with every change.
+    sent_icons: std::cell::RefCell<std::collections::HashSet<String>>,
     /// The tab and address whose source was asked for.
     source_asked: Option<(u32, String)>,
     /// The sources being shown: by the tab they are shown in, the address and the text.
@@ -800,6 +819,7 @@ impl Browser {
             page_menu: false,
             tab_menu: 0,
             closed: Vec::new(),
+            sent_icons: Default::default(),
             source_asked: None,
             sources: Default::default(),
             qr: None,
@@ -971,6 +991,13 @@ impl Browser {
         for t in &self.tabs {
             let _ = t.view.set_bounds(rect(x, y, cw, ch));
             let _ = t.view.set_visible(t.id == self.active);
+            // The tabs behind are asked to use less memory. Their scripts and connections go on (notifications too).
+            #[cfg(windows)]
+            {
+                use wry::{MemoryUsageLevel, WebViewExtWindows};
+                let level = if t.id == self.active { MemoryUsageLevel::Normal } else { MemoryUsageLevel::Low };
+                let _ = t.view.set_memory_usage_level(level);
+            }
         }
         if let Some(a) = &self.ask {
             let aw = self.ask_width();
@@ -2529,6 +2556,21 @@ impl Browser {
     }
 
     /// Opens a browser page (settings, history ...) in the current tab if it is blank, else a new tab.
+    fn settings_at(&mut self, id: u32, hash: &str) {
+        let plain = hash.is_empty() || (hash.starts_with('#') && hash.len() < 300 && hash.chars().all(|c| c.is_ascii_graphic()));
+        let base = internal("settings");
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
+        // a tab that has left Settings since keeps the address it has now
+        if !plain || t.url.split('#').next() != Some(base.as_str()) {
+            return;
+        }
+        let url = format!("{base}{hash}");
+        if t.url != url {
+            t.url = url;
+            self.push_chrome();
+        }
+    }
+
     fn open_internal(&mut self, page: &str) {
         let url = internal(page);
         // Settings is open once, as in Chrome: its tab comes to the front, at the section that was asked for
@@ -2617,11 +2659,13 @@ impl Browser {
             self.layout();
         }
         let st = &self.state.settings;
-        let tabs = self.tabs_json();
+        let mut tabs = self.tabs_json();
+        let icons = new_icons(&mut tabs, &mut self.sent_icons.borrow_mut());
         let active = self.active_tab();
         let starred = active.map(|t| self.state.bookmarks.iter().any(|b| b.url == t.url)).unwrap_or(false);
         let v = json!({
             "tabs": tabs,
+            "icons": icons,
             "starred": starred,
             "badCert": active.map(|t| permissions::bad_certificate(&t.url)).unwrap_or(false),
             "internal": active.map(|t| is_internal(&t.url)).unwrap_or(true),
@@ -3259,6 +3303,10 @@ impl Browser {
             "select" => self.select(id),
             "moveTab" => self.move_tab(id, v["to"].as_u64().unwrap_or(0) as usize),
             "tabKey" => self.tab_key(v),
+            "icons" => {
+                self.sent_icons.borrow_mut().clear();
+                self.push_chrome();
+            }
             "tabMenu" => {
                 if self.tabs.iter().any(|t| t.id == id) {
                     let at = |k: &str| v[k].as_f64().unwrap_or(0.0).max(0.0);
@@ -4673,6 +4721,8 @@ impl Browser {
             // a press anywhere on the page closes the menu or the list of suggestions, on the browser's own pages too
             "dismissMenu" => self.dismiss_menu(),
             "getState" => self.push_state(id),
+            // the section of Settings the tab is at now, for the address bar
+            "at" => self.settings_at(id, v["hash"].as_str().unwrap_or("")),
             "checkUpdate" => self.start_check(true),
             "downloadUpdate" => {
                 if let Some(f) = self.found.clone() {

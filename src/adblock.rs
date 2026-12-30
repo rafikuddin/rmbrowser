@@ -173,6 +173,17 @@ fn current() -> &'static RwLock<Switches> {
     NOW.get_or_init(RwLock::default)
 }
 
+/// Is there anything to stop on a page at this address? When there is not (the blockers are off, or paused on this
+/// site), netblock.rs does not look at its requests at all.
+#[allow(dead_code)] // netblock.rs on Windows
+pub fn wanted(page: &str) -> bool {
+    current().read().map_or(true, |s| filters(&s, page))
+}
+
+fn filters(s: &Switches, page: &str) -> bool {
+    (s.ads || s.trackers) && web(page).map_or(true, |(host, _)| host != "app.localhost" && !paused(&s.off, &host))
+}
+
 /// The app says how the switches are set.
 pub fn set(switches: Switches) {
     if let Ok(mut now) = current().write() {
@@ -195,6 +206,18 @@ pub fn blocked(address: &str, page: &str, navigation: bool, by_itself: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requests_are_only_looked_at_where_something_can_be_stopped() {
+        let mut s = Switches { ads: true, off: vec!["erp.example.com".into()], ..Switches::default() };
+        assert!(filters(&s, "https://news.example.org/story"));
+        assert!(filters(&s, "about:blank"));
+        assert!(!filters(&s, "https://erp.example.com/web"));
+        assert!(!filters(&s, "https://a.erp.example.com/web"));
+        assert!(!filters(&s, "http://app.localhost/settings"));
+        s.ads = false;
+        assert!(!filters(&s, "https://news.example.org/story"));
+    }
 
     const PAGE: &str = "https://www.example-news.com.bd/story";
 

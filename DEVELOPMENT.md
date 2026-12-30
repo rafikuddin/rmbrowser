@@ -622,6 +622,11 @@ notifications made while the page is open; push and service-worker notifications
 - `State::save` hands the file to a writer thread on computers (saves close together are written once; `State::flush`
   before exit). It writes beside the file and renames, so a crash leaves the old one whole.
 - The advert-label search in `ui/addons.js` reads only newly added nodes.
+- Windows: `layout()` sets WebView2's memory usage target to Low for the tabs behind and Normal for the one in front.
+  Their scripts keep running (unlike `TrySuspend`).
+- Windows: the request filter of `src/netblock.rs` is removed while the ad and tracker blockers have nothing to do
+  (both off, or paused on the page's site), so those requests no longer wait for an answer from the browser.
+- A tab's logo is sent to the toolbar once, under a key (`new_icons` in `src/browser.rs`, `logos()` in `ui/chrome.html`).
 
 ## Sign-in windows
 
@@ -1130,3 +1135,5 @@ such menu yet.
 - Not there: muting a tab, dragging a tab out into a new window, and the back/forward history of a duplicated or
   reopened tab.
 
+Moving between Settings sections loads no page, so on computers the page reports its `#section` (cmd `at`) and
+`settings_at` in `src/browser.rs` puts it in the address bar.

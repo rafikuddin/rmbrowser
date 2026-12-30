@@ -1646,6 +1646,8 @@ function render() {
   }
   render.once = true;
   lastStep = W.step;
+  // Moving inside Settings loads nothing, so the address bar is told which section this is now.
+  if (route === 'settings' && !isAndroid() && location.hash !== F.at) { F.at = location.hash; post({ cmd: 'at', hash: F.at }); }
 }
 
 // ---------------------------------------------------------------- actions

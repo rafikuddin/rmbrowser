@@ -219,7 +219,21 @@ const caps = mx =>
   `<button class="cap" data-c="winMax" aria-label="${mx ? 'Restore' : 'Maximize'}" title="${mx ? 'Restore' : 'Maximize'}">${mx ? CAP.rest : CAP.max}</button>` +
   `<button class="cap cl" data-c="winClose" aria-label="Close" title="Close">${CAP.cl}</button></div>`;
 
+// A tab's logo arrives once, under a key; after that only the key does.
+function logos(s) {
+  const kept = window.__icons || (window.__icons = {});
+  Object.assign(kept, s.icons || {});
+  let missing = false;
+  for (const t of s.tabs) {
+    if (!t.icon || t.icon[0] !== '#') continue;
+    missing = missing || !kept[t.icon];
+    t.icon = kept[t.icon] || '';
+  }
+  if (missing) post({ cmd: 'icons' });
+}
+
 window.__state = s => {
+  logos(s);
   // a tab is being dragged: the strip is painted when it has been put down
   if (drag && drag.on) { drag.later = s; return; }
   const act = s.tabs.find(t => t.active) || { url: '', private: false };
