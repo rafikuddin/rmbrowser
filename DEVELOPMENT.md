@@ -1159,9 +1159,14 @@ Moving between Settings sections loads no page, so on computers the page reports
   of the page's content streams (keeping everything else where it is), deletes what nothing points to any more, and the
   new text is written in a standard font that looks alike. Text that cannot be measured, or is invisible (scans with
   OCR), is covered instead.
+- **Text styles** (`text.mjs` breaks lines and places them, for the screen and for the saved file alike): a drag with
+  the Text tool makes a box in which words wrap; alignment without one uses the page between its margins. Arial,
+  Times and Courier are written as real text with the standard fonts; another font of the computer as a picture.
+- **Eraser**: a click removes what was added (a changed line goes back to the original). A drag on the page paints in
+  the paper colour sampled there. Like "Cover", it hides and does not remove.
 - What is added to a page is kept in the page's own units, so it turns with the page. pdf.js runs with `useWasm: false`:
   the script versions of the JBIG2 and JPEG 2000 decoders need no request and no `wasm-unsafe-eval`.
-- Letters Helvetica does not have (Bangla, Hindi, Arabic, Chinese…) are saved as a picture of the text: it looks right
+- Letters the standard fonts do not have (Bangla, Hindi, Arabic, Chinese…) are saved as a picture of the text: it looks right
   but cannot be selected or searched in the saved file.
 - "Cover" paints a white box. The words under it stay in the file: it is not redaction.
 - Not there: re-flowing paragraphs or keeping the file's own fonts when text is edited, filling form fields, password-locked files, standard-font and CJK character

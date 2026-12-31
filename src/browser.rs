@@ -621,6 +621,7 @@ fn serve_pdf(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/pdf/editor.mjs" => file(JS, include_str!("../ui/pdf/editor.mjs")),
         "/pdf/lines.mjs" => file(JS, include_str!("../ui/pdf/lines.mjs")),
         "/pdf/strip.mjs" => file(JS, include_str!("../ui/pdf/strip.mjs")),
+        "/pdf/text.mjs" => file(JS, include_str!("../ui/pdf/text.mjs")),
         "/pdf/pdf.min.mjs" => file(JS, include_str!("../ui/pdf/pdf.min.mjs")),
         "/pdf/pdf.worker.min.mjs" => file(JS, include_str!("../ui/pdf/pdf.worker.min.mjs")),
         "/pdf/pdf-lib.min.js" => file(JS, include_str!("../ui/pdf/pdf-lib.min.js")),
@@ -5678,7 +5679,7 @@ mod tests {
             serve_pdf(&wry::http::Request::builder().uri(uri).body(Vec::new()).unwrap())
         };
         for path in
-            ["/pdf", "/pdf/editor.mjs", "/pdf/lines.mjs", "/pdf/strip.mjs", "/pdf/pdf.worker.min.mjs", "/pdf/i18n.js"]
+            ["/pdf", "/pdf/editor.mjs", "/pdf/lines.mjs", "/pdf/strip.mjs", "/pdf/text.mjs", "/pdf/pdf.worker.min.mjs", "/pdf/i18n.js"]
         {
             let answer = get(path);
             assert_eq!(answer.status(), 200, "{path}");

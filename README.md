@@ -54,7 +54,7 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 - 🗂️ **Tabs** — private tabs, bookmarks and history; tab groups on Android
 - 📥 **Downloads** — search and sort by file type, open a file; on computers also rename or delete it; pause and resume on Windows; a Download button on videos, including open HLS streams
 - 🔎 **Address bar** — suggestions from your own sites and your search engine (Google, Bing, DuckDuckGo, Ecosia)
-- 📄 **PDF editor** (computers) — edit the text of a line, add text, highlights, drawings, a signature or pictures, cover things, rotate, delete, reorder and merge pages. Open a PDF with RM Browser from your file manager ("Open with"), save it back to the same file or save a copy. Works offline; the file is not uploaded
+- 📄 **PDF editor** (computers) — edit the text of a line, add text with a choice of font, size, color, bold, italic, underline and alignment (left, center, right, justified), highlights, drawings, a signature or pictures, erase or cover things, rotate, delete, reorder and merge pages. Open a PDF with RM Browser from your file manager ("Open with"), save it back to the same file or save a copy. Works offline; the file is not uploaded
 - 🛡️ **Built-in blockers** — ads, trackers, pop-ups and cookie banners, plus dark pages. Android blocks the most; no blocker catches every ad
 - 📊 **Claude usage tracker** — on claude.ai, shows the chat's length, cache time, how much of the session limit is used and when it resets. Estimates; claude.ai can change
 - 🔑 **Passwords and autofill** — kept encrypted on your device

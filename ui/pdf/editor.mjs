@@ -5,6 +5,7 @@
 import * as pdfjs from '/pdf/pdf.min.mjs';
 import { lines } from '/pdf/lines.mjs';
 import { stripText, sweep } from '/pdf/strip.mjs';
+import { arrange } from '/pdf/text.mjs';
 
 pdfjs.GlobalWorkerOptions.workerSrc = '/pdf/pdf.worker.min.mjs';
 
@@ -32,8 +33,9 @@ let nextId = 1;
 let name = 'document';
 
 const color = { select: '#111111', text: '#111111', hl: '#ffd400', pen: '#1a47c8' };
-const size = { text: 14, pen: 2 };
-const SIZES = { text: [8, 10, 12, 14, 18, 24, 32, 48, 72], pen: [1, 2, 4, 8, 14] };
+const size = { text: 14, pen: 2, erase: 16 };
+const SIZES = { text: [8, 10, 12, 14, 18, 24, 32, 48, 72], pen: [1, 2, 4, 8, 14], erase: [6, 10, 16, 24, 40] };
+const style = { family: 'sans', bold: false, italic: false, underline: false, align: 'left' }; // of the next new text
 const FAMILIES = { sans: FONT, serif: '"Times New Roman", Times, serif', mono: '"Courier New", Courier, monospace' };
 
 // ---------------------------------------------------------------- small helpers
@@ -126,16 +128,39 @@ const above = (at, d) => {
   return [at.x - s * d, at.y + c * d];
 };
 
-// how much narrower or wider the look-alike font has to be to take the room the old one took
+// The three fonts every PDF reader has are written as real text; any other font of this computer as a picture of it.
 let ruler;
-function squeeze(it) {
+const widthIn = (font, text) => {
   ruler = ruler || document.createElement('canvas').getContext('2d');
-  ruler.font = fontOf(it, 100);
-  const wide = ruler.measureText(it.from.text).width * it.from.size / 100;
+  ruler.font = font;
+  return ruler.measureText(text).width;
+};
+const measurer = it => text => widthIn(fontOf(it, 100), text) * it.size / 100;
+
+const fontOf = (it, px) => `${it.italic ? 'italic ' : ''}${it.bold ? 'bold ' : ''}${px}px ${FAMILIES[it.family] || (it.family ? `"${it.family}", ${FONT}` : FONT)}`;
+
+// how much narrower or wider the look-alike font has to be to take the room the old one took; another font chosen
+// for the line keeps its own widths
+function narrow(it) {
+  if (it.family !== it.start.family) return 1;
+  const wide = widthIn(fontOf(it.start, 100), it.from.text) * it.from.size / 100;
   return wide ? Math.min(1.25, Math.max(0.75, it.from.width / wide)) : 1;
 }
 
-const fontOf = (it, px) => `${it.italic ? 'italic ' : ''}${it.bold ? 'bold ' : ''}${px}px ${FAMILIES[it.family] || FONT}`;
+// a text box as it is shown; a changed line stays one line, in the room of the old one
+function arranged(it, measure = measurer(it)) {
+  if (it.type !== 'edit') return arrange(it.text, it.align, it.bw || 0, measure, { wraps: !!it.bw });
+  const k = narrow(it);
+  return arrange(it.text, it.align, it.from.width, t => measure(t) * k, { stretchLast: true });
+}
+
+// a place `along` a text and `down` from where it starts, in the page's units
+const world = (it, along, down) => {
+  const [s, c] = sinCos(it.angle);
+  return [it.x + c * along + s * down, it.y + s * along - c * down];
+};
+
+const untouched = it => Object.entries(it.start).every(([key, value]) => it[key] === value);
 
 // the paper colour and the ink colour of a line, read from the drawn page
 function colours(view, line) {
@@ -145,10 +170,26 @@ function colours(view, line) {
     .map(q => view.vp.convertToViewportPoint(...q).map(v => Math.round(v * ratio)));
   const x = Math.max(0, Math.min(corners[0][0], corners[1][0])), y = Math.max(0, Math.min(corners[0][1], corners[1][1]));
   const w = Math.max(1, Math.abs(corners[1][0] - corners[0][0])), h = Math.max(1, Math.abs(corners[1][1] - corners[0][1]));
+  const [bg, paper, all] = commonest(view, x, y, w, h);
+  const far = v => Math.hypot(v[1] - paper[1], v[2] - paper[2], v[3] - paper[3]);
+  const most = Math.max(0, ...all.map(far));
+  const ink = all.filter(v => far(v) > 0.75 * most);
+  const mean = (list, i) => list.reduce((n, v) => n + v[i] * v[0], 0) / list.reduce((n, v) => n + v[0], 0);
+  return {
+    bg,
+    color: most > 40 ? hex([1, 2, 3].map(i => mean(ink, i))) : paper[1] + paper[2] + paper[3] > 380 ? '#000000' : '#ffffff',
+  };
+}
+
+const hex = rgb => '#' + rgb.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+
+// the shades of a part of the drawn page: the commonest as a colour, and every one with how often it occurs
+function commonest(view, x, y, w, h) {
   let data = [];
-  try { data = view.canvas.getContext('2d').getImageData(x, y, w, h).data; } catch (e) { console.warn(e); }
+  try { data = view.canvas.getContext('2d').getImageData(Math.max(0, x), Math.max(0, y), w, h).data; } catch (e) { console.warn(e); }
   const shades = new Map();
   for (let i = 0; i < data.length; i += 4) {
+    if (!data[i + 3]) continue; // beyond the edge of the page
     const k = (data[i] >> 3) << 10 | (data[i + 1] >> 3) << 5 | data[i + 2] >> 3;
     const v = shades.get(k) || [0, 0, 0, 0];
     v[0]++; v[1] += data[i]; v[2] += data[i + 1]; v[3] += data[i + 2];
@@ -156,15 +197,7 @@ function colours(view, line) {
   }
   const all = [...shades.values()].map(v => [v[0], v[1] / v[0], v[2] / v[0], v[3] / v[0]]);
   const paper = all.sort((a, b) => b[0] - a[0])[0] || [1, 255, 255, 255];
-  const far = v => Math.hypot(v[1] - paper[1], v[2] - paper[2], v[3] - paper[3]);
-  const most = Math.max(0, ...all.map(far));
-  const ink = all.filter(v => far(v) > 0.75 * most);
-  const mean = (list, i) => list.reduce((n, v) => n + v[i] * v[0], 0) / list.reduce((n, v) => n + v[0], 0);
-  const hex = rgb => '#' + rgb.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
-  return {
-    bg: hex([paper[1], paper[2], paper[3]]),
-    color: most > 40 ? hex([1, 2, 3].map(i => mean(ink, i))) : paper[1] + paper[2] + paper[3] > 380 ? '#000000' : '#ffffff',
-  };
+  return [hex([paper[1], paper[2], paper[3]]), paper, all];
 }
 
 // a change to a line of the page's own text, begun as the line itself
@@ -176,13 +209,23 @@ function editOf(view, line) {
     : /arial|helvetica|calibri|verdana|sans/i.test(full) ? 'sans'
     : /times|roman|georgia|cambria|serif|book/i.test(full) || line.family === 'serif' ? 'serif' : 'sans';
   const { x, y, angle, size, width, text } = line;
-  return {
-    id: nextId++, type: 'edit', x, y, angle, size, text, family,
+  const begun = {
+    x, y, size, text, family,
     bold: !!font?.bold || /bold|black|heavy/i.test(full),
     italic: !!font?.italic || /italic|oblique/i.test(full),
-    ...colours(view, line),
-    from: { x, y, angle, size, width, text },
+    underline: false,
+    align: 'left',
   };
+  const { bg, color } = colours(view, line);
+  return { id: nextId++, type: 'edit', angle, ...begun, color, bg, start: { ...begun, color }, from: { x, y, angle, size, width, text } };
+}
+
+// the colour of the paper around a place, which the eraser paints with
+function paperAt(view, at, width) {
+  const ratio = view.canvas.width / view.vp.width;
+  const [x, y] = view.vp.convertToViewportPoint(...at).map(v => v * ratio);
+  const half = Math.round(Math.max(24, width * view.scale) * ratio);
+  return commonest(view, Math.round(x) - half, Math.round(y) - half, 2 * half, 2 * half)[0];
 }
 
 const isEdited = (p, line) => p.items.some(i => i.type === 'edit' && Math.abs(i.from.x - line.x) < 0.5 && Math.abs(i.from.y - line.y) < 0.5);
@@ -262,27 +305,33 @@ const placed = it => `translate(${it.x} ${it.y}) rotate(${it.angle}) scale(1 -1)
 const box = it => ({ x: Math.min(it.x1, it.x2), y: Math.min(it.y1, it.y2), width: Math.abs(it.x2 - it.x1), height: Math.abs(it.y2 - it.y1) });
 const penPath = pts => 'M' + pts.map(p => `${p[0]} ${p[1]}`).join(' L') + (pts.length === 1 ? ` L${pts[0][0]} ${pts[0][1]}` : '');
 
+// the words of a text or of a changed line, with their underlines
+function words(it, baseline) {
+  const a = arranged(it), k = it.type === 'edit' ? narrow(it) : 1;
+  const out = a.pieces.map(p => {
+    const text = el('text', { fill: it.color, transform: `translate(${p.x} ${baseline(p.line)}) scale(${k} 1)` });
+    text.setAttribute('style', `font:${fontOf(it, it.size)};white-space:pre`);
+    text.textContent = p.text;
+    return text;
+  });
+  if (it.underline) out.push(...a.under.map(u => el('rect', { x: u.x, y: baseline(u.line) + 0.1 * it.size, width: u.width, height: it.size / 16, fill: it.color })));
+  return out;
+}
+
 function itemNode(it, scale) {
   const g = el('g', { 'data-id': it.id });
+  const typing = editing && editing.id === it.id;
   if (it.type === 'edit') {
     const from = it.from;
     g.append(el('rect', { x: -0.5, y: -0.95 * from.size, width: from.width + 1, height: 1.25 * from.size, fill: it.bg, transform: placed(from) }));
-    if (it.text && !(editing && editing.id === it.id)) {
-      const text = el('text', { fill: it.color, transform: `${placed(it)} scale(${squeeze(it)} 1)` });
-      text.setAttribute('style', `font:${fontOf(it, it.size)};white-space:pre`);
-      text.textContent = it.text;
-      g.append(text);
+    if (it.text && !typing) {
+      const line = el('g', { transform: placed(it) });
+      line.append(...words(it, () => 0));
+      g.append(line);
     }
   } else if (it.type === 'text') {
     g.setAttribute('transform', placed(it));
-    const text = el('text', { 'font-size': it.size, 'font-family': FONT, fill: it.color });
-    text.setAttribute('style', 'white-space:pre');
-    it.text.split('\n').forEach((line, i) => {
-      const span = el('tspan', { x: 0, y: (0.8 + i * 1.2) * it.size });
-      span.textContent = line;
-      text.append(span);
-    });
-    g.append(text);
+    if (!typing) g.append(...words(it, n => (0.8 + n * 1.2) * it.size));
   } else if (it.type === 'image') {
     g.setAttribute('transform', placed(it));
     g.append(el('image', { href: images[it.img], width: it.w, height: it.h, preserveAspectRatio: 'none' }));
@@ -292,13 +341,14 @@ function itemNode(it, scale) {
     g.append(r);
   } else {
     const d = penPath(it.pts);
-    g.append(
-      el('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': Math.max(it.w, 10 / scale), 'stroke-linecap': 'round' }),
-      el('path', { d, fill: 'none', stroke: it.color, 'stroke-width': it.w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
-    );
+    if (it.type === 'pen') g.append(el('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': Math.max(it.w, 10 / scale), 'stroke-linecap': 'round' }));
+    g.append(el('path', { d, fill: 'none', stroke: it.color, 'stroke-width': it.w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
   }
   return g;
 }
+
+// changed lines first, so that everything added lies on top of them (the saved file has the same order)
+const inOrder = items => [...items].sort((a, b) => (b.type === 'edit') - (a.type === 'edit'));
 
 function drawItems(key) {
   const view = views.get(key), p = pageOf(key);
@@ -313,20 +363,26 @@ function drawItems(key) {
       });
     }
   }
-  for (const it of p.items) {
-    if (editing && editing.id === it.id && it.type !== 'edit') continue;
+  for (const it of inOrder(p.items)) {
     const g = itemNode(it, view.scale);
     view.layer.append(g);
     const picked = selected && selected.id === it.id;
-    if (it.type !== 'text' && !picked) continue;
-    const b = g.getBBox();
+    const typing = editing && editing.id === it.id;
+    if (typing || (it.type !== 'text' && !picked)) continue;
+    let b;
+    if (it.type === 'text') {
+      const a = arranged(it);
+      b = { x: 0, y: 0, width: a.width, height: a.lines * 1.2 * it.size };
+    } else b = g.getBBox();
     const around = { x: b.x, y: b.y, width: b.width, height: b.height, fill: 'transparent' };
     // the whole box of a text can be taken hold of, not only the letters
     if (it.type === 'text') g.prepend(el('rect', around));
     if (picked) {
       const dash = 4 / view.scale;
       g.append(el('rect', { ...around, fill: 'none', stroke: '#0b6e5f', 'stroke-width': 1.5 / view.scale, 'stroke-dasharray': dash, 'pointer-events': 'none' }));
+      // the dot at the side of a text sets how wide its box is, that of a picture its size
       if (it.type === 'image') g.append(el('circle', { class: 'handle', cx: it.w, cy: it.h, r: 6 / view.scale, fill: '#0b6e5f' }));
+      if (it.type === 'text') g.append(el('circle', { class: 'handle wide', cx: b.width, cy: b.height / 2, r: 6 / view.scale, fill: '#0b6e5f' }));
     }
   }
 }
@@ -339,7 +395,7 @@ function select(next) {
   const it = itemOf(next);
   if (it && it.color) $('#color').value = it.color;
   if (it && (it.type === 'text' || it.type === 'edit')) sizes('text', it.size);
-  if (it && it.type === 'pen') sizes('pen', it.w);
+  if (it && (it.type === 'pen' || it.type === 'erase')) sizes(it.type, it.w);
   buttons();
 }
 
@@ -369,12 +425,76 @@ function point(e, view) {
   return view.vp.convertToPdfPoint(e.clientX - r.left, e.clientY - r.top);
 }
 
+// follows the pointer until it is let go
+function follow(view, e, move, done) {
+  const svg = view.svg;
+  svg.setPointerCapture(e.pointerId);
+  const onMove = ev => move(ev);
+  const onUp = ev => {
+    svg.removeEventListener('pointermove', onMove);
+    svg.removeEventListener('pointerup', onUp);
+    svg.removeEventListener('pointercancel', onUp);
+    done(ev);
+  };
+  svg.addEventListener('pointermove', onMove);
+  svg.addEventListener('pointerup', onUp);
+  svg.addEventListener('pointercancel', onUp);
+}
+
+// a new text: a click starts one that is as wide as its words, a drag one that wraps in a box of that width
+function newText(e, view, p, at, angle) {
+  const before = JSON.stringify(pages);
+  const [s, c] = sinCos(angle);
+  const along = now => c * (now[0] - at[0]) + s * (now[1] - at[1]);
+  const guide = el('rect', { x: 0, y: 0, width: 0, height: 1.2 * size.text, fill: 'none', stroke: '#0b6e5f', 'stroke-width': 1 / view.scale, 'stroke-dasharray': 3 / view.scale, transform: placed({ x: at[0], y: at[1], angle }) });
+  view.layer.append(guide);
+  follow(view, e, ev => {
+    const d = along(point(ev, view));
+    guide.setAttribute('x', Math.min(0, d));
+    guide.setAttribute('width', Math.abs(d));
+  }, ev => {
+    guide.remove();
+    const d = along(point(ev, view));
+    const it = { id: nextId++, type: 'text', x: at[0], y: at[1], angle, size: size.text, color: color.text, text: '', ...style };
+    if (Math.abs(d) * view.scale > 24) {
+      it.bw = Math.abs(d);
+      if (d < 0) Object.assign(it, { x: at[0] + c * d, y: at[1] + s * d });
+    }
+    p.items.push(it);
+    // "centre" and the like need a box: without a dragged one, that is the page between its margins
+    if (!it.bw && it.align !== 'left') alignText(it, p, it.align);
+    write(p.key, it, before);
+  });
+}
+
+// The eraser: what the person added goes as a whole; on the page itself it paints with the colour of the paper.
+function erase(e, view, p, at) {
+  const before = JSON.stringify(pages);
+  const added = node => {
+    const id = Number(node?.closest?.('[data-id]')?.dataset.id);
+    return p.items.find(i => i.id === id && i.type !== 'erase');
+  };
+  const drop = it => { p.items = p.items.filter(i => i !== it); drawItems(p.key); };
+  const first = added(e.target);
+  const done = () => { if (JSON.stringify(pages) !== before) remember(before); };
+  if (first) {
+    drop(first);
+    follow(view, e, ev => { const it = added(document.elementFromPoint(ev.clientX, ev.clientY)); if (it) drop(it); }, done);
+    return;
+  }
+  const it = { id: nextId++, type: 'erase', pts: [at], color: paperAt(view, at, size.erase), w: size.erase };
+  p.items.push(it);
+  drawItems(p.key);
+  follow(view, e, ev => { it.pts.push(point(ev, view)); drawItems(p.key); }, done);
+}
+
 function press(e, key) {
   if (e.button !== 0) return;
   e.preventDefault();
   const view = views.get(key), p = pageOf(key), at = point(e, view), angle = view.vp.rotation;
   // a click somewhere else first finishes the text being typed
   if (editing) { commit(); if (tool === 'text') return; }
+  if (selected && tool !== 'select') select(null);
 
   if (placing) {
     const w = Math.min(placing.width, viewport(p, 1).width * 0.8), h = w * placing.ratio, [s, c] = sinCos(angle);
@@ -386,6 +506,8 @@ function press(e, key) {
     select({ key, id: it.id });
     return;
   }
+
+  if (tool === 'erase') { erase(e, view, p, at); return; }
 
   const node = e.target.closest('[data-id]');
   const hit = node && p.items.find(i => i.id === Number(node.dataset.id));
@@ -403,11 +525,7 @@ function press(e, key) {
 
   if (tool === 'text') {
     if (hit && hit.type === 'text') write(key, hit, before);
-    else {
-      const it = { id: nextId++, type: 'text', x: at[0], y: at[1], angle, size: size.text, color: color.text, text: '' };
-      p.items.push(it);
-      write(key, it, before);
-    }
+    else newText(e, view, p, at, angle);
     return;
   }
 
@@ -443,29 +561,24 @@ function press(e, key) {
       moved = true;
       if (resize) {
         const [s, c] = sinCos(start.angle);
-        hit.w = Math.max(12, c * (now[0] - start.x) + s * (now[1] - start.y));
-        hit.h = hit.w * start.h / start.w;
-      } else if (start.type === 'pen') hit.pts = start.pts.map(q => [q[0] + dx, q[1] + dy]);
+        const along = c * (now[0] - start.x) + s * (now[1] - start.y);
+        delete hit.home;
+        if (start.type === 'text') hit.bw = Math.max(2 * hit.size, along);
+        else {
+          hit.w = Math.max(12, along);
+          hit.h = hit.w * start.h / start.w;
+        }
+      } else if (start.type === 'pen' || start.type === 'erase') hit.pts = start.pts.map(q => [q[0] + dx, q[1] + dy]);
       else if (start.x1 !== undefined) Object.assign(hit, { x1: start.x1 + dx, x2: start.x2 + dx, y1: start.y1 + dy, y2: start.y2 + dy });
-      else Object.assign(hit, { x: start.x + dx, y: start.y + dy });
+      else {
+        delete hit.home;
+        Object.assign(hit, { x: start.x + dx, y: start.y + dy });
+      }
     };
     done = () => { if (moved) remember(before); };
   }
   drawItems(key);
-
-  const svg = view.svg;
-  svg.setPointerCapture(e.pointerId);
-  const onMove = ev => { move(point(ev, view)); drawItems(key); };
-  const onUp = () => {
-    svg.removeEventListener('pointermove', onMove);
-    svg.removeEventListener('pointerup', onUp);
-    svg.removeEventListener('pointercancel', onUp);
-    done();
-    drawItems(key);
-  };
-  svg.addEventListener('pointermove', onMove);
-  svg.addEventListener('pointerup', onUp);
-  svg.addEventListener('pointercancel', onUp);
+  follow(view, e, ev => { move(point(ev, view)); drawItems(key); }, () => { done(); drawItems(key); });
 }
 
 // Double click on a text, with the Select tool, changes its words.
@@ -484,64 +597,162 @@ function write(key, it, before) {
   area.value = it.text;
   area.spellcheck = false;
   area.setAttribute('aria-label', 'Text');
-  const old = it.type === 'edit';
-  const [x, y] = view.vp.convertToViewportPoint(...(old ? above(it, 0.95 * it.size) : [it.x, it.y]));
-  Object.assign(area.style, { left: `${x}px`, top: `${y}px`, color: it.color });
-  if (old) Object.assign(area.style, { background: it.bg, font: fontOf(it, it.size * view.scale), lineHeight: '1.25' });
-  else area.style.fontSize = `${it.size * view.scale}px`;
-  const grow = () => {
-    const lines = area.value.split('\n');
-    const ctx = view.canvas.getContext('2d');
-    ctx.save();
-    ctx.font = old ? fontOf(it, it.size * view.scale) : `${it.size * view.scale}px ${FONT}`;
-    const wide = Math.max(...lines.map(l => ctx.measureText(l).width));
-    ctx.restore();
-    // the box hides the whole old line while the new words are typed
-    area.style.width = `${Math.max(wide + it.size * view.scale * 2, old ? it.from.width * view.scale + 2 : 0)}px`;
-    area.style.height = `${lines.length * 1.25 * it.size * view.scale + (old ? 0 : 4)}px`;
-  };
-  editing = { key, id: it.id, area, before, was: it.text };
+  editing = { key, id: it.id, area, before };
   selected = null;
   view.sheet.append(area);
-  grow();
+  restyle();
   drawItems(key);
-  area.addEventListener('input', grow);
-  area.addEventListener('blur', e => {
-    const to = e.relatedTarget?.id;
-    commit(to === 'color' || to === 'size');
-    // going to the colour or size box: they then change the text just typed
-    if ((to === 'color' || to === 'size') && itemOf({ key, id: it.id })) select({ key, id: it.id });
+  area.addEventListener('input', restyle);
+  area.addEventListener('blur', leave);
+  area.addEventListener('keydown', e => {
+    if (e.key === 'Escape' || (it.type === 'edit' && e.key === 'Enter')) { e.preventDefault(); commit(); }
+    else shortcut(e);
   });
-  area.addEventListener('keydown', e => { if (e.key === 'Escape' || (old && e.key === 'Enter')) { e.preventDefault(); commit(); } });
   area.focus();
   buttons();
 }
 
-// keep: a line whose words were not changed stays picked up, for a new colour or size
-function commit(keep) {
+// Typing ends when something else is taken up. The font, size and colour boxes are not that (they change the text),
+// and neither is another window, such as the one for choosing a colour: the text box then still has the focus.
+function leave() {
+  setTimeout(() => {
+    const now = document.activeElement;
+    if (editing && now !== editing.area && !now?.closest('#format')) commit();
+  });
+}
+
+// the typing box looks as the text will
+function restyle() {
+  const { key, id, area } = editing;
+  const view = views.get(key), it = pageOf(key).items.find(i => i.id === id), s = view.scale;
+  const old = it.type === 'edit', measure = measurer(it);
+  const typed = area.value.split('\n');
+  const longest = Math.max(...typed.map(measure));
+  // the box of a changed line hides the whole old line while the new words are typed
+  const wide = old ? Math.max(longest + 2 * it.size, it.from.width) : it.bw || longest + 2 * it.size;
+  const shift = !old ? 0 : it.align === 'center' ? (it.from.width - wide) / 2 : it.align === 'right' ? it.from.width - wide : 0;
+  const [x, y] = view.vp.convertToViewportPoint(...(old ? above(it, 0.95 * it.size) : [it.x, it.y]));
+  const rows = !old && it.bw ? arrange(area.value, it.align, it.bw, measure, { wraps: true }).lines : typed.length;
+  const leading = old ? 1.25 : 1.2;
+  Object.assign(area.style, {
+    left: `${x + shift * s}px`,
+    top: `${y}px`,
+    width: `${wide * s + 2}px`,
+    height: `${rows * leading * it.size * s + (old ? 0 : 4)}px`,
+    font: fontOf(it, it.size * s),
+    lineHeight: String(leading),
+    color: it.color,
+    background: old ? it.bg : 'transparent',
+    textAlign: it.align,
+    textDecoration: it.underline ? 'underline' : 'none',
+    whiteSpace: it.bw ? 'pre-wrap' : 'pre',
+  });
+}
+
+function commit() {
   if (!editing) return;
-  const { key, id, area, before, was } = editing;
+  const { key, id, area, before } = editing;
   editing = null;
   const p = pageOf(key), it = p?.items.find(i => i.id === id);
   const text = area.value.replace(/\t/g, '    ').replace(/\s+$/, '');
   area.remove();
   if (!it) return;
-  if (it.type === 'edit') {
-    it.text = text.replace(/\n/g, ' ');
-    const f = it.from;
-    const same = it.text === f.text && it.x === f.x && it.y === f.y && it.size === f.size;
-    if (same && !keep && it.text === was) {
-      // nothing was typed: unless its colour was changed, this is not a change at all
-      if (!JSON.parse(before).some(q => q.items.some(i => i.id === it.id))) p.items = p.items.filter(i => i !== it);
-    }
-    if (it.text !== was) remember(before);
-  } else {
-    if (!text.trim()) p.items = p.items.filter(i => i !== it);
-    else it.text = text;
-    if (text !== was && (was || text.trim())) remember(before);
-  }
+  it.text = it.type === 'edit' ? text.replace(/\n/g, ' ') : text;
+  // an empty text is none, and a line that was opened and left as it was is not a change
+  if (it.type === 'edit' ? untouched(it) : !text.trim()) p.items = p.items.filter(i => i !== it);
+  if (JSON.stringify(pages) !== before) remember(before);
   drawItems(key);
   buttons();
+}
+
+// ---------------------------------------------------------------- font, style and alignment
+const textual = it => it?.type === 'text' || it?.type === 'edit';
+// what the boxes in the second row change: the text being typed, or what is picked up
+const target = () => (editing ? pageOf(editing.key)?.items.find(i => i.id === editing.id) : itemOf(selected));
+
+// Puts a change on the current text. True when there was something to change.
+function change(apply) {
+  const it = target();
+  if (!it) return false;
+  if (editing) {
+    apply(it, pageOf(editing.key));
+    restyle();
+    editing.area.focus();
+  } else {
+    remember();
+    apply(it, pageOf(selected.key));
+    drawItems(selected.key);
+  }
+  return true;
+}
+
+// Left is where the text was put. The others need a box to be in: a text without one gets the page between its margins.
+function alignText(it, p, align) {
+  it.align = align;
+  if (it.type !== 'text') return;
+  if (align === 'left') {
+    if (it.home) {
+      Object.assign(it, { x: it.home.x, y: it.home.y });
+      delete it.home;
+      delete it.bw;
+    }
+  } else if (!it.bw) {
+    const flat = viewport(p, 1), margin = Math.min(54, flat.width * 0.08);
+    const shift = margin - flat.convertToViewportPoint(it.x, it.y)[0];
+    const [s, c] = sinCos(it.angle);
+    it.home = { x: it.x, y: it.y };
+    it.bw = flat.width - 2 * margin;
+    if (it.angle === flat.rotation) Object.assign(it, { x: it.x + c * shift, y: it.y + s * shift });
+  }
+}
+
+function setStyle(name, value) {
+  const it = target();
+  if (textual(it)) change((now, p) => { if (name === 'align') alignText(now, p, value); else now[name] = value; });
+  if (!it || it.type === 'text') style[name] = value;
+  buttons();
+}
+const toggle = name => setStyle(name, !(textual(target()) ? target() : style)[name]);
+
+// Ctrl+B, I and U, as everywhere
+function shortcut(e) {
+  const name = { b: 'bold', i: 'italic', u: 'underline' }[e.key.toLowerCase()];
+  if (!name || !(e.ctrlKey || e.metaKey) || $('#bold').disabled) return;
+  e.preventDefault();
+  toggle(name);
+}
+
+for (const b of document.querySelectorAll('#format button')) {
+  // the text being typed stays open while these are pressed
+  b.addEventListener('mousedown', e => e.preventDefault());
+  b.addEventListener('pointerdown', e => e.preventDefault());
+  b.addEventListener('click', () => (b.dataset.align ? setStyle('align', b.dataset.align) : toggle(b.id)));
+}
+$('#font').addEventListener('change', e => setStyle('family', e.target.value));
+$('#format').addEventListener('focusout', leave);
+
+// Fonts of this computer that can be chosen beside the three of every PDF (those that are not here are not offered).
+function offerFonts() {
+  const sample = 'mmmmmwwwlli1৫বাং';
+  const there = font => ['monospace', 'serif'].some(other => widthIn(`72px "${font}", ${other}`, sample) !== widthIn(`72px ${other}`, sample));
+  const here = ['Calibri', 'Cambria', 'Georgia', 'Verdana', 'Tahoma', 'Segoe UI', 'Trebuchet MS', 'Garamond', 'Comic Sans MS', 'Nirmala UI', 'Vrinda', 'SolaimanLipi', 'Kalpurush', 'SutonnyOMJ', 'Noto Sans Bengali'].filter(there);
+  $('#font').append(...here.map(f => new Option(f, f)));
+}
+
+// shows in the second row how the current text looks, and greys out what does not fit the tool
+function showStyle() {
+  const it = target(), none = pages.length === 0;
+  const words = textual(it) || (!it && (tool === 'text' || tool === 'select'));
+  const now = textual(it) ? it : style;
+  const kind = it?.type || tool;
+  for (const b of document.querySelectorAll('#format button')) {
+    b.disabled = none || !words;
+    b.setAttribute('aria-pressed', String(words && (b.dataset.align ? now.align === b.dataset.align : !!now[b.id])));
+  }
+  $('#font').disabled = none || !words;
+  $('#font').value = now.family;
+  $('#color').disabled = none || !(words || ['hl', 'pen'].includes(kind));
+  $('#size').disabled = none || !(words || ['pen', 'erase'].includes(kind));
 }
 
 // ---------------------------------------------------------------- tools
@@ -559,13 +770,14 @@ function setTool(t) {
   document.querySelectorAll('.tool').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === t)));
   if (t !== 'select') select(null);
   if (color[t]) $('#color').value = color[t];
-  if (t === 'pen') sizes('pen', size.pen);
-  else if (t === 'text' || t === 'select') sizes('text', size.text);
+  if (t === 'pen' || t === 'erase') sizes(t, size[t]);
+  else if (t === 'text' || t === 'select' || t === 'edit') sizes('text', size.text);
   pages.forEach(p => {
     drawItems(p.key);
     if (t === 'edit' && views.get(p.key)?.drawn) findLines(p.key);
   });
   if (t === 'edit') say('Click a line of text to change it. Clear the box to remove the line.');
+  if (t === 'erase') say('Click something you added to remove it, or drag on the page to rub out. The page’s own content is hidden, not removed from the file.');
   buttons();
 }
 
@@ -579,6 +791,7 @@ function buttons() {
   // "Save" writes to the file itself, so it is there only for a file of this computer
   $('#write').hidden = !file;
   $('#save').classList.toggle('pri', !file);
+  showStyle();
 }
 
 function stopPlacing() {
@@ -590,30 +803,18 @@ function stopPlacing() {
 document.querySelectorAll('.tool').forEach(b => b.addEventListener('click', () => { stopPlacing(); setTool(b.dataset.t); }));
 
 $('#color').addEventListener('change', e => {
-  const it = itemOf(selected), v = e.target.value;
+  const it = target(), v = e.target.value;
   const kind = it ? it.type : tool === 'select' ? 'text' : tool;
   if (color[kind]) color[kind] = v;
-  if (!it || !it.color) return;
-  remember();
-  it.color = v;
-  drawItems(selected.key);
+  if (it?.color && it.type !== 'erase') change(now => { now.color = v; });
 });
 $('#size').addEventListener('change', e => {
-  const it = itemOf(selected), v = Number(e.target.value);
-  if (it?.type === 'edit') {
-    remember();
-    it.size = v;
-    drawItems(selected.key);
-    return;
-  }
-  const kind = it ? it.type : tool === 'pen' ? 'pen' : 'text';
-  if (!size[kind]) return;
-  size[kind] = v;
+  const it = target(), v = Number(e.target.value);
+  const kind = it ? it.type : tool === 'pen' || tool === 'erase' ? tool : 'text';
+  if (size[kind] && kind !== 'edit') size[kind] = v;
   if (!it) return;
-  remember();
-  if (kind === 'pen') it.w = v;
-  else it.size = v;
-  drawItems(selected.key);
+  if (kind === 'pen' || kind === 'erase') change(now => { now.w = v; });
+  else if (textual(it)) change(now => { now.size = v; });
 });
 
 $('#undo').addEventListener('click', undo);
@@ -630,6 +831,7 @@ document.addEventListener('keydown', e => {
   if (ctrl && k === 'z') { e.preventDefault(); undo(); }
   else if (ctrl && k === 's') { e.preventDefault(); if (file && !e.shiftKey) writeBack(); else save(); }
   else if (ctrl && k === 'o') { e.preventDefault(); askOpen(); }
+  else if (ctrl && 'biu'.includes(k) && k.length === 1) shortcut(e);
   else if (e.key === 'Delete' || e.key === 'Backspace') { if (selected) { e.preventDefault(); removeSelected(); } }
   else if (e.key === 'Escape') { stopPlacing(); select(null); }
 });
@@ -805,18 +1007,26 @@ function stamp(L, page, img, it, w, h) {
   page.drawImage(img, { x: it.x + h * s, y: it.y - h * c, width: w, height: h, rotate: L.degrees(it.angle) });
 }
 
-// Letters the built-in PDF font does not have (Bangla, Hindi, Arabic, Chinese…) are drawn by the computer's own
-// fonts into a picture of the text.
-function textPicture(it, lines) {
+// Letters the built-in PDF fonts do not have (Bangla, Hindi, Arabic, Chinese…) and the other fonts of the computer
+// are drawn into a picture of the text. `left` is where it starts, beside where the text does.
+function textPicture(it, a, stretch) {
   const k = 4, c = document.createElement('canvas'), ctx = c.getContext('2d');
   const font = fontOf(it, it.size * k);
   ctx.font = font;
-  c.width = Math.ceil(Math.max(...lines.map(l => ctx.measureText(l).width)) + it.size * k * 0.3);
-  c.height = Math.ceil((lines.length * 1.2 + 0.3) * it.size * k);
+  const left = Math.min(0, ...a.pieces.map(p => p.x));
+  const right = Math.max(a.width, ...a.pieces.map(p => p.x + stretch * ctx.measureText(p.text).width / k));
+  c.width = Math.ceil((right - left + 0.3 * it.size) * k);
+  c.height = Math.ceil((a.lines * 1.2 + 0.3) * it.size * k);
   ctx.font = font;
   ctx.fillStyle = it.color;
-  lines.forEach((l, i) => ctx.fillText(l, 0, (0.8 + i * 1.2) * it.size * k));
-  return { url: c.toDataURL('image/png'), w: c.width / k, h: c.height / k };
+  const baseline = line => (0.8 + line * 1.2) * it.size * k;
+  for (const p of a.pieces) {
+    ctx.setTransform(stretch, 0, 0, 1, (p.x - left) * k, baseline(p.line));
+    ctx.fillText(p.text, 0, 0);
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (it.underline) for (const u of a.under) ctx.fillRect((u.x - left) * k, baseline(u.line) + 0.1 * it.size * k, u.width * k, it.size * k / 16);
+  return { url: c.toDataURL('image/png'), left, w: c.width / k, h: c.height / k };
 }
 
 const STANDARD = {
@@ -824,6 +1034,37 @@ const STANDARD = {
   serif: ['TimesRoman', 'TimesRomanBold', 'TimesRomanItalic', 'TimesRomanBoldItalic'],
   mono: ['Courier', 'CourierBold', 'CourierOblique', 'CourierBoldOblique'],
 };
+
+// Writes a text or a changed line. `baseline` is how far below the item's place each line of it stands.
+async function letter(L, out, page, it, baseline, embedded) {
+  const stretch = it.type === 'edit' ? narrow(it) : 1;
+  const which = STANDARD[it.family || 'sans']?.[(it.bold ? 1 : 0) + (it.italic ? 2 : 0)];
+  if (which) {
+    if (!embedded.has(which)) embedded.set(which, await out.embedFont(L.StandardFonts[which]));
+    const font = embedded.get(which);
+    let plain = true;
+    try { font.encodeText(it.text.replace(/\n/g, ' ')); } catch { plain = false; }
+    if (plain) {
+      const a = arranged(it, t => font.widthOfTextAtSize(t, it.size)), ink = rgbOf(L, it.color), turn = L.degrees(it.angle);
+      page.pushOperators(L.pushGraphicsState(), L.setCharacterSqueeze(stretch * 100));
+      for (const p of a.pieces) {
+        const [x, y] = world(it, p.x, baseline(p.line));
+        page.drawText(p.text, { x, y, size: it.size, font, color: ink, rotate: turn });
+      }
+      page.pushOperators(L.popGraphicsState());
+      if (!it.underline) return;
+      for (const u of a.under) {
+        const [x, y] = world(it, u.x, baseline(u.line) + (0.1 + 1 / 16) * it.size);
+        page.drawRectangle({ x, y, width: u.width, height: it.size / 16, color: ink, rotate: turn });
+      }
+      return;
+    }
+  }
+  const pic = textPicture(it, arranged(it), stretch);
+  // the picture's top is 0.8 of the size above the first baseline
+  const [x, y] = world(it, pic.left, baseline(0) - 0.8 * it.size);
+  stamp(L, page, await out.embedPng(pic.url), { ...it, x, y }, pic.w, pic.h);
+}
 
 // The new words of a line. `gone` says how the old ones fared: what could not be taken out is painted over.
 async function rewrite(L, out, page, it, gone, embedded) {
@@ -833,39 +1074,13 @@ async function rewrite(L, out, page, it, gone, embedded) {
     const down = 0.3 * f.size;
     page.drawRectangle({ x: f.x - 0.5 * c + down * s, y: f.y - 0.5 * s - down * c, width: f.width + 1, height: 1.25 * f.size, rotate: L.degrees(f.angle), color: rgbOf(L, it.bg) });
   }
-  if (!it.text) return covered;
-  const which = STANDARD[it.family][(it.bold ? 1 : 0) + (it.italic ? 2 : 0)];
-  if (!embedded.has(which)) embedded.set(which, await out.embedFont(L.StandardFonts[which]));
-  const font = embedded.get(which);
-  let k = 1;
-  try { k = Math.min(1.25, Math.max(0.75, f.width / font.widthOfTextAtSize(f.text, f.size))); } catch { /* letters it does not have */ }
-  try {
-    font.encodeText(it.text);
-  } catch {
-    const pic = textPicture(it, [it.text]), [x, y] = above(it, 0.8 * it.size);
-    stamp(L, page, await out.embedPng(pic.url), { ...it, x, y }, pic.w, pic.h);
-    return covered;
-  }
-  page.pushOperators(L.pushGraphicsState(), L.setCharacterSqueeze(k * 100));
-  page.drawText(it.text, { x: it.x, y: it.y, size: it.size, font, color: rgbOf(L, it.color), rotate: L.degrees(it.angle) });
-  page.pushOperators(L.popGraphicsState());
+  if (it.text) await letter(L, out, page, it, () => 0, embedded);
   return covered;
 }
 
-async function put(L, out, page, it, font, embedded) {
+async function put(L, out, page, it, embedded) {
   if (it.type === 'text') {
-    const lines = it.text.split('\n');
-    const plain = lines.every(l => { try { font.encodeText(l); return true; } catch { return false; } });
-    if (!plain) {
-      const pic = textPicture(it, lines);
-      stamp(L, page, await out.embedPng(pic.url), it, pic.w, pic.h);
-      return;
-    }
-    const [s, c] = sinCos(it.angle);
-    lines.forEach((line, i) => {
-      const down = (0.8 + i * 1.2) * it.size;
-      if (line) page.drawText(line, { x: it.x + down * s, y: it.y - down * c, size: it.size, font, color: rgbOf(L, it.color), rotate: L.degrees(it.angle) });
-    });
+    await letter(L, out, page, it, n => (0.8 + n * 1.2) * it.size, embedded);
   } else if (it.type === 'image') {
     if (!embedded.has(it.img)) {
       const url = images[it.img];
@@ -911,7 +1126,6 @@ async function build() {
     changed.forEach((it, i) => gone.set(it, got[i]));
   }
   if (gone.size) sweep(L, out);
-  const font = await out.embedFont(L.StandardFonts.Helvetica);
   const embedded = new Map();
   let covered = false;
   for (let n = 0; n < pages.length; n++) {
@@ -919,7 +1133,7 @@ async function build() {
     if (p.rot) page.setRotation(L.degrees((page.getRotation().angle + p.rot) % 360));
     // changed lines first, so that highlights and drawings stay on top of them
     for (const it of p.items) if (it.type === 'edit' && await rewrite(L, out, page, it, gone.get(it), embedded)) covered = true;
-    for (const it of p.items) if (it.type !== 'edit') await put(L, out, page, it, font, embedded);
+    for (const it of p.items) if (it.type !== 'edit') await put(L, out, page, it, embedded);
   }
   return { bytes: await out.save(), covered };
 }
@@ -1013,6 +1227,7 @@ async function openFromComputer() {
   }
 }
 
+offerFonts();
 sizes('text', size.text);
 buttons();
 if (file) openFromComputer();
