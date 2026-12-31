@@ -1137,3 +1137,24 @@ such menu yet.
 
 Moving between Settings sections loads no page, so on computers the page reports its `#section` (cmd `at`) and
 `settings_at` in `src/browser.rs` puts it in the address bar.
+
+## PDF editor
+
+`about:pdf`, computers only: the main menu, or Extensions (where it can be switched off; `pdf_editor`).
+
+- Files in `ui/pdf`: `editor.html`, `editor.mjs`, pdf.js 6.4.299 (draws the pages) and pdf-lib 1.17.1 (writes the copy),
+  both copied unchanged from their npm packages with their license files. To update one, copy the new files over, run
+  `packaging/licenses.py` (change the version written in it) and test opening and saving.
+- **It has an origin of its own** (`rmpdf://localhost`, `http://rmpdf.localhost` on Windows; `serve_pdf` in
+  `src/browser.rs`), because it reads files from anywhere. It gets no page secret, cannot read the other pages of the
+  browser, and its policy (`PDF_POLICY`) allows no request, no inline script and no `eval`. Keep it that way. The page
+  scripts in `ui/*.js` skip `rmpdf.localhost` as they skip `app.localhost`.
+- What is added to a page is kept in the page's own units, so it turns with the page. pdf.js runs with `useWasm: false`:
+  the script versions of the JBIG2 and JPEG 2000 decoders need no request and no `wasm-unsafe-eval`.
+- Letters Helvetica does not have (Bangla, Hindi, Arabic, Chinese…) are saved as a picture of the text: it looks right
+  but cannot be selected or searched in the saved file.
+- "Cover" paints a white box. The words under it stay in the file: it is not redaction.
+- Not there: retyping the file's own text, filling form fields, password-locked files, standard-font and CJK character
+  maps for PDFs that do not carry their fonts. Changing the page order or merging loses form fields and bookmarks.
+  Closing the tab throws away what was not saved, without asking.
+- Run on Linux only (open, every tool, saved file rendered). Not run on Windows or macOS.

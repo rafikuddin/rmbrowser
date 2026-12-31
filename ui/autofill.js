@@ -12,7 +12,7 @@
   var secure = location.protocol === 'https:' ||
     (location.protocol === 'http:' && (h === 'localhost' || h === '127.0.0.1' || /\.localhost$/.test(h)));
   // The browser's own pages (http://app.localhost on Windows) have no logins.
-  if (!secure || h === 'app.localhost') return;
+  if (!secure || /^(app|rmpdf)\.localhost$/.test(h)) return;
 
   // The phone app lends the script its own channel (`__rmChannel`); the computer versions have window.ipc.
   var ipc = (typeof __rmChannel === 'object' && __rmChannel) || window.ipc;

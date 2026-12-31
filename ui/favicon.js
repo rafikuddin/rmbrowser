@@ -2,7 +2,7 @@
 // addresses are sent from here.
 (() => {
   'use strict';
-  if (window.top !== window.self || !/^https?:$/.test(location.protocol) || location.hostname === 'app.localhost') return;
+  if (window.top !== window.self || !/^https?:$/.test(location.protocol) || /^(app|rmpdf)\.localhost$/.test(location.hostname)) return;
   const stringify = JSON.stringify.bind(JSON);
   let last = '';
   let soon = 0;

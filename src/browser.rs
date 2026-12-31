@@ -64,6 +64,12 @@ const LANG_JS: &str = include_str!("../ui/lang.js");
 const I18N_JS: &str = include_str!("../ui/i18n.js");
 /// The chosen language ("" follows the device), for the views that are served after it was chosen.
 static UI_LANG: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// "Light", "Dark" or anything else for the system's colours, for the PDF editor, which is told nothing else.
+static UI_THEME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// The PDF editor may run its own scripts and show what it makes itself; it can ask no server for anything.
+const PDF_POLICY: &str = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' blob: data:; font-src data: blob:; connect-src 'none'; frame-src 'none'; frame-ancestors 'none'; \
+     form-action 'none'; base-uri 'none'";
 const PAGETR_JS: &str = include_str!("../ui/pagetr.js");
 /// The browser's own list of suggestions and its "save this password?" box (drawn outside the page).
 const PWPOPUP_HTML: &str = include_str!("../ui/pwpopup.html");
@@ -190,7 +196,7 @@ const SITE_W: f64 = 320.0;
 /// The site menu until it says how tall it is.
 const SITE_H: f64 = 204.0;
 const NOTE_H: f64 = 162.0;
-const MENU_H: f64 = 690.0;
+const MENU_H: f64 = 726.0;
 /// The Ask Claude panel: its width, and the height of its row of buttons.
 const ASK_W: f64 = 400.0;
 const ASK_HEAD: f64 = 150.0;
@@ -495,19 +501,32 @@ fn origin() -> &'static str {
     }
 }
 
+/// The PDF editor has an address of its own: it reads files that came from anywhere, and being a different origin it
+/// can reach neither the other pages of the browser nor the secret that lets them give commands.
+fn pdf_origin() -> &'static str {
+    if cfg!(any(windows, target_os = "android")) {
+        "http://rmpdf.localhost"
+    } else {
+        "rmpdf://localhost"
+    }
+}
+
 fn internal(page: &str) -> String {
+    if page == "pdf" {
+        return format!("{}/pdf", pdf_origin());
+    }
     format!("{}/{}", origin(), page)
 }
 
 /// True for the browser's own pages. The address must be exactly the origin or below it: a web address that only
 /// begins like it (http://app.localhost.example.com/ on Windows) is a web page, and web pages may not give commands.
 fn is_internal(url: &str) -> bool {
-    crate::textutil::is_on_origin(url, origin())
+    crate::textutil::is_on_origin(url, origin()) || crate::textutil::is_on_origin(url, pdf_origin())
 }
 
 /// What the address bar shows: about:settings instead of the real app:// address.
 fn display(url: &str) -> String {
-    match url.strip_prefix(origin()) {
+    match url.strip_prefix(origin()).or_else(|| url.strip_prefix(pdf_origin())) {
         Some(p) if is_internal(url) => format!("about:{}", p.trim_start_matches('/')),
         _ => url.to_string(),
     }
@@ -566,6 +585,46 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         Cow::Borrowed(body)
     };
     Response::builder().header("Content-Type", kind).body(body).unwrap()
+}
+
+/// The files of the PDF editor (ui/pdf), with the policy on every one of them: the worker that takes a PDF apart has
+/// the policy its own file came with.
+fn serve_pdf(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    const HTML: &str = "text/html; charset=utf-8";
+    const JS: &str = "text/javascript; charset=utf-8";
+    let file = |kind: &'static str, body: &'static str| Some((kind, Cow::Borrowed(body.as_bytes())));
+    let found = match req.uri().path() {
+        "/pdf" => file(HTML, include_str!("../ui/pdf/editor.html")),
+        "/pdf/editor.mjs" => file(JS, include_str!("../ui/pdf/editor.mjs")),
+        "/pdf/pdf.min.mjs" => file(JS, include_str!("../ui/pdf/pdf.min.mjs")),
+        "/pdf/pdf.worker.min.mjs" => file(JS, include_str!("../ui/pdf/pdf.worker.min.mjs")),
+        "/pdf/pdf-lib.min.js" => file(JS, include_str!("../ui/pdf/pdf-lib.min.js")),
+        // scanned pages use these two kinds of picture
+        "/pdf/jbig2_nowasm_fallback.js" => file(JS, include_str!("../ui/pdf/jbig2_nowasm_fallback.js")),
+        "/pdf/openjpeg_nowasm_fallback.js" => file(JS, include_str!("../ui/pdf/openjpeg_nowasm_fallback.js")),
+        "/pdf/i18n.js" => {
+            let lang = UI_LANG.lock().map(|l| l.clone()).unwrap_or_default();
+            let theme = UI_THEME.lock().map(|t| t.to_lowercase()).unwrap_or_default();
+            let script = format!(
+                "(()=>{{const i=({I18N_JS}\n)();const again=i.watch(document.documentElement);if(i.use({}))again();\
+                 const t={};if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}})()",
+                json!(lang),
+                json!(theme)
+            );
+            Some((JS, Cow::Owned(script.into_bytes())))
+        }
+        _ => None,
+    };
+    let status = if found.is_some() { 200 } else { 404 };
+    let (kind, body) = found.unwrap_or(("text/plain", Cow::Borrowed(&b""[..])));
+    Response::builder()
+        .status(status)
+        .header("Content-Type", kind)
+        .header("Content-Security-Policy", PDF_POLICY)
+        .header("X-Content-Type-Options", "nosniff")
+        .header("X-Frame-Options", "DENY")
+        .body(body)
+        .unwrap()
 }
 
 /// The script that keeps one of the browser's views in the chosen language. `__rmLang` changes it later.
@@ -1547,7 +1606,7 @@ impl Browser {
                 let can_tr = self.state.settings.use_translate
                     && self.active_tab().map(|t| translate::can_translate(&t.url)).unwrap_or(false);
                 let url = format!(
-                    "{}#zoom={}&sync={}&theme={}&upd={}&site={}&paused={}&blocked={}&tr={}",
+                    "{}#zoom={}&sync={}&theme={}&upd={}&site={}&paused={}&blocked={}&tr={}&pdf={}",
                     internal("menu"),
                     zoom,
                     self.state.backup.provider.is_some() as u8,
@@ -1556,7 +1615,8 @@ impl Browser {
                     site.unwrap_or_default(),
                     paused as u8,
                     blocked,
-                    can_tr as u8
+                    can_tr as u8,
+                    self.state.settings.pdf_editor as u8
                 );
                 (url, String::new())
             }
@@ -1872,6 +1932,7 @@ impl Browser {
                 .with_url(url)
                 .with_incognito(private)
                 .with_custom_protocol("app".into(), |_, req| serve(&req))
+                .with_custom_protocol("rmpdf".into(), |_, req| serve_pdf(&req))
                 // Only the browser's own pages may send commands.
                 .with_ipc_handler(move |req: Request<String>| {
                     if is_internal(&req.uri().to_string()) {
@@ -2692,6 +2753,9 @@ impl Browser {
         });
         if let Ok(mut lang) = UI_LANG.lock() {
             lang.clone_from(&st.ui_language);
+        }
+        if let Ok(mut theme) = UI_THEME.lock() {
+            theme.clone_from(&st.theme);
         }
         let _ = self.chrome.evaluate_script(&format!(
             "window.__state({v});window.__rmLang&&window.__rmLang({})",
@@ -3663,6 +3727,7 @@ impl Browser {
                     "bookmarks" => self.open_internal("bookmarks"),
                     "history" => self.open_internal("history"),
                     "downloads" => self.open_internal("downloads"),
+                    "pdf" => self.open_internal("pdf"),
                     "sync" => self.open_internal("settings#backup"),
                     "extensions" => self.open_internal("extensions"),
                     "siteAddons" => self.toggle_site_addons(),
@@ -4721,6 +4786,7 @@ impl Browser {
             // a press anywhere on the page closes the menu or the list of suggestions, on the browser's own pages too
             "dismissMenu" => self.dismiss_menu(),
             "getState" => self.push_state(id),
+            "openPdf" => self.open_internal("pdf"),
             // the section of Settings the tab is at now, for the address bar
             "at" => self.settings_at(id, v["hash"].as_str().unwrap_or("")),
             "checkUpdate" => self.start_check(true),
@@ -4912,6 +4978,7 @@ impl Browser {
                         "hide_cookie_popups" => st.hide_cookie_popups = flag,
                         "dark_pages" => st.dark_pages = flag,
                         "claude_usage" => st.claude_usage = flag,
+                        "pdf_editor" => st.pdf_editor = flag,
                         "show_home" => st.show_home = flag,
                         "ui_language" if crate::state::UI_LANGUAGES.contains(&text.as_str()) => st.ui_language = text,
                         "home_url" => st.home_url = text.trim().to_string(),
@@ -5473,7 +5540,29 @@ fn set_clipboard(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::sign_in_popup;
+    use super::{display, internal, is_internal, pdf_origin, serve_pdf, sign_in_popup, web_host};
+
+    /// The PDF editor is one of the browser's pages, but on an origin apart from the one that holds the secret.
+    #[test]
+    fn pdf_editor_has_its_own_address() {
+        let page = internal("pdf");
+        assert!(is_internal(&page));
+        assert_eq!(display(&page), "about:pdf");
+        assert_eq!(web_host(&page), None);
+        assert!(!page.starts_with(&internal("")));
+        assert!(!is_internal(&format!("{}.example.com/pdf", pdf_origin())));
+        let get = |path: &str| {
+            let uri = format!("{}{path}", pdf_origin());
+            serve_pdf(&wry::http::Request::builder().uri(uri).body(Vec::new()).unwrap())
+        };
+        for path in ["/pdf", "/pdf/editor.mjs", "/pdf/pdf.worker.min.mjs", "/pdf/i18n.js"] {
+            let answer = get(path);
+            assert_eq!(answer.status(), 200, "{path}");
+            let policy = answer.headers()["Content-Security-Policy"].to_str().unwrap();
+            assert!(policy.contains("connect-src 'none'") && policy.contains("script-src 'self';"), "{path}");
+        }
+        assert_eq!(get("/settings").status(), 404);
+    }
 
     #[test]
     fn sign_in_windows_stay_windows() {

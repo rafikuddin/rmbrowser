@@ -37,6 +37,7 @@ button{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer
   <button class="i" role="menuitem" data-i="bookmarks">Bookmarks</button>
   <button class="i" role="menuitem" data-i="history">History</button>
   <button class="i" role="menuitem" data-i="downloads">Downloads</button>
+  <button class="i" role="menuitem" data-i="pdf" id="pdf" hidden>PDF editor</button>
   <button class="i" role="menuitem" data-i="extensions">Extensions <span class="k" id="blk"></span></button>
   <button class="i" role="menuitem" data-i="siteAddons" id="site" hidden><span class="t" id="sitet"></span></button>
   <button class="i" role="menuitem" data-i="sync">Backup and Sync <span class="k" id="sync">Off</span></button>
@@ -83,6 +84,7 @@ else if (th === 'Dark') document.documentElement.dataset.theme = 'dark';
     b.hidden = false;
   }
 }
+if (q.get('pdf') === '1') document.getElementById('pdf').hidden = false;
 // Translate page: only when Google Translate is on and this page can be translated.
 if (q.get('tr') === '1') document.getElementById('tr').hidden = false;
 if (q.get('upd') === '1') { document.getElementById('upd').hidden = false; document.getElementById('updsep').hidden = false; }

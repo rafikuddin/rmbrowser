@@ -24,7 +24,7 @@
     var proto = location.protocol, host = (location.hostname || '').toLowerCase();
     if (proto !== 'http:' && proto !== 'https:') return;
     // The browser's own pages are http://app.localhost on Windows.
-    if (host === 'app.localhost') return;
+    if (/^(app|rmpdf)\.localhost$/.test(host)) return;
     if (window.__rmTr) return;
 
     var pid = (Math.random().toString(36).slice(2, 12) || 'p') + Date.now().toString(36);

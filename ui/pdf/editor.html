@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF editor</title>
+<style>
+:root{--bg:#e4e9e6;--surface:#fff;--fg:#1b1f23;--muted:#58616a;--line:#d3d9d5;--accent:#0b6e5f;--accent-fg:#fff;--tint:#e1f0ec;--hover:rgba(27,31,35,.08);--shadow:0 2px 12px rgba(20,30,28,.18);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1514;--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--accent:#45c2aa;--accent-fg:#04201a;--tint:#1a3a34;--hover:rgba(255,255,255,.09);--shadow:0 2px 12px rgba(0,0,0,.55);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1514;--surface:#1b2221;--fg:#e6ebe9;--muted:#9aa6a2;--line:#2d3836;--accent:#45c2aa;--accent-fg:#04201a;--tint:#1a3a34;--hover:rgba(255,255,255,.09);--shadow:0 2px 12px rgba(0,0,0,.55);color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+[hidden]{display:none!important}
+svg.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:6px 10px;background:var(--surface);border-bottom:1px solid var(--line)}
+header .sep{width:1px;height:28px;margin:0 6px;background:var(--line)}
+header .gap{flex:1}
+.tb{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 9px;border:0;border-radius:8px;background:transparent;white-space:nowrap}
+.tb:not(:disabled):hover{background:var(--hover)}
+.tb[aria-pressed="true"]{background:var(--tint);color:var(--accent);font-weight:600}
+.tb.pri,.btn.pri{background:var(--accent);color:var(--accent-fg);font-weight:600}
+.tb.pri:not(:disabled):hover{background:var(--accent);filter:brightness(1.08)}
+#color{width:34px;height:30px;padding:2px;border:1px solid var(--line);border-radius:8px;background:transparent}
+#size{height:30px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+main{flex:1;overflow:auto;padding:16px}
+#empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;height:100%;border:2px dashed var(--line);border-radius:16px;text-align:center;color:var(--muted)}
+#empty h1{margin:0;font-size:22px;color:var(--fg)}
+.btn{height:40px;padding:0 20px;border:1.5px solid var(--accent);border-radius:10px;background:transparent;color:var(--accent);font-weight:600}
+.pg{display:flex;flex-direction:column;align-items:center;gap:6px;width:max-content;min-width:100%;margin:0 0 18px}
+.bar{display:flex;align-items:center;gap:2px;color:var(--muted)}
+.bar span{margin-right:8px}
+.bar .tb{height:28px;padding:0 6px}
+.sheet{position:relative;background:#fff;box-shadow:var(--shadow);line-height:0}
+.sheet canvas{display:block;width:100%;height:100%}
+.sheet svg{position:absolute;inset:0;overflow:hidden;touch-action:none}
+.sheet svg [data-id]{cursor:move}
+.sheet svg .handle{cursor:nwse-resize}
+body[data-tool="text"] .sheet svg{cursor:text}
+body[data-tool="hl"] .sheet svg,body[data-tool="white"] .sheet svg,body[data-tool="pen"] .sheet svg,body.placing .sheet svg{cursor:crosshair}
+body:not([data-tool="select"]) .sheet svg [data-id]{cursor:inherit}
+.sheet textarea{position:absolute;z-index:2;margin:0;padding:0;border:0;outline:1px dashed var(--accent);background:transparent;font-family:Helvetica,Arial,sans-serif;line-height:1.2;white-space:pre;overflow:hidden;resize:none}
+#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:90%;padding:9px 16px;border-radius:10px;background:#1b1f23;color:#fff;box-shadow:var(--shadow);z-index:5}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--fg);padding:18px;max-width:calc(100vw - 24px)}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog h2{margin:0 0 10px;font-size:16px}
+#pad{display:block;width:520px;max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px;background:#fff;touch-action:none;cursor:crosshair}
+.acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.acts .first{margin-right:auto}
+.acts .btn{height:34px;padding:0 14px}
+</style>
+</head>
+<body data-tool="select">
+<header>
+  <button class="tb" id="open" title="Open PDF"><svg class="ic" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg><span>Open PDF</span></button>
+  <button class="tb need" id="add" title="Add PDF"><svg class="ic" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM12 11v6M9 14h6"/></svg><span>Add PDF</span></button>
+  <span class="sep"></span>
+  <button class="tb need tool" data-t="select" aria-pressed="true" title="Select"><svg class="ic" viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></svg><span>Select</span></button>
+  <button class="tb need tool" data-t="text" aria-pressed="false" title="Text"><svg class="ic" viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg><span>Text</span></button>
+  <button class="tb need tool" data-t="hl" aria-pressed="false" title="Highlight"><svg class="ic" viewBox="0 0 24 24"><path d="M9 11l6-6 4 4-6 6H9zM4 20h16"/></svg><span>Highlight</span></button>
+  <button class="tb need tool" data-t="pen" aria-pressed="false" title="Draw"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20l4-1L19 8l-3-3L5 16z"/></svg><span>Draw</span></button>
+  <button class="tb need tool" data-t="white" aria-pressed="false" title="Cover"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="10" rx="1"/></svg><span>Cover</span></button>
+  <button class="tb need" id="sign" title="Sign"><svg class="ic" viewBox="0 0 24 24"><path d="M3 16c3-6 5-9 6-7s-2 8 0 8 3-5 4-4 0 4 2 4 2-2 3-2M3 21h18"/></svg><span>Sign</span></button>
+  <button class="tb need" id="pic" title="Picture"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 16l5-4 4 3 3-3 6 5"/><circle cx="9" cy="9.500" r="1"/></svg><span>Picture</span></button>
+  <span class="sep"></span>
+  <input type="color" id="color" class="need" value="#111111" aria-label="Color" title="Color">
+  <select id="size" class="need" aria-label="Size" title="Size"></select>
+  <button class="tb need" id="undo" title="Undo"><svg class="ic" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 016 6"/></svg></button>
+  <button class="tb need" id="del" title="Delete"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+  <span class="gap"></span>
+  <button class="tb need" id="zout" title="Zoom out" aria-label="Zoom out">&minus;</button>
+  <button class="tb need" id="zin" title="Zoom in" aria-label="Zoom in">+</button>
+  <button class="tb pri need" id="save" title="Save copy"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg><span>Save copy</span></button>
+</header>
+<main id="main">
+  <div id="empty">
+    <h1>Open a PDF to edit it</h1>
+    <button class="btn pri" id="open2">Open PDF</button>
+    <div>or drop it here</div>
+    <div>Your file stays on this computer.</div>
+  </div>
+  <div id="pages"></div>
+</main>
+<div id="msg" role="status" hidden></div>
+
+<input type="file" id="fpdf" accept="application/pdf,.pdf" hidden>
+<input type="file" id="fadd" accept="application/pdf,.pdf" multiple hidden>
+<input type="file" id="fimg" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+
+<dialog id="signbox">
+  <h2>Draw your signature</h2>
+  <canvas id="pad" width="1040" height="400"></canvas>
+  <div class="acts">
+    <button class="btn first" id="signfile">Choose a picture instead</button>
+    <button class="btn" id="signclear">Clear</button>
+    <button class="btn" id="signno">Cancel</button>
+    <button class="btn pri" id="signok">Use</button>
+  </div>
+</dialog>
+<dialog id="dropbox">
+  <h2>Discard your changes?</h2>
+  <div class="acts">
+    <button class="btn" id="keep">Keep editing</button>
+    <button class="btn pri" id="discard">Discard</button>
+  </div>
+</dialog>
+
+<script src="/pdf/i18n.js"></script>
+<script src="/pdf/pdf-lib.min.js"></script>
+<script type="module" src="/pdf/editor.mjs"></script>
+</body>
+</html>

@@ -3,7 +3,7 @@
 // page cannot press anything in it. Links, pictures, videos and text fields keep the system's menu.
 (() => {
   'use strict';
-  if (window.top !== window.self || location.protocol === 'app:' || location.hostname === 'app.localhost') return;
+  if (window.top !== window.self || location.protocol === 'app:' || /^(app|rmpdf)\.localhost$/.test(location.hostname)) return;
   if (!/^(https?|file):$/.test(location.protocol)) return;
   const typing = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.nodeName));
   window.addEventListener('keydown', (e) => {

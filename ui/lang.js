@@ -13,7 +13,7 @@
     var proto = location.protocol, host = (location.hostname || '').toLowerCase();
     if (proto !== 'http:' && proto !== 'https:') return;
     // The browser's own pages are http://app.localhost on Windows.
-    if (host === 'app.localhost') return;
+    if (/^(app|rmpdf)\.localhost$/.test(host)) return;
     var C = window.__RM_LANG || {};
     // The way to the browser, taken now: the phone app lends it to this script only while the script starts.
     var ipc0 = window.ipc;

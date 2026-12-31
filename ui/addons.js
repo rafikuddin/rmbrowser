@@ -13,7 +13,7 @@
   if (L.protocol !== 'http:' && L.protocol !== 'https:') return;
   var host = String(L.hostname || '').toLowerCase();
   // The browser's own pages (app.localhost on Windows) are never touched.
-  if (host === 'app.localhost' || /\.app\.localhost$/.test(host)) return;
+  if (/^(app|rmpdf)\.localhost$/.test(host) || /\.app\.localhost$/.test(host)) return;
   W.__rmAddons = 1;
   var C = W.__RM_CFG || {};
   var LIVE = C.live === true;

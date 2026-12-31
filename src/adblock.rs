@@ -181,7 +181,7 @@ pub fn wanted(page: &str) -> bool {
 }
 
 fn filters(s: &Switches, page: &str) -> bool {
-    (s.ads || s.trackers) && web(page).map_or(true, |(host, _)| host != "app.localhost" && !paused(&s.off, &host))
+    (s.ads || s.trackers) && web(page).map_or(true, |(host, _)| host != "app.localhost" && host != "rmpdf.localhost" && !paused(&s.off, &host))
 }
 
 /// The app says how the switches are set.

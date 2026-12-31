@@ -78,6 +78,8 @@ pub struct Settings {
     pub dark_pages: bool,
     /// The chat length and session limit shown on claude.ai (ui/claudeusage.js).
     pub claude_usage: bool,
+    /// The PDF editor (about:pdf) is offered in the menu.
+    pub pdf_editor: bool,
     /// Sites where every add-on is paused.
     pub addon_off_sites: Vec<String>,
     pub show_home: bool,  // Home button in the toolbar
@@ -156,6 +158,7 @@ impl Default for Settings {
             hide_cookie_popups: false,
             dark_pages: false,
             claude_usage: true,
+            pdf_editor: true,
             addon_off_sites: vec![],
             show_home: true,
             home_url: String::new(),

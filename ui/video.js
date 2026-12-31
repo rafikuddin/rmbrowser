@@ -7,7 +7,7 @@
   var W = window, D = document, L = W.location;
   if (W.__rmVideo || (L.protocol !== 'http:' && L.protocol !== 'https:')) return;
   var host = String(L.hostname || '').toLowerCase();
-  if (host === 'app.localhost' || /\.app\.localhost$/.test(host)) return;
+  if (/^(app|rmpdf)\.localhost$/.test(host) || /\.app\.localhost$/.test(host)) return;
   W.__rmVideo = 1;
 
   var isTop = false;

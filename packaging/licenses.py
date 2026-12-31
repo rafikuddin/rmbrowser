@@ -179,6 +179,25 @@ def main():
         ("StevenBlack/hosts (ad and tracker domain list) — Android only", "MIT", "Steven Black",
          "https://github.com/StevenBlack/hosts", [keep(MIT.format(who="Steven Black"))]),
     ]
+    # The PDF editor's libraries are copied into ui/pdf, each with its license file.
+    def pdf(name):
+        return keep((ROOT / "ui" / "pdf" / f"LICENSE-{name}.txt").read_text(encoding="utf-8").replace("\r\n", "\n").strip())
+
+    extra += [
+        ("PDF.js 6.4.299", "Apache-2.0", "Mozilla", "https://mozilla.github.io/pdf.js/", [pdf("pdfjs")]),
+        ("PDF.js image decoders (JBIG2, OpenJPEG)", "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause",
+         "Mozilla, the PDFium authors and the OpenJPEG authors", "https://github.com/mozilla/pdf.js",
+         [pdf("jbig2"), pdf("pdfjs-jbig2"), pdf("openjpeg"), pdf("pdfjs-openjpeg")]),
+        ("core-js (inside PDF.js)", "MIT", "Denis Pushkarev, CoreJS Company", "https://github.com/zloirock/core-js",
+         [keep(MIT.format(who="2013-2025 Denis Pushkarev, 2025-2026 CoreJS Company"))]),
+        ("pdf-lib 1.17.1", "MIT", "Andrew Dillon", "https://pdf-lib.js.org", [pdf("pdf-lib")]),
+        ("@pdf-lib/standard-fonts (inside pdf-lib)", "MIT", "Andrew Dillon",
+         "https://github.com/Hopding/standard-fonts", [pdf("standard-fonts")]),
+        ("@pdf-lib/upng (inside pdf-lib)", "MIT", "photopea", "https://github.com/Hopding/upng", [pdf("upng")]),
+        ("pako (inside pdf-lib)", "MIT AND Zlib", "Vitaly Puzrin and Andrey Tupitsin",
+         "https://github.com/nodeca/pako", [pdf("pako")]),
+        ("tslib (inside pdf-lib)", "0BSD", "Microsoft Corp.", "https://github.com/microsoft/tslib", [pdf("tslib")]),
+    ]
     rows = [{"n": n, "v": "", "l": l, "a": a, "u": u, "t": t} for n, l, a, u, t in extra] + rows
 
     body = json.dumps({"packages": rows, "texts": texts}, ensure_ascii=False, separators=(",", ":"))
