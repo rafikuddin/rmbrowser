@@ -1,9 +1,31 @@
-//! A web address given on the command line: this is how Windows (and Linux) hand a link to RM Browser when another app
+//! A web address or a file given on the command line: this is how Windows (and Linux) hand a link to RM Browser when another app
 //! opens it with RM Browser. Also a web page file opened with it, and starting RM Browser again after it has quit.
 
 /// The first web address among the program's arguments (the program's own name is not one of them).
 pub fn from_args(mut args: impl Iterator<Item = String>) -> Option<String> {
     args.find_map(|a| web_address(&a).or_else(|| page_file(&a)))
+}
+
+/// The first PDF file among the program's arguments.
+pub fn pdf_from_args(mut args: impl Iterator<Item = String>) -> Option<std::path::PathBuf> {
+    args.find_map(|a| pdf_file(&a))
+}
+
+/// The path, when the text names a PDF file that exists (as a path or a file: address).
+pub fn pdf_file(arg: &str) -> Option<std::path::PathBuf> {
+    let path = local_path(arg)?;
+    let kind = path.extension()?.to_str()?.to_ascii_lowercase();
+    (kind == "pdf" && path.is_file()).then_some(path)
+}
+
+fn local_path(arg: &str) -> Option<std::path::PathBuf> {
+    if arg.starts_with("file:") {
+        url::Url::parse(arg).ok()?.to_file_path().ok()
+    } else if arg.starts_with('-') || arg.is_empty() {
+        None
+    } else {
+        std::path::absolute(arg).ok()
+    }
 }
 
 /// `Some(address)` when the text is a plain http or https address that is safe to open in a tab.
@@ -34,13 +56,7 @@ pub fn web_address(arg: &str) -> Option<String> {
 /// `Some(file: address)` when the text names a web page file that exists: a double click or "Open with" hands it over
 /// as a path (Windows) or a file: address (Linux). Other kinds of file are not opened.
 pub fn page_file(arg: &str) -> Option<String> {
-    let path = if arg.starts_with("file:") {
-        url::Url::parse(arg).ok()?.to_file_path().ok()?
-    } else if arg.starts_with('-') || arg.is_empty() {
-        return None;
-    } else {
-        std::path::absolute(arg).ok()?
-    };
+    let path = local_path(arg)?;
     let kind = path.extension()?.to_str()?.to_ascii_lowercase();
     if !matches!(kind.as_str(), "htm" | "html" | "shtml" | "xhtml") || !path.is_file() {
         return None;
@@ -101,6 +117,13 @@ mod file_tests {
         assert_eq!(page_file(dir.join("gone.html").to_str().unwrap()), None);
         assert_eq!(page_file("--flag.html"), None);
         assert_eq!(from_args(["--x".to_string(), address.clone()].into_iter()), Some(address));
+        let pdf = dir.join("Scan 3.PDF");
+        std::fs::write(&pdf, "%PDF-1.7").unwrap();
+        assert_eq!(pdf_file(pdf.to_str().unwrap()), Some(pdf.clone()));
+        assert_eq!(pdf_file(url::Url::from_file_path(&pdf).unwrap().as_str()), Some(pdf.clone()));
+        assert_eq!(pdf_file(other.to_str().unwrap()), None);
+        assert_eq!(pdf_file(dir.join("gone.pdf").to_str().unwrap()), None);
+        assert_eq!(pdf_from_args(["--x".to_string(), pdf.display().to_string()].into_iter()), Some(pdf));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

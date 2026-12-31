@@ -9,24 +9,25 @@ mod ask;
 mod browser;
 mod cloud;
 mod defaultbrowser;
+mod devside;
 mod dialogs;
 mod dlctl;
-mod files;
 mod favicon;
-mod thumb;
-mod pagetools;
-mod devside;
+mod files;
 mod hls;
 mod launch;
 mod netblock;
 mod oauth;
+mod pagetools;
 mod passwords;
+mod pdffile;
 mod permissions;
 mod secrets;
 mod sites;
 mod state;
 mod suggest;
 mod textutil;
+mod thumb;
 mod token_store;
 mod translate;
 mod update;
@@ -58,6 +59,12 @@ pub enum UserEvent {
     Shown(u32),
     /// The page of a tab called window.close().
     PageClose(u32),
+    /// The PDF editor of this tab asks to open a file or to save one.
+    PdfPage(u32, String),
+    /// The window for choosing a PDF was closed: the tab and the file (Err: no window could be shown).
+    PdfChosen(u32, Result<Option<std::path::PathBuf>, String>),
+    /// Saving a PDF back to its file ended: the tab and "ok", "changed" or "failed".
+    PdfSaved(u32, &'static str),
     /// The sign-in page of the backup account: opens in a tab that closes itself when the sign-in is over.
     SignInTab(String),
     /// A download started: the tab it came from, the file name and the folder it goes to.
@@ -163,6 +170,8 @@ fn main() {
                 app.on_resized();
             }
             Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => app.focus_changed(focused),
+            // macOS hands over a file opened with RM Browser this way, not as an argument
+            Event::Opened { urls } => app.open_files(urls.iter().map(|u| u.to_string())),
             Event::UserEvent(ev) => {
                 app.on_event(ev);
                 if app.quit_requested() {

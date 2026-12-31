@@ -240,6 +240,38 @@ pub(crate) fn run(cmd: &Cmd, limit: Duration) -> Outcome {
     Outcome::Failed(line.chars().take(120).collect())
 }
 
+/// The window that asks for a PDF file, for each system.
+pub(crate) fn pdf_cmds() -> Vec<Cmd> {
+    if cfg!(windows) {
+        let script = "Add-Type -AssemblyName System.Windows.Forms\n\
+            [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n\
+            $owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}\n\
+            $d = New-Object System.Windows.Forms.OpenFileDialog\n\
+            $d.Title = 'Open PDF'\n\
+            $d.Filter = 'PDF (*.pdf)|*.pdf'\n\
+            if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }\n";
+        let mut cmd = windows_cmd(false, "", "");
+        cmd.args.pop();
+        cmd.args.push(ps_encode(script));
+        vec![cmd]
+    } else if cfg!(target_os = "macos") {
+        let script = "POSIX path of (choose file with prompt \"Open PDF\" of type {\"com.adobe.pdf\"})";
+        vec![Cmd { program: "osascript".into(), args: vec!["-e".into(), script.into()], envs: vec![] }]
+    } else {
+        let zenity = ["--file-selection", "--title=Open PDF", "--file-filter=PDF | *.pdf *.PDF"];
+        let kdialog = ["--getopenfilename", ".", "*.pdf *.PDF", "--title", "Open PDF"];
+        vec![
+            Cmd { program: "zenity".into(), args: strings(&zenity), envs: vec![] },
+            Cmd { program: "kdialog".into(), args: strings(&kdialog), envs: vec![] },
+        ]
+    }
+}
+
+/// Asks for a PDF file to open. Ok(None) when the window is closed without choosing.
+pub fn pick_pdf() -> Result<Option<PathBuf>, String> {
+    answer(pdf_cmds(), "No window for choosing files was found. Install zenity or kdialog.")
+}
+
 fn pick(save: bool, dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     let dir_s = dir.to_string_lossy().to_string();
     let (cmds, missing): (Vec<Cmd>, &str) = if cfg!(windows) {
@@ -249,6 +281,11 @@ fn pick(save: bool, dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     } else {
         (linux_cmds(save, &dir_s, name), "No window for choosing files was found. Install zenity or kdialog.")
     };
+    answer(cmds, missing)
+}
+
+/// Runs the first of these programs that is there and reads the path the person chose.
+fn answer(cmds: Vec<Cmd>, missing: &str) -> Result<Option<PathBuf>, String> {
     for c in &cmds {
         match run(c, DIALOG_LIMIT) {
             Outcome::Chosen(text) => {

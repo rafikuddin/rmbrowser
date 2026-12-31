@@ -11,6 +11,8 @@ pub const PROG_ID: &str = "RMBrowserURL";
 pub const APP_NAME: &str = "RM Browser";
 /// The name Windows knows web page files opened with RM Browser by.
 pub const FILE_PROG_ID: &str = "RMBrowserHTML";
+/// The name Windows knows PDF files opened with RM Browser by.
+pub const PDF_PROG_ID: &str = "RMBrowserPDF";
 /// Settings, on RM Browser's own page under Default apps. An older Windows ignores the end and shows the whole list.
 pub const SETTINGS_PAGE: &str = "ms-settings:defaultapps?registeredAppUser=RM%20Browser";
 
@@ -24,12 +26,18 @@ pub fn windows_entries(exe: &str) -> Vec<(String, Option<&'static str>, String)>
     let icon = format!("{exe},0");
     let with_address = format!("\"{exe}\" \"%1\"");
     let mut all: Vec<(String, Option<&'static str>, String)> = Vec::new();
-    for (id, title) in [(PROG_ID, "RM Browser URL"), (FILE_PROG_ID, "RM Browser HTML Document")] {
+    for (id, title) in
+        [(PROG_ID, "RM Browser URL"), (FILE_PROG_ID, "RM Browser HTML Document"), (PDF_PROG_ID, "PDF Document")]
+    {
         all.push((format!(r"{CLASSES}\{id}"), None, title.to_string()));
         all.push((format!(r"{CLASSES}\{id}\DefaultIcon"), None, icon.clone()));
         all.push((format!(r"{CLASSES}\{id}\shell\open\command"), None, with_address.clone()));
     }
     all.push((format!(r"{CLASSES}\{PROG_ID}"), Some("URL Protocol"), String::new()));
+    // "Open with" on a PDF file: the list shows this name and icon
+    all.push((format!(r"{CLASSES}\{PDF_PROG_ID}\Application"), Some("ApplicationName"), APP_NAME.to_string()));
+    all.push((format!(r"{CLASSES}\{PDF_PROG_ID}\Application"), Some("ApplicationIcon"), icon.clone()));
+    all.push((format!(r"{CLASSES}\.pdf\OpenWithProgids"), Some(PDF_PROG_ID), String::new()));
     all.push((client.clone(), None, APP_NAME.to_string()));
     all.push((format!(r"{client}\DefaultIcon"), None, icon.clone()));
     all.push((format!(r"{client}\shell\open\command"), None, format!("\"{exe}\"")));
@@ -42,6 +50,7 @@ pub fn windows_entries(exe: &str) -> Vec<(String, Option<&'static str>, String)>
     for ext in [".htm", ".html", ".shtml", ".xhtml"] {
         all.push((format!(r"{cap}\FileAssociations"), Some(ext), FILE_PROG_ID.to_string()));
     }
+    all.push((format!(r"{cap}\FileAssociations"), Some(".pdf"), PDF_PROG_ID.to_string()));
     all.push((
         r"HKCU\Software\RegisteredApplications".to_string(),
         Some(APP_NAME),
@@ -252,7 +261,13 @@ mod tests {
         assert_eq!(get(r"RMBrowserURL\shell\open\command", None), Some(r#""C:\Apps\RM Browser\rm-browser.exe" "%1""#));
         assert_eq!(get("URLAssociations", Some("https")), Some(PROG_ID));
         assert_eq!(get("FileAssociations", Some(".html")), Some(FILE_PROG_ID));
-        assert_eq!(get("RegisteredApplications", Some(APP_NAME)), Some(r"Software\Clients\StartMenuInternet\RM Browser\Capabilities"));
+        assert_eq!(get("FileAssociations", Some(".pdf")), Some(PDF_PROG_ID));
+        assert_eq!(get(r".pdf\OpenWithProgids", Some(PDF_PROG_ID)), Some(""));
+        assert_eq!(get(r"RMBrowserPDF\shell\open\command", None), Some(r#""C:\Apps\RM Browser\rm-browser.exe" "%1""#));
+        assert_eq!(
+            get("RegisteredApplications", Some(APP_NAME)),
+            Some(r"Software\Clients\StartMenuInternet\RM Browser\Capabilities")
+        );
         assert!(SETTINGS_PAGE.ends_with(&APP_NAME.replace(' ', "%20")));
     }
 }

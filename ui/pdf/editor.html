@@ -35,12 +35,16 @@ main{flex:1;overflow:auto;padding:16px}
 .bar{display:flex;align-items:center;gap:2px;color:var(--muted)}
 .bar span{margin-right:8px}
 .bar .tb{height:28px;padding:0 6px}
+/* beside "Save", "Save copy" is its icon alone where the row would not fit */
+@media (max-width:1400px){#write:not([hidden])~#save span{display:none}}
 .sheet{position:relative;background:#fff;box-shadow:var(--shadow);line-height:0}
 .sheet canvas{display:block;width:100%;height:100%}
 .sheet svg{position:absolute;inset:0;overflow:hidden;touch-action:none}
 .sheet svg [data-id]{cursor:move}
 .sheet svg .handle{cursor:nwse-resize}
-body[data-tool="text"] .sheet svg{cursor:text}
+body[data-tool="text"] .sheet svg,.sheet svg .line{cursor:text}
+.sheet svg .line{fill:transparent;stroke:#0b6e5f;stroke-opacity:.6}
+.sheet svg .line:hover{fill:rgba(11,110,95,.14);stroke-opacity:1}
 body[data-tool="hl"] .sheet svg,body[data-tool="white"] .sheet svg,body[data-tool="pen"] .sheet svg,body.placing .sheet svg{cursor:crosshair}
 body:not([data-tool="select"]) .sheet svg [data-id]{cursor:inherit}
 .sheet textarea{position:absolute;z-index:2;margin:0;padding:0;border:0;outline:1px dashed var(--accent);background:transparent;font-family:Helvetica,Arial,sans-serif;line-height:1.2;white-space:pre;overflow:hidden;resize:none}
@@ -60,6 +64,7 @@ dialog h2{margin:0 0 10px;font-size:16px}
   <button class="tb need" id="add" title="Add PDF"><svg class="ic" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM12 11v6M9 14h6"/></svg><span>Add PDF</span></button>
   <span class="sep"></span>
   <button class="tb need tool" data-t="select" aria-pressed="true" title="Select"><svg class="ic" viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></svg><span>Select</span></button>
+  <button class="tb need tool" data-t="edit" aria-pressed="false" title="Edit text"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6V4h11v2M9.5 4v12M7 16h5M14 20l1-4 5-5 3 3-5 5z"/></svg><span>Edit text</span></button>
   <button class="tb need tool" data-t="text" aria-pressed="false" title="Text"><svg class="ic" viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg><span>Text</span></button>
   <button class="tb need tool" data-t="hl" aria-pressed="false" title="Highlight"><svg class="ic" viewBox="0 0 24 24"><path d="M9 11l6-6 4 4-6 6H9zM4 20h16"/></svg><span>Highlight</span></button>
   <button class="tb need tool" data-t="pen" aria-pressed="false" title="Draw"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20l4-1L19 8l-3-3L5 16z"/></svg><span>Draw</span></button>
@@ -74,6 +79,7 @@ dialog h2{margin:0 0 10px;font-size:16px}
   <span class="gap"></span>
   <button class="tb need" id="zout" title="Zoom out" aria-label="Zoom out">&minus;</button>
   <button class="tb need" id="zin" title="Zoom in" aria-label="Zoom in">+</button>
+  <button class="tb pri need" id="write" title="Save" hidden><svg class="ic" viewBox="0 0 24 24"><path d="M5 4h11l4 4v12H4V5zM8 4v5h7V4M7 20v-6h10v6"/></svg><span>Save</span></button>
   <button class="tb pri need" id="save" title="Save copy"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg><span>Save copy</span></button>
 </header>
 <main id="main">

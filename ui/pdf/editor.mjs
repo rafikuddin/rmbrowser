@@ -1,7 +1,10 @@
 // The PDF editor of RM Browser (about:pdf). pdf.js draws the pages, what the person adds is kept as a list of items
 // per page in the page's own units (points, origin bottom-left), and pdf-lib writes them into a copy of the file.
-// The file is read here and nothing is sent anywhere: the page's security policy does not allow any request.
+// The file is read here and nothing is sent anywhere: the page's security policy allows requests to the editor's own
+// origin only. A file opened from the computer comes from there by a token, and "Save" hands it back to the browser.
 import * as pdfjs from '/pdf/pdf.min.mjs';
+import { lines } from '/pdf/lines.mjs';
+import { stripText, sweep } from '/pdf/strip.mjs';
 
 pdfjs.GlobalWorkerOptions.workerSrc = '/pdf/pdf.worker.min.mjs';
 
@@ -10,7 +13,7 @@ const NS = 'http://www.w3.org/2000/svg';
 const FONT = 'Helvetica, Arial, sans-serif';
 const main = $('#main'), list = $('#pages');
 
-let sources = [];   // { bytes, pages: [pdf.js pages] }
+let sources = [];   // { bytes, pages: [pdf.js pages], text: [the lines of each page, once asked for] }
 let pages = [];     // { key, src, index, rot, items }: plain data, so that Undo can keep copies of it
 const images = [];  // data: addresses of pictures and signatures, items point into it
 let tool = 'select';
@@ -19,6 +22,11 @@ let placing = null;    // { img, width, ratio }: a picture that waits for a clic
 let editing = null;    // the open text box
 let undoList = [];
 let dirty = false;
+let clean = '[]';        // the pages as they were opened or last saved
+// the token of the file on this computer that is open, which "Save" writes to (none for a dropped file)
+let file = new URLSearchParams(location.search).get('file');
+let dialog = !!window.ipc;   // the browser can show the system's window for choosing a file
+const tell = what => window.ipc?.postMessage('rmpdf:' + what);
 let zoom = 1;
 let nextId = 1;
 let name = 'document';
@@ -26,6 +34,7 @@ let name = 'document';
 const color = { select: '#111111', text: '#111111', hl: '#ffd400', pen: '#1a47c8' };
 const size = { text: 14, pen: 2 };
 const SIZES = { text: [8, 10, 12, 14, 18, 24, 32, 48, 72], pen: [1, 2, 4, 8, 14] };
+const FAMILIES = { sans: FONT, serif: '"Times New Roman", Times, serif', mono: '"Courier New", Courier, monospace' };
 
 // ---------------------------------------------------------------- small helpers
 let msgTimer;
@@ -90,7 +99,93 @@ async function paintPage(view) {
     transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0],
   });
   try { await view.task.promise; } catch (e) { if (e?.name !== 'RenderingCancelledException') view.drawn = false; }
+  if (tool === 'edit' && view.drawn) findLines(view.key);
 }
+
+// The lines of text of a page, for "Edit text".
+async function findLines(key) {
+  const p = pageOf(key);
+  if (!p) return;
+  const source = sources[p.src];
+  if (!source.text[p.index]) {
+    source.text[p.index] = source.pages[p.index].getTextContent().then(content => {
+      const found = lines(content).map(l => ({ ...l, family: content.styles[l.font]?.fontFamily }));
+      source.text[p.index] = found;
+      return found;
+    });
+  }
+  const found = await source.text[p.index];
+  if (sources[p.src] !== source || tool !== 'edit') return;
+  drawItems(key);
+  if (!found.length) say('This page has no text that can be changed. It may be a scanned picture.');
+}
+
+// a place a little above (or below) the start of a line, in the page's units
+const above = (at, d) => {
+  const [s, c] = sinCos(at.angle);
+  return [at.x - s * d, at.y + c * d];
+};
+
+// how much narrower or wider the look-alike font has to be to take the room the old one took
+let ruler;
+function squeeze(it) {
+  ruler = ruler || document.createElement('canvas').getContext('2d');
+  ruler.font = fontOf(it, 100);
+  const wide = ruler.measureText(it.from.text).width * it.from.size / 100;
+  return wide ? Math.min(1.25, Math.max(0.75, it.from.width / wide)) : 1;
+}
+
+const fontOf = (it, px) => `${it.italic ? 'italic ' : ''}${it.bold ? 'bold ' : ''}${px}px ${FAMILIES[it.family] || FONT}`;
+
+// the paper colour and the ink colour of a line, read from the drawn page
+function colours(view, line) {
+  const ratio = view.canvas.width / view.vp.width;
+  const [s, c] = sinCos(line.angle);
+  const corners = [above(line, 0.9 * line.size), above({ ...line, x: line.x + c * line.width, y: line.y + s * line.width }, -0.25 * line.size)]
+    .map(q => view.vp.convertToViewportPoint(...q).map(v => Math.round(v * ratio)));
+  const x = Math.max(0, Math.min(corners[0][0], corners[1][0])), y = Math.max(0, Math.min(corners[0][1], corners[1][1]));
+  const w = Math.max(1, Math.abs(corners[1][0] - corners[0][0])), h = Math.max(1, Math.abs(corners[1][1] - corners[0][1]));
+  let data = [];
+  try { data = view.canvas.getContext('2d').getImageData(x, y, w, h).data; } catch (e) { console.warn(e); }
+  const shades = new Map();
+  for (let i = 0; i < data.length; i += 4) {
+    const k = (data[i] >> 3) << 10 | (data[i + 1] >> 3) << 5 | data[i + 2] >> 3;
+    const v = shades.get(k) || [0, 0, 0, 0];
+    v[0]++; v[1] += data[i]; v[2] += data[i + 1]; v[3] += data[i + 2];
+    shades.set(k, v);
+  }
+  const all = [...shades.values()].map(v => [v[0], v[1] / v[0], v[2] / v[0], v[3] / v[0]]);
+  const paper = all.sort((a, b) => b[0] - a[0])[0] || [1, 255, 255, 255];
+  const far = v => Math.hypot(v[1] - paper[1], v[2] - paper[2], v[3] - paper[3]);
+  const most = Math.max(0, ...all.map(far));
+  const ink = all.filter(v => far(v) > 0.75 * most);
+  const mean = (list, i) => list.reduce((n, v) => n + v[i] * v[0], 0) / list.reduce((n, v) => n + v[0], 0);
+  const hex = rgb => '#' + rgb.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+  return {
+    bg: hex([paper[1], paper[2], paper[3]]),
+    color: most > 40 ? hex([1, 2, 3].map(i => mean(ink, i))) : paper[1] + paper[2] + paper[3] > 380 ? '#000000' : '#ffffff',
+  };
+}
+
+// a change to a line of the page's own text, begun as the line itself
+function editOf(view, line) {
+  let font;
+  try { font = view.page.commonObjs.get(line.font); } catch { font = null; }
+  const full = font?.name || '';
+  const family = /mono|courier|consol/i.test(full) || line.family === 'monospace' ? 'mono'
+    : /arial|helvetica|calibri|verdana|sans/i.test(full) ? 'sans'
+    : /times|roman|georgia|cambria|serif|book/i.test(full) || line.family === 'serif' ? 'serif' : 'sans';
+  const { x, y, angle, size, width, text } = line;
+  return {
+    id: nextId++, type: 'edit', x, y, angle, size, text, family,
+    bold: !!font?.bold || /bold|black|heavy/i.test(full),
+    italic: !!font?.italic || /italic|oblique/i.test(full),
+    ...colours(view, line),
+    from: { x, y, angle, size, width, text },
+  };
+}
+
+const isEdited = (p, line) => p.items.some(i => i.type === 'edit' && Math.abs(i.from.x - line.x) < 0.5 && Math.abs(i.from.y - line.y) < 0.5);
 
 const PAGE_BUTTONS = [
   ['rotate', 'Rotate page', 'M20 11a8 8 0 10-2 6M20 5v6h-6'],
@@ -136,7 +231,7 @@ function layout() {
     const svg = el('svg', { width: vp.width, height: vp.height, translate: 'no' }, layer);
     sheet.append(canvas, svg);
     section.append(bar, sheet);
-    const view = { page: sources[p.src].pages[p.index], sheet, canvas, svg, layer, vp, scale, drawn: false };
+    const view = { key: p.key, page: sources[p.src].pages[p.index], sheet, canvas, svg, layer, vp, scale, drawn: false };
     views.set(p.key, view);
     svg.addEventListener('pointerdown', e => press(e, p.key));
     return section;
@@ -169,7 +264,16 @@ const penPath = pts => 'M' + pts.map(p => `${p[0]} ${p[1]}`).join(' L') + (pts.l
 
 function itemNode(it, scale) {
   const g = el('g', { 'data-id': it.id });
-  if (it.type === 'text') {
+  if (it.type === 'edit') {
+    const from = it.from;
+    g.append(el('rect', { x: -0.5, y: -0.95 * from.size, width: from.width + 1, height: 1.25 * from.size, fill: it.bg, transform: placed(from) }));
+    if (it.text && !(editing && editing.id === it.id)) {
+      const text = el('text', { fill: it.color, transform: `${placed(it)} scale(${squeeze(it)} 1)` });
+      text.setAttribute('style', `font:${fontOf(it, it.size)};white-space:pre`);
+      text.textContent = it.text;
+      g.append(text);
+    }
+  } else if (it.type === 'text') {
     g.setAttribute('transform', placed(it));
     const text = el('text', { 'font-size': it.size, 'font-family': FONT, fill: it.color });
     text.setAttribute('style', 'white-space:pre');
@@ -200,8 +304,17 @@ function drawItems(key) {
   const view = views.get(key), p = pageOf(key);
   if (!view || !p) return;
   view.layer.replaceChildren();
+  if (tool === 'edit') {
+    const found = sources[p.src].text[p.index];
+    if (Array.isArray(found)) {
+      found.forEach((l, i) => {
+        if (isEdited(p, l)) return;
+        view.layer.append(el('rect', { class: 'line', 'data-line': i, x: 0, y: -0.95 * l.size, width: l.width, height: 1.25 * l.size, transform: placed(l), 'stroke-width': 1 / view.scale, 'stroke-dasharray': 3 / view.scale }));
+      });
+    }
+  }
   for (const it of p.items) {
-    if (editing && editing.id === it.id) continue;
+    if (editing && editing.id === it.id && it.type !== 'edit') continue;
     const g = itemNode(it, view.scale);
     view.layer.append(g);
     const picked = selected && selected.id === it.id;
@@ -225,7 +338,8 @@ function select(next) {
   if (next) drawItems(next.key);
   const it = itemOf(next);
   if (it && it.color) $('#color').value = it.color;
-  if (it && (it.type === 'text' || it.type === 'pen')) sizes(it.type, it.type === 'text' ? it.size : it.w);
+  if (it && (it.type === 'text' || it.type === 'edit')) sizes('text', it.size);
+  if (it && it.type === 'pen') sizes('pen', it.w);
   buttons();
 }
 
@@ -245,7 +359,7 @@ function undo() {
   if (last === undefined) return;
   pages = JSON.parse(last);
   selected = null;
-  dirty = undoList.length > 0;
+  dirty = JSON.stringify(pages) !== clean;
   layout();
 }
 
@@ -276,6 +390,16 @@ function press(e, key) {
   const node = e.target.closest('[data-id]');
   const hit = node && p.items.find(i => i.id === Number(node.dataset.id));
   const before = JSON.stringify(pages);
+
+  if (tool === 'edit') {
+    if (hit && hit.type === 'edit') write(key, hit, before);
+    else if (e.target.dataset.line !== undefined) {
+      const it = editOf(view, sources[p.src].text[p.index][Number(e.target.dataset.line)]);
+      p.items.push(it);
+      write(key, it, before);
+    }
+    return;
+  }
 
   if (tool === 'text') {
     if (hit && hit.type === 'text') write(key, hit, before);
@@ -350,7 +474,7 @@ list.addEventListener('dblclick', e => {
   if (!sheet || tool !== 'select') return;
   const key = sheet.dataset.key, p = pageOf(key);
   const it = selected && itemOf(selected);
-  if (it && it.type === 'text' && p.items.includes(it)) write(key, it, JSON.stringify(pages));
+  if (it && (it.type === 'text' || it.type === 'edit') && p.items.includes(it)) write(key, it, JSON.stringify(pages));
 });
 
 // ---------------------------------------------------------------- typing
@@ -360,17 +484,21 @@ function write(key, it, before) {
   area.value = it.text;
   area.spellcheck = false;
   area.setAttribute('aria-label', 'Text');
-  const [x, y] = view.vp.convertToViewportPoint(it.x, it.y);
-  Object.assign(area.style, { left: `${x}px`, top: `${y}px`, fontSize: `${it.size * view.scale}px`, color: it.color });
+  const old = it.type === 'edit';
+  const [x, y] = view.vp.convertToViewportPoint(...(old ? above(it, 0.95 * it.size) : [it.x, it.y]));
+  Object.assign(area.style, { left: `${x}px`, top: `${y}px`, color: it.color });
+  if (old) Object.assign(area.style, { background: it.bg, font: fontOf(it, it.size * view.scale), lineHeight: '1.25' });
+  else area.style.fontSize = `${it.size * view.scale}px`;
   const grow = () => {
     const lines = area.value.split('\n');
     const ctx = view.canvas.getContext('2d');
     ctx.save();
-    ctx.font = `${it.size * view.scale}px ${FONT}`;
+    ctx.font = old ? fontOf(it, it.size * view.scale) : `${it.size * view.scale}px ${FONT}`;
     const wide = Math.max(...lines.map(l => ctx.measureText(l).width));
     ctx.restore();
-    area.style.width = `${wide + it.size * view.scale * 2}px`;
-    area.style.height = `${lines.length * 1.2 * it.size * view.scale + 4}px`;
+    // the box hides the whole old line while the new words are typed
+    area.style.width = `${Math.max(wide + it.size * view.scale * 2, old ? it.from.width * view.scale + 2 : 0)}px`;
+    area.style.height = `${lines.length * 1.25 * it.size * view.scale + (old ? 0 : 4)}px`;
   };
   editing = { key, id: it.id, area, before, was: it.text };
   selected = null;
@@ -380,16 +508,17 @@ function write(key, it, before) {
   area.addEventListener('input', grow);
   area.addEventListener('blur', e => {
     const to = e.relatedTarget?.id;
-    commit();
+    commit(to === 'color' || to === 'size');
     // going to the colour or size box: they then change the text just typed
     if ((to === 'color' || to === 'size') && itemOf({ key, id: it.id })) select({ key, id: it.id });
   });
-  area.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); commit(); } });
+  area.addEventListener('keydown', e => { if (e.key === 'Escape' || (old && e.key === 'Enter')) { e.preventDefault(); commit(); } });
   area.focus();
   buttons();
 }
 
-function commit() {
+// keep: a line whose words were not changed stays picked up, for a new colour or size
+function commit(keep) {
   if (!editing) return;
   const { key, id, area, before, was } = editing;
   editing = null;
@@ -397,9 +526,20 @@ function commit() {
   const text = area.value.replace(/\t/g, '    ').replace(/\s+$/, '');
   area.remove();
   if (!it) return;
-  if (!text.trim()) p.items = p.items.filter(i => i !== it);
-  else it.text = text;
-  if (text !== was && (was || text.trim())) remember(before);
+  if (it.type === 'edit') {
+    it.text = text.replace(/\n/g, ' ');
+    const f = it.from;
+    const same = it.text === f.text && it.x === f.x && it.y === f.y && it.size === f.size;
+    if (same && !keep && it.text === was) {
+      // nothing was typed: unless its colour was changed, this is not a change at all
+      if (!JSON.parse(before).some(q => q.items.some(i => i.id === it.id))) p.items = p.items.filter(i => i !== it);
+    }
+    if (it.text !== was) remember(before);
+  } else {
+    if (!text.trim()) p.items = p.items.filter(i => i !== it);
+    else it.text = text;
+    if (text !== was && (was || text.trim())) remember(before);
+  }
   drawItems(key);
   buttons();
 }
@@ -407,7 +547,8 @@ function commit() {
 // ---------------------------------------------------------------- tools
 function sizes(kind, value) {
   const s = $('#size');
-  s.replaceChildren(...SIZES[kind].map(n => new Option(String(n), String(n))));
+  const list = SIZES[kind].includes(value) ? SIZES[kind] : [...SIZES[kind], value].sort((a, b) => a - b);
+  s.replaceChildren(...list.map(n => new Option(String(Math.round(n * 10) / 10), String(n))));
   s.value = String(value);
 }
 
@@ -420,6 +561,11 @@ function setTool(t) {
   if (color[t]) $('#color').value = color[t];
   if (t === 'pen') sizes('pen', size.pen);
   else if (t === 'text' || t === 'select') sizes('text', size.text);
+  pages.forEach(p => {
+    drawItems(p.key);
+    if (t === 'edit' && views.get(p.key)?.drawn) findLines(p.key);
+  });
+  if (t === 'edit') say('Click a line of text to change it. Clear the box to remove the line.');
   buttons();
 }
 
@@ -430,6 +576,9 @@ function buttons() {
     $('#undo').disabled = undoList.length === 0;
     $('#del').disabled = !selected;
   }
+  // "Save" writes to the file itself, so it is there only for a file of this computer
+  $('#write').hidden = !file;
+  $('#save').classList.toggle('pri', !file);
 }
 
 function stopPlacing() {
@@ -451,6 +600,12 @@ $('#color').addEventListener('change', e => {
 });
 $('#size').addEventListener('change', e => {
   const it = itemOf(selected), v = Number(e.target.value);
+  if (it?.type === 'edit') {
+    remember();
+    it.size = v;
+    drawItems(selected.key);
+    return;
+  }
   const kind = it ? it.type : tool === 'pen' ? 'pen' : 'text';
   if (!size[kind]) return;
   size[kind] = v;
@@ -473,7 +628,7 @@ document.addEventListener('keydown', e => {
   if (e.target.closest('textarea,input,select,dialog')) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (ctrl && k === 'z') { e.preventDefault(); undo(); }
-  else if (ctrl && k === 's') { e.preventDefault(); save(); }
+  else if (ctrl && k === 's') { e.preventDefault(); if (file && !e.shiftKey) writeBack(); else save(); }
   else if (ctrl && k === 'o') { e.preventDefault(); askOpen(); }
   else if (e.key === 'Delete' || e.key === 'Backspace') { if (selected) { e.preventDefault(); removeSelected(); } }
   else if (e.key === 'Escape') { stopPlacing(); select(null); }
@@ -487,16 +642,16 @@ async function read(file) {
   const doc = await pdfjs.getDocument({ data: bytes.slice(), useWasm: false, wasmUrl: '/pdf/', useSystemFonts: true }).promise;
   const list = [];
   for (let i = 1; i <= doc.numPages; i++) list.push(await doc.getPage(i));
-  return { bytes, pages: list };
+  return { bytes, pages: list, text: [] };
 }
 
-async function load(files, append) {
+async function load(files, append, fromComputer) {
   commit();
   say('Opening…', true);
   let failed = false;
-  for (const file of files) {
+  for (const chosen of files) {
     let source;
-    try { source = await read(file); } catch (e) {
+    try { source = await read(chosen); } catch (e) {
       console.warn(e);
       failed = true;
       continue;
@@ -509,11 +664,17 @@ async function load(files, append) {
       dirty = false;
       zoom = 1;
       main.scrollTop = 0;
-      name = file.name.replace(/\.pdf$/i, '') || 'document';
-      document.title = file.name;
+      name = chosen.name.replace(/\.pdf$/i, '') || 'document';
+      document.title = chosen.name;
+      if (file && !fromComputer) {
+        file = null;
+        tell('forget');
+        history.replaceState(null, '', '/pdf');
+      }
     } else remember();
     const src = sources.push(source) - 1;
     source.pages.forEach((_, index) => pages.push({ key: `p${nextId++}`, src, index, rot: 0, items: [] }));
+    if (!append) clean = JSON.stringify(pages);
     append = true;
   }
   stopPlacing();
@@ -522,17 +683,19 @@ async function load(files, append) {
 }
 
 let wanted = null;
+// the system's window gives a path, so the file can be saved in place; the page's own file box does not
+const choose = () => { if (dialog) tell('open'); else $('#fpdf').click(); };
 function askOpen() {
   if (dirty) {
     wanted = null;
     $('#dropbox').showModal();
-  } else $('#fpdf').click();
+  } else choose();
 }
 $('#keep').addEventListener('click', () => $('#dropbox').close());
 $('#discard').addEventListener('click', () => {
   $('#dropbox').close();
   if (wanted) load([wanted], false);
-  else $('#fpdf').click();
+  else choose();
 });
 $('#open').addEventListener('click', askOpen);
 $('#open2').addEventListener('click', askOpen);
@@ -646,7 +809,7 @@ function stamp(L, page, img, it, w, h) {
 // fonts into a picture of the text.
 function textPicture(it, lines) {
   const k = 4, c = document.createElement('canvas'), ctx = c.getContext('2d');
-  const font = `${it.size * k}px ${FONT}`;
+  const font = fontOf(it, it.size * k);
   ctx.font = font;
   c.width = Math.ceil(Math.max(...lines.map(l => ctx.measureText(l).width)) + it.size * k * 0.3);
   c.height = Math.ceil((lines.length * 1.2 + 0.3) * it.size * k);
@@ -654,6 +817,39 @@ function textPicture(it, lines) {
   ctx.fillStyle = it.color;
   lines.forEach((l, i) => ctx.fillText(l, 0, (0.8 + i * 1.2) * it.size * k));
   return { url: c.toDataURL('image/png'), w: c.width / k, h: c.height / k };
+}
+
+const STANDARD = {
+  sans: ['Helvetica', 'HelveticaBold', 'HelveticaOblique', 'HelveticaBoldOblique'],
+  serif: ['TimesRoman', 'TimesRomanBold', 'TimesRomanItalic', 'TimesRomanBoldItalic'],
+  mono: ['Courier', 'CourierBold', 'CourierOblique', 'CourierBoldOblique'],
+};
+
+// The new words of a line. `gone` says how the old ones fared: what could not be taken out is painted over.
+async function rewrite(L, out, page, it, gone, embedded) {
+  const f = it.from, [s, c] = sinCos(f.angle);
+  const covered = gone.missed || !gone.visible;
+  if (covered) {
+    const down = 0.3 * f.size;
+    page.drawRectangle({ x: f.x - 0.5 * c + down * s, y: f.y - 0.5 * s - down * c, width: f.width + 1, height: 1.25 * f.size, rotate: L.degrees(f.angle), color: rgbOf(L, it.bg) });
+  }
+  if (!it.text) return covered;
+  const which = STANDARD[it.family][(it.bold ? 1 : 0) + (it.italic ? 2 : 0)];
+  if (!embedded.has(which)) embedded.set(which, await out.embedFont(L.StandardFonts[which]));
+  const font = embedded.get(which);
+  let k = 1;
+  try { k = Math.min(1.25, Math.max(0.75, f.width / font.widthOfTextAtSize(f.text, f.size))); } catch { /* letters it does not have */ }
+  try {
+    font.encodeText(it.text);
+  } catch {
+    const pic = textPicture(it, [it.text]), [x, y] = above(it, 0.8 * it.size);
+    stamp(L, page, await out.embedPng(pic.url), { ...it, x, y }, pic.w, pic.h);
+    return covered;
+  }
+  page.pushOperators(L.pushGraphicsState(), L.setCharacterSqueeze(k * 100));
+  page.drawText(it.text, { x: it.x, y: it.y, size: it.size, font, color: rgbOf(L, it.color), rotate: L.degrees(it.angle) });
+  page.pushOperators(L.popGraphicsState());
+  return covered;
 }
 
 async function put(L, out, page, it, font, embedded) {
@@ -706,24 +902,39 @@ async function build() {
     }
     pages.forEach(p => out.addPage(copies.get(p.key)));
   }
+  // first the old words of the changed lines leave their pages, then everything new is drawn
+  const gone = new Map(); // item -> how its old words fared
+  for (let n = 0; n < pages.length; n++) {
+    const changed = pages[n].items.filter(i => i.type === 'edit');
+    if (!changed.length) continue;
+    const got = await stripText(L, out, out.getPage(n), changed.map(i => i.from));
+    changed.forEach((it, i) => gone.set(it, got[i]));
+  }
+  if (gone.size) sweep(L, out);
   const font = await out.embedFont(L.StandardFonts.Helvetica);
   const embedded = new Map();
+  let covered = false;
   for (let n = 0; n < pages.length; n++) {
     const p = pages[n], page = out.getPage(n);
     if (p.rot) page.setRotation(L.degrees((page.getRotation().angle + p.rot) % 360));
-    for (const it of p.items) await put(L, out, page, it, font, embedded);
+    // changed lines first, so that highlights and drawings stay on top of them
+    for (const it of p.items) if (it.type === 'edit' && await rewrite(L, out, page, it, gone.get(it), embedded)) covered = true;
+    for (const it of p.items) if (it.type !== 'edit') await put(L, out, page, it, font, embedded);
   }
-  return out.save();
+  return { bytes: await out.save(), covered };
 }
 
-let last = null, saving = false;
+let last = null, saving = false, written = null;
+const COVERED = 'Some old text could not be removed, so it was covered.';
+
 async function save() {
   commit();
   if (saving || !pages.length) return;
   saving = true;
   say('Saving…', true);
   try {
-    const blob = new Blob([await build()], { type: 'application/pdf' });
+    const made = await build();
+    const blob = new Blob([made.bytes], { type: 'application/pdf' });
     if (last) URL.revokeObjectURL(last);
     last = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -732,8 +943,8 @@ async function save() {
     document.body.append(a);
     a.click();
     a.remove();
-    dirty = false;
-    say('Your copy goes to Downloads.');
+    if (!file) { dirty = false; clean = JSON.stringify(pages); }
+    say(made.covered ? COVERED : 'Your copy goes to Downloads.');
   } catch (e) {
     console.warn(e);
     say('The copy could not be saved.');
@@ -742,5 +953,66 @@ async function save() {
 }
 $('#save').addEventListener('click', save);
 
+// "Save": the browser puts the new bytes in the place of the file that was opened
+const base64 = bytes => new Promise((done, fail) => {
+  const reader = new FileReader();
+  reader.onload = () => done(reader.result.slice(reader.result.indexOf(',') + 1));
+  reader.onerror = () => fail(reader.error);
+  reader.readAsDataURL(new Blob([bytes]));
+});
+
+async function writeBack() {
+  commit();
+  if (saving || !file || !pages.length) return;
+  if (!dirty) { say('No changes to save.'); return; }
+  saving = true;
+  say('Saving…', true);
+  try {
+    const now = JSON.stringify(pages);
+    const made = await build();
+    written = { now, covered: made.covered };
+    tell(`save:${file}:${await base64(made.bytes)}`);
+  } catch (e) {
+    console.warn(e);
+    saving = false;
+    say('The file could not be saved. Close it in other programs, or use Save copy.');
+  }
+}
+$('#write').addEventListener('click', writeBack);
+
+// what the browser calls back
+window.__rmPdf = {
+  saved(how) {
+    saving = false;
+    if (how === 'ok' && written) {
+      clean = written.now;
+      dirty = JSON.stringify(pages) !== clean;
+      say(written.covered ? COVERED : 'Saved.');
+    } else if (how === 'changed') say('The file was changed by another program. Use Save copy.', true);
+    else say('The file could not be saved. Close it in other programs, or use Save copy.', true);
+  },
+  noDialog() {
+    dialog = false;
+    say('Press Open PDF again.');
+  },
+};
+
+// a file that was opened with RM Browser, or chosen in the system's window
+async function openFromComputer() {
+  say('Opening…', true);
+  try {
+    const got = await fetch(`/pdf/file?t=${encodeURIComponent(file)}`);
+    if (!got.ok) throw new Error(`status ${got.status}`);
+    const called = new URLSearchParams(location.search).get('name') || 'document.pdf';
+    await load([new File([await got.arrayBuffer()], called, { type: 'application/pdf' })], false, true);
+  } catch (e) {
+    console.warn(e);
+    file = null;
+    buttons();
+    say('This file could not be opened.');
+  }
+}
+
 sizes('text', size.text);
 buttons();
+if (file) openFromComputer();

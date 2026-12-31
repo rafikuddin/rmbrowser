@@ -1164,10 +1164,11 @@ const ADDONS = [
       'On a free account the session figure shows after your next message.',
       'It uses addresses claude.ai does not publish, so a change at Claude can stop it.'] },
   // a tool with a page of its own (about:pdf), on computers only
-  { key: 'pdf_editor', name: 'PDF editor', icon: XI.pdf, own: true, desk: true, desc: 'Opens a PDF to add text, highlights, drawings, a signature or pictures, arrange its pages and save a copy.',
+  { key: 'pdf_editor', name: 'PDF editor', icon: XI.pdf, own: true, desk: true, desc: 'Opens a PDF to change its text, add highlights, drawings, a signature or pictures, arrange its pages and save it.',
     more: ['Open it from the main menu, or type about:pdf in the address bar. It works without the internet, and the file stays on this computer.',
       'Cover paints over something. The words under it stay in the file, so do not use it to remove secrets.',
-      'Text that is already in the PDF cannot be retyped: cover it and write over it.',
+      'Edit text changes one line at a time, in a similar font. Lines do not re-flow, and a scanned page has no text to change.',
+      'If you open a PDF from your computer, Save writes to that file and the address bar shows where it is.',
       'PDFs locked with a password cannot be edited. Save your copy before closing the tab.'] },
 ];
 // The add-ons this device has.

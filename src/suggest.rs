@@ -118,10 +118,25 @@ pub fn looks_like_url(text: &str) -> bool {
     if t.is_empty() {
         return false;
     }
-    if t.starts_with("about:") || t.starts_with("http://") || t.starts_with("https://") {
+    // ... and the path of a PDF file, which is opened and never searched for or sent to the search engine
+    if t.starts_with("about:") || t.starts_with("http://") || t.starts_with("https://") || is_pdf_path(t) {
         return true;
     }
     !t.contains(' ') && t.contains('.') && !t.ends_with('.')
+}
+
+/// The text without the quotes around it, if it has them.
+pub fn unquoted(t: &str) -> &str {
+    t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(t)
+}
+
+/// C:\\folder\\file.pdf, \\\\server\\share\\file.pdf, /home/me/file.pdf or file:///...
+fn is_pdf_path(t: &str) -> bool {
+    // Windows' "Copy as path" puts quotes around it
+    let t = unquoted(t);
+    let drive = matches!(t.get(1..3), Some(":\\" | ":/"));
+    let full = t.starts_with('/') || t.starts_with("\\\\") || t.starts_with("file:") || drive;
+    full && t.to_ascii_lowercase().ends_with(".pdf")
 }
 
 // ------------------------------------------------------------ the pages that can match
@@ -780,5 +795,24 @@ pub fn fetch<F: Fn(&str) -> Result<String, String>>(get: F, engine: &str, typed:
     match get(&url) {
         Ok(body) => parse(&body, typed),
         Err(_) => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod pdf_path_tests {
+    use super::{looks_like_url, wants_network};
+
+    #[test]
+    fn the_path_of_a_pdf_file_is_not_searched_for() {
+        for path in [
+            r"C:\Users\Me\My files\Note sheet.pdf",
+            "/home/me/My files/a.PDF",
+            "file:///C:/a%20b.pdf",
+            "\"C:\\My files\\a.pdf\"",
+        ] {
+            assert!(looks_like_url(path), "{path}");
+            assert!(!wants_network(path, false, true), "{path}");
+        }
+        assert!(!looks_like_url("how to make a .pdf"));
     }
 }

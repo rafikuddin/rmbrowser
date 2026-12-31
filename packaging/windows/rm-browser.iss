@@ -85,6 +85,14 @@ Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "RMBrowserHTML"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".shtml"; ValueData: "RMBrowserHTML"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xhtml"; ValueData: "RMBrowserHTML"
+; PDF files: RM Browser is listed under "Open with". The person's choice of PDF app is not changed.
+Root: HKCU; Subkey: "Software\Classes\RMBrowserPDF"; ValueType: string; ValueData: "PDF Document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\RMBrowserPDF\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyExe},0"
+Root: HKCU; Subkey: "Software\Classes\RMBrowserPDF\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyExe}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\RMBrowserPDF\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "RM Browser"
+Root: HKCU; Subkey: "Software\Classes\RMBrowserPDF\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\{#MyExe},0"
+Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "RMBrowserPDF"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\RM Browser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "RMBrowserPDF"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "RM Browser"; ValueData: "Software\Clients\StartMenuInternet\RM Browser\Capabilities"; Flags: uninsdeletevalue
 
 [Run]

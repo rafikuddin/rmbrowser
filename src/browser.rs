@@ -5,11 +5,9 @@ use crate::{
     cloud::{self, Payload},
     defaultbrowser, dialogs, dlctl, favicon, files, hls, launch, netblock,
     oauth::{self, Provider},
-    passwords, permissions, secrets, sites,
-    thumb,
-    pagetools,
+    pagetools, passwords, pdffile, permissions, secrets, sites,
     state::{now_human, now_iso, DownloadItem, Settings, State},
-    suggest, translate,
+    suggest, thumb, translate,
     update::{self, Status},
     vault, video, videolink, UserEvent,
 };
@@ -66,9 +64,12 @@ const I18N_JS: &str = include_str!("../ui/i18n.js");
 static UI_LANG: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// "Light", "Dark" or anything else for the system's colours, for the PDF editor, which is told nothing else.
 static UI_THEME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-/// The PDF editor may run its own scripts and show what it makes itself; it can ask no server for anything.
+/// What the PDF editor's page sends about files.
+const PDF_PREFIX: &str = "rmpdf:";
+/// The PDF editor may run its own scripts and show what it makes itself; it can ask no server for anything. What it
+/// may fetch is its own origin: its files and the PDF files the person opened (see pdffile.rs).
 const PDF_POLICY: &str = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; \
-     img-src 'self' blob: data:; font-src data: blob:; connect-src 'none'; frame-src 'none'; frame-ancestors 'none'; \
+     img-src 'self' blob: data:; font-src data: blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; \
      form-action 'none'; base-uri 'none'";
 const PAGETR_JS: &str = include_str!("../ui/pagetr.js");
 /// The browser's own list of suggestions and its "save this password?" box (drawn outside the page).
@@ -131,7 +132,9 @@ fn key_token() -> &'static str {
 fn tab_keys_js() -> &'static str {
     static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     JS.get_or_init(|| {
-        TAB_KEYS_JS.replace("RM_MAC", if cfg!(target_os = "macos") { "true" } else { "false" }).replace("RM_KEY", key_token())
+        TAB_KEYS_JS
+            .replace("RM_MAC", if cfg!(target_os = "macos") { "true" } else { "false" })
+            .replace("RM_KEY", key_token())
     })
 }
 
@@ -526,6 +529,12 @@ fn is_internal(url: &str) -> bool {
 
 /// What the address bar shows: about:settings instead of the real app:// address.
 fn display(url: &str) -> String {
+    // a PDF file of this computer shows where it is
+    if crate::textutil::is_on_origin(url, pdf_origin()) {
+        if let Some(path) = pdffile::token_of(url).and_then(|t| pdffile::path_of(&t)) {
+            return path.display().to_string();
+        }
+    }
     match url.strip_prefix(origin()).or_else(|| url.strip_prefix(pdf_origin())) {
         Some(p) if is_internal(url) => format!("about:{}", p.trim_start_matches('/')),
         _ => url.to_string(),
@@ -589,13 +598,29 @@ fn serve(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
 
 /// The files of the PDF editor (ui/pdf), with the policy on every one of them: the worker that takes a PDF apart has
 /// the policy its own file came with.
+/// The editor's address for a PDF file of this computer.
+fn pdf_address(path: &std::path::Path) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+    format!("{}?file={}&name={name}", internal("pdf"), pdffile::add(path))
+}
+
 fn serve_pdf(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     const HTML: &str = "text/html; charset=utf-8";
     const JS: &str = "text/javascript; charset=utf-8";
     let file = |kind: &'static str, body: &'static str| Some((kind, Cow::Borrowed(body.as_bytes())));
     let found = match req.uri().path() {
         "/pdf" => file(HTML, include_str!("../ui/pdf/editor.html")),
+        // the file the person opened, asked for by its token
+        "/pdf/file" => req
+            .uri()
+            .query()
+            .and_then(|q| q.strip_prefix("t="))
+            .and_then(pdffile::read)
+            .map(|bytes| ("application/pdf", Cow::Owned(bytes))),
         "/pdf/editor.mjs" => file(JS, include_str!("../ui/pdf/editor.mjs")),
+        "/pdf/lines.mjs" => file(JS, include_str!("../ui/pdf/lines.mjs")),
+        "/pdf/strip.mjs" => file(JS, include_str!("../ui/pdf/strip.mjs")),
         "/pdf/pdf.min.mjs" => file(JS, include_str!("../ui/pdf/pdf.min.mjs")),
         "/pdf/pdf.worker.min.mjs" => file(JS, include_str!("../ui/pdf/pdf.worker.min.mjs")),
         "/pdf/pdf-lib.min.js" => file(JS, include_str!("../ui/pdf/pdf-lib.min.js")),
@@ -958,7 +983,9 @@ impl Browser {
         }
         // A link opened with RM Browser from another app (Windows "Select an app", Linux, "Open with") comes as an
         // argument. It opens in front.
-        if let Some(u) = launch::from_args(std::env::args().skip(1)) {
+        if let Some(path) = launch::pdf_from_args(std::env::args().skip(1)) {
+            b.open_pdf(&path);
+        } else if let Some(u) = launch::from_args(std::env::args().skip(1)) {
             b.new_tab_with(u, false);
         }
         // Settings leaves "Default browser" out while RM Browser is the default: known before it is first opened
@@ -1261,7 +1288,9 @@ impl Browser {
     fn on_icon(&mut self, id: u32, uri: &str, body: String) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
         let Some(site) = passwords::site_origin(uri) else { return };
-        if passwords::site_origin(&t.url).as_deref() != Some(site.as_str()) || (t.icon_site == site && t.icon_asked == body) {
+        if passwords::site_origin(&t.url).as_deref() != Some(site.as_str())
+            || (t.icon_site == site && t.icon_asked == body)
+        {
             return;
         }
         let list = favicon::parse(&body);
@@ -1437,7 +1466,8 @@ impl Browser {
             return;
         }
         let Ok(text) = serde_json::from_str::<String>(&answer) else { return };
-        let Some((title, private)) = self.tabs.iter().find(|t| t.id == tab).map(|t| (t.title.clone(), t.private)) else {
+        let Some((title, private)) = self.tabs.iter().find(|t| t.id == tab).map(|t| (t.title.clone(), t.private))
+        else {
             return;
         };
         if save {
@@ -1796,28 +1826,31 @@ impl Browser {
         // next to the tab the person is on, not at the far end
         let at = self.tabs.iter().position(|t| t.id == self.active).map_or(self.tabs.len(), |i| i + 1);
         let at = at.max(self.pinned_count());
-        self.tabs.insert(at, Tab {
-            id,
-            view,
-            url,
-            title: String::new(),
-            private,
-            zoom,
-            baked,
-            blocked: 0,
-            tr: translate::TabTr::default(),
-            loading: None,
-            opener: None,
-            icon: String::new(),
-            icon_site: String::new(),
-            icon_asked: String::new(),
-            thumb: String::new(),
-            thumb_site: String::new(),
-            shown: false,
-            downloads: 0,
-            pinned: false,
-            web,
-        });
+        self.tabs.insert(
+            at,
+            Tab {
+                id,
+                view,
+                url,
+                title: String::new(),
+                private,
+                zoom,
+                baked,
+                blocked: 0,
+                tr: translate::TabTr::default(),
+                loading: None,
+                opener: None,
+                icon: String::new(),
+                icon_site: String::new(),
+                icon_asked: String::new(),
+                thumb: String::new(),
+                thumb_site: String::new(),
+                shown: false,
+                downloads: 0,
+                pinned: false,
+                web,
+            },
+        );
         self.select(id);
         id
     }
@@ -1935,7 +1968,10 @@ impl Browser {
                 .with_custom_protocol("rmpdf".into(), |_, req| serve_pdf(&req))
                 // Only the browser's own pages may send commands.
                 .with_ipc_handler(move |req: Request<String>| {
-                    if is_internal(&req.uri().to_string()) {
+                    let sender = req.uri().to_string();
+                    if req.body().starts_with(PDF_PREFIX) && crate::textutil::is_on_origin(&sender, pdf_origin()) {
+                        let _ = p_ipc.send_event(UserEvent::PdfPage(id, req.into_body()));
+                    } else if is_internal(&sender) {
                         let _ = p_ipc.send_event(UserEvent::Ipc { from: Source::Page(id), msg: req.into_body() });
                     } else {
                         match req.body().as_str() {
@@ -2309,8 +2345,7 @@ impl Browser {
         let (url, private, pinned) = (self.tabs[i].url.clone(), self.tabs[i].private, self.tabs[i].pinned);
         match what {
             "newRight" | "duplicate" => {
-                let (url, private) =
-                    if what == "duplicate" { (url, private) } else { (internal("newtab"), false) };
+                let (url, private) = if what == "duplicate" { (url, private) } else { (internal("newtab"), false) };
                 let new = self.new_tab_with(url, private);
                 self.move_after(new, id);
             }
@@ -2618,7 +2653,8 @@ impl Browser {
 
     /// Opens a browser page (settings, history ...) in the current tab if it is blank, else a new tab.
     fn settings_at(&mut self, id: u32, hash: &str) {
-        let plain = hash.is_empty() || (hash.starts_with('#') && hash.len() < 300 && hash.chars().all(|c| c.is_ascii_graphic()));
+        let plain = hash.is_empty()
+            || (hash.starts_with('#') && hash.len() < 300 && hash.chars().all(|c| c.is_ascii_graphic()));
         let base = internal("settings");
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
         // a tab that has left Settings since keeps the address it has now
@@ -2665,10 +2701,85 @@ impl Browser {
         }
     }
 
+    /// Opens a PDF file of this computer in a new tab: in the editor, or as the web view shows it when the editor
+    /// is switched off.
+    fn open_pdf(&mut self, path: &std::path::Path) {
+        if self.state.settings.pdf_editor {
+            self.new_tab_with(pdf_address(path), false);
+        } else if let Ok(u) = url::Url::from_file_path(path) {
+            self.new_tab_with(u.into(), false);
+        }
+    }
+
+    /// Files and addresses the system handed over while the browser runs (macOS).
+    pub fn open_files(&mut self, list: impl Iterator<Item = String>) {
+        for item in list.take(10) {
+            if let Some(path) = launch::pdf_file(&item) {
+                self.open_pdf(&path);
+            } else if let Some(u) = launch::from_args(std::iter::once(item)) {
+                self.new_tab_with(u, false);
+            }
+        }
+    }
+
+    fn pdf_page(&mut self, id: u32, msg: &str) {
+        let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        if !crate::textutil::is_on_origin(&self.tabs[i].url, pdf_origin()) {
+            return;
+        }
+        let msg = msg.strip_prefix(PDF_PREFIX).unwrap_or_default();
+        if msg == "open" {
+            let proxy = self.proxy.clone();
+            std::thread::spawn(move || {
+                let _ = proxy.send_event(UserEvent::PdfChosen(id, dialogs::pick_pdf()));
+            });
+        } else if msg == "forget" {
+            // the editor now shows a file that was dropped on it: there is no path to show or to write
+            self.tabs[i].url = internal("pdf");
+            self.push_chrome();
+        } else if let Some((token, data)) = msg.strip_prefix("save:").and_then(|m| m.split_once(':')) {
+            // only the file this very tab has open
+            if pdffile::token_of(&self.tabs[i].url).as_deref() != Some(token) {
+                return self.pdf_tell(id, "saved('failed')");
+            }
+            let (proxy, token, data) = (self.proxy.clone(), token.to_string(), data.to_string());
+            std::thread::spawn(move || {
+                use base64::Engine;
+                let how = match base64::engine::general_purpose::STANDARD.decode(data.as_bytes()) {
+                    Ok(bytes) => match pdffile::save(&token, &bytes) {
+                        Ok(()) => "ok",
+                        Err(pdffile::SaveError::Changed) => "changed",
+                        Err(pdffile::SaveError::Failed) => "failed",
+                    },
+                    Err(_) => "failed",
+                };
+                let _ = proxy.send_event(UserEvent::PdfSaved(id, how));
+            });
+        }
+    }
+
+    /// Calls a function of the PDF editor's page.
+    fn pdf_tell(&self, id: u32, call: &str) {
+        if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
+            let _ = t.view.evaluate_script(&only_at(pdf_origin(), &format!("window.__rmPdf&&window.__rmPdf.{call}")));
+        }
+    }
+
     fn resolve(&self, text: &str) -> Option<String> {
         let t = text.trim();
         if t.is_empty() {
             return None;
+        }
+        // the path of a PDF file (what the address bar shows for one) opens it, and is never searched for
+        let typed = suggest::unquoted(t);
+        if typed.starts_with("file:") || std::path::Path::new(typed).is_absolute() {
+            if let Some(path) = launch::pdf_file(typed) {
+                return Some(if self.state.settings.pdf_editor {
+                    pdf_address(&path)
+                } else {
+                    url::Url::from_file_path(&path).ok()?.into()
+                });
+            }
         }
         if let Some(p) = t.strip_prefix("about:") {
             return Some(internal(p));
@@ -2966,6 +3077,16 @@ impl Browser {
                     self.park_tab(id);
                 }
             }
+            UserEvent::PdfPage(id, msg) => self.pdf_page(id, &msg),
+            UserEvent::PdfChosen(id, chosen) => match chosen {
+                Ok(Some(path)) if launch::pdf_file(&path.to_string_lossy()).is_some() => {
+                    self.load_in(id, pdf_address(&path));
+                    self.push_chrome();
+                }
+                Ok(_) => {}
+                Err(_) => self.pdf_tell(id, "noDialog()"),
+            },
+            UserEvent::PdfSaved(id, how) => self.pdf_tell(id, &format!("saved('{how}')")),
             UserEvent::OpenTab(from, u) => {
                 let page = self.tabs.iter().find(|t| t.id == from).map(|t| t.url.clone()).unwrap_or_default();
                 // an ad asking for a tab of its own gets none
@@ -5485,7 +5606,8 @@ impl Browser {
             }
             CloudMsg::DefaultBrowser { page: _, status, msg } => {
                 self.default_checking = false;
-                let became = status == defaultbrowser::Status::Yes && self.default_status == Some(defaultbrowser::Status::No);
+                let became =
+                    status == defaultbrowser::Status::Yes && self.default_status == Some(defaultbrowser::Status::No);
                 self.default_status = Some(status);
                 if msg.is_some() {
                     self.default_msg = msg;
@@ -5555,13 +5677,26 @@ mod tests {
             let uri = format!("{}{path}", pdf_origin());
             serve_pdf(&wry::http::Request::builder().uri(uri).body(Vec::new()).unwrap())
         };
-        for path in ["/pdf", "/pdf/editor.mjs", "/pdf/pdf.worker.min.mjs", "/pdf/i18n.js"] {
+        for path in
+            ["/pdf", "/pdf/editor.mjs", "/pdf/lines.mjs", "/pdf/strip.mjs", "/pdf/pdf.worker.min.mjs", "/pdf/i18n.js"]
+        {
             let answer = get(path);
             assert_eq!(answer.status(), 200, "{path}");
             let policy = answer.headers()["Content-Security-Policy"].to_str().unwrap();
-            assert!(policy.contains("connect-src 'none'") && policy.contains("script-src 'self';"), "{path}");
+            assert!(policy.contains("connect-src 'self'") && policy.contains("script-src 'self';"), "{path}");
         }
         assert_eq!(get("/settings").status(), 404);
+        // a file of this computer is given out by its token only, and shows its path in the address bar
+        let path = std::env::temp_dir().join(format!("rm editor {:x}.pdf", rand::random::<u64>()));
+        std::fs::write(&path, b"%PDF-1.7 test").unwrap();
+        let address = super::pdf_address(&path);
+        let token = crate::pdffile::token_of(&address).unwrap();
+        assert_eq!(display(&address), path.display().to_string());
+        let answer = get(&format!("/pdf/file?t={token}"));
+        assert_eq!((answer.status().as_u16(), &answer.body()[..]), (200, &b"%PDF-1.7 test"[..]));
+        assert_eq!(get("/pdf/file?t=0").status(), 404);
+        assert_eq!(get("/pdf/file").status(), 404);
+        std::fs::remove_file(path).ok();
     }
 
     #[test]

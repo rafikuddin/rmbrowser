@@ -1147,14 +1147,25 @@ Moving between Settings sections loads no page, so on computers the page reports
   `packaging/licenses.py` (change the version written in it) and test opening and saving.
 - **It has an origin of its own** (`rmpdf://localhost`, `http://rmpdf.localhost` on Windows; `serve_pdf` in
   `src/browser.rs`), because it reads files from anywhere. It gets no page secret, cannot read the other pages of the
-  browser, and its policy (`PDF_POLICY`) allows no request, no inline script and no `eval`. Keep it that way. The page
-  scripts in `ui/*.js` skip `rmpdf.localhost` as they skip `app.localhost`.
+  browser, and its policy (`PDF_POLICY`) allows no inline script, no `eval` and requests to its own origin only. Keep it
+  that way. The page scripts in `ui/*.js` skip `rmpdf.localhost` as they skip `app.localhost`.
+- **Files of the computer** (`src/pdffile.rs`): a path given on the command line ("Open with"), typed in the address bar
+  or chosen in the system's file window gets a random token. The editor reads the file at `/pdf/file?t=…` and "Save"
+  sends it back with the token (`rmpdf:` messages), so the page can name no other file. It is written beside the old file
+  and renamed over it, and not at all if another program changed it meanwhile. A file dropped on the page has no path:
+  only "Save copy" is offered. Windows lists RM Browser under "Open with" through the entries in the installer (and
+  in "make default"); Linux through `MimeType` in the `.desktop` file; macOS through `Info.plist` and `Event::Opened`.
+- **Edit text**: `lines.mjs` groups what pdf.js reads into lines; on saving, `strip.mjs` takes exactly those letters out
+  of the page's content streams (keeping everything else where it is), deletes what nothing points to any more, and the
+  new text is written in a standard font that looks alike. Text that cannot be measured, or is invisible (scans with
+  OCR), is covered instead.
 - What is added to a page is kept in the page's own units, so it turns with the page. pdf.js runs with `useWasm: false`:
   the script versions of the JBIG2 and JPEG 2000 decoders need no request and no `wasm-unsafe-eval`.
 - Letters Helvetica does not have (Bangla, Hindi, Arabic, Chinese…) are saved as a picture of the text: it looks right
   but cannot be selected or searched in the saved file.
 - "Cover" paints a white box. The words under it stay in the file: it is not redaction.
-- Not there: retyping the file's own text, filling form fields, password-locked files, standard-font and CJK character
+- Not there: re-flowing paragraphs or keeping the file's own fonts when text is edited, filling form fields, password-locked files, standard-font and CJK character
   maps for PDFs that do not carry their fonts. Changing the page order or merging loses form fields and bookmarks.
   Closing the tab throws away what was not saved, without asking.
-- Run on Linux only (open, every tool, saved file rendered). Not run on Windows or macOS.
+- Run on Linux only (open by path and by the file window, every tool, Save, saved file rendered). Not run on Windows or
+  macOS.
