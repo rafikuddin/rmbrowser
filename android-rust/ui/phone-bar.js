@@ -99,6 +99,9 @@
     button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
     svg { width: 24px; height: 24px; fill: currentColor; display: block; }
     .bar { height: ${HEIGHT}px; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 8px; background: var(--bg); border-bottom: 1px solid var(--line); position: relative; }
+    .bar { transition: transform .2s ease; }
+    .away .bar { transform: translateY(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
+    @media (prefers-reduced-motion: reduce) { .bar, .away .bar { transition: none; } }
     .pill { flex: 1; min-width: 0; height: 40px; border-radius: 20px; background: var(--soft); display: flex; align-items: center; gap: 6px; padding: 0 12px; text-align: left; }
     .pill svg { width: 18px; height: 18px; color: var(--muted); flex: none; }
     .pill .txt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
@@ -235,6 +238,21 @@
   };
 
   /** Element with attributes, text and children. Text is always set as text, never as markup. */
+  // The icons are built piece by piece. A site may allow no HTML made from text (YouTube does not, "Trusted Types"):
+  // innerHTML threw there, and the whole bar stayed away.
+  const drawIcon = text => {
+    const out = doc.createDocumentFragment();
+    let top = null;
+    for (const tag of text.matchAll(/<(svg|path)\b([^>]*?)\/?>/g)) {
+      const e = doc.createElementNS('http://www.w3.org/2000/svg', tag[1]);
+      for (const a of tag[2].matchAll(/([a-zA-Z-]+)="([^"]*)"/g)) e.setAttribute(a[1], a[2]);
+      if (tag[1] === 'svg') {
+        top = e;
+        out.append(e);
+      } else if (top) top.append(e);
+    }
+    return out;
+  };
   const el = (tag, attrs, ...kids) => {
     const e = doc.createElement(tag);
     if (attrs) {
@@ -242,7 +260,7 @@
         if (k === 'text') {
           e.textContent = attrs[k];
         } else if (k === 'html') {
-          e.innerHTML = attrs[k]; // only the constant icons above
+          e.append(drawIcon(attrs[k])); // only the constant icons above
         } else if (k === 'on') {
           for (const ev of Object.keys(attrs.on)) e.addEventListener(ev, attrs.on[ev]);
         } else {
@@ -324,6 +342,11 @@
     host.style.setProperty('--rm-vw', window.innerWidth / k + 'px');
     host.style.setProperty('--rm-vh', window.innerHeight / k + 'px');
   };
+  // Like Chrome, the bar is put away by sliding up and comes back by sliding down.
+  let away = false;
+  // The site has a header of its own pinned to the top (YouTube): the bar must not lie over it, so it waits to be asked for.
+  let pinned = false;
+  const roomWanted = () => !doc.fullscreenElement && !pinned;
   let applied = 0;
   const makeRoom = on => {
     if (PANEL) return;
@@ -373,7 +396,8 @@
 
   const draw = () => {
     if (!root) return;
-    wrap.className = 't' + (dark() ? ' dark' : '');
+    if (panel || F.on) away = false; // something of the bar's is open
+    wrap.className = 't' + (dark() ? ' dark' : '') + (away ? ' away' : '');
     wrap.textContent = '';
     const insecure = /^http:\/\//i.test(S.url) && !isOwn(S.url);
     const secure = /^https:\/\//i.test(S.url);
@@ -437,7 +461,9 @@
       bar.append(reload);
       const extra = shortcutButton();
       if (extra) bar.append(extra);
-      bar.append(iconBtn('<div class="count"></div>', 'Tabs', () => setPanel(panel === 'tabs' ? '' : 'tabs')));
+      const tabsButton = iconBtn('', 'Tabs', () => setPanel(panel === 'tabs' ? '' : 'tabs'));
+      tabsButton.append(el('div', { class: 'count' }));
+      bar.append(tabsButton);
       bar.append(iconBtn(ICON.more, 'Menu', () => setPanel(panel === 'menu' ? '' : 'menu')));
       const c = bar.querySelector('.count');
       // the number of tabs of the kind in front (private tabs are counted apart)
@@ -481,9 +507,9 @@
       F.input.setSelectionRange(n, n);
     }
     host.style.setProperty('bottom', panel && panel !== 'menu' ? '0' : 'auto');
-    host.style.setProperty('pointer-events', 'auto');
+    host.style.setProperty('pointer-events', away ? 'none' : 'auto');
     sizeBar();
-    makeRoom(!doc.fullscreenElement);
+    makeRoom(roomWanted());
     if (toastText) wrap.append(el('div', { class: 'toast', text: toastText }));
     if (PANEL) closeIfEmpty();
   };
@@ -1419,9 +1445,65 @@
     root = doc.documentElement;
     if (!root) return;
     if (!host.isConnected) root.append(host);
-    makeRoom(!doc.fullscreenElement);
+    makeRoom(roomWanted());
     host.style.setProperty('display', doc.fullscreenElement ? 'none' : 'block');
   };
+  // ---------------------------------------------------------------- sliding the bar away and back
+  const setAway = on => {
+    if (on === away || panel || F.on) return;
+    away = on;
+    wrap.classList.toggle('away', on);
+    host.style.setProperty('pointer-events', on ? 'none' : 'auto');
+  };
+  // The finger is followed, not the page's position: some sites scroll a box of their own, and some (short videos) do
+  // not scroll at all.
+  let from = null;
+  let touched = false;
+  const watchSlides = () => {
+    const how = { capture: true, passive: true };
+    const begin = e => {
+      touched = true;
+      const t = e.touches.length === 1 && e.target !== host ? e.touches[0] : null;
+      from = t ? { x: t.clientX, y: t.clientY } : null;
+    };
+    window.addEventListener('touchstart', begin, how);
+    window.addEventListener('touchmove', e => {
+      if (!from || e.touches.length !== 1) {
+        from = null; // two fingers: the page is being zoomed
+        return;
+      }
+      const t = e.touches[0];
+      const down = t.clientY - from.y;
+      if (Math.abs(down) < 40 * barScale() || Math.abs(down) < 1.5 * Math.abs(t.clientX - from.x)) return;
+      setAway(down < 0);
+      from = { x: t.clientX, y: t.clientY };
+    }, how);
+  };
+  /** Is there a header that stays at the top of the screen? */
+  const hasPinnedHeader = () => {
+    if (!doc.elementsFromPoint) return false;
+    for (const e of doc.elementsFromPoint(window.innerWidth / 2, 8)) {
+      if (e === host) continue;
+      for (let n = e; n && n !== root && n !== doc.body; n = n.parentElement) {
+        if (window.getComputedStyle(n).position !== 'fixed') continue;
+        const r = n.getBoundingClientRect();
+        if (r.top <= 1 && r.height > 20 && r.height < window.innerHeight / 3 && r.width > window.innerWidth * 0.8) return true;
+      }
+    }
+    return false;
+  };
+  const lookForHeader = () => {
+    if (pinned || isOwn(window.location.href) || !hasPinnedHeader()) return;
+    pinned = true;
+    makeRoom(roomWanted());
+    if (!touched) setAway(true);
+  };
+  const watchForHeader = () => {
+    // such a header is often put there by a script, a little after the page
+    for (const ms of [300, 1200, 3000]) setTimeout(lookForHeader, ms);
+    window.addEventListener('load', lookForHeader);
+  };
+
   const start = () => {
     root = doc.documentElement;
     new MutationObserver(() => {
@@ -1429,6 +1511,10 @@
     }).observe(root, { childList: true });
     attach();
     draw();
+    if (!PANEL) {
+      watchSlides();
+      watchForHeader();
+    }
     lastHref = window.location.href;
     if (!PANEL) send('barInit', { url: window.location.href, title: doc.title || '' });
   };

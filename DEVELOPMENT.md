@@ -113,6 +113,12 @@ program is a library (`librm_phone.so`) built by `cargo-ndk`; wry writes a few K
 (`WryActivity` and others, into `android-rust/app/src/main/kotlin/generated`, not kept in the repo) and `MainActivity.kt`
 only sets the folder where Rust saves its files.
 
+- **Sliding**: a finger going up puts the bar away, one coming down brings it back (touch events, not the scroll
+  position, which some sites do not change). On a site whose own header is pinned to the top (YouTube) the bar starts
+  away and no room is made for it, so that it does not lie over that header.
+- **No HTML from text** in `phone-bar.js`: sites with "Trusted Types" (YouTube) throw on `innerHTML`, and the bar never
+  appears. The icons are built with `createElementNS`.
+
 **What it has:** the address bar (typed address or search with your engine, HTTPS-only for typed addresses), the list of recent
 searches and site matches under the box, the tab list (new tab, switch, close, close all), bookmarks (add, remove, the
 Bookmarks page), history (written when a page has loaded, the History page, clear), the new tab page, the Settings page with
