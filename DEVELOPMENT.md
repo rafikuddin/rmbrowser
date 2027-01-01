@@ -1180,3 +1180,15 @@ Moving between Settings sections loads no page, so on computers the page reports
   Closing the tab throws away what was not saved, without asking.
 - Run on Linux only (open by path and by the file window, every tool, Save, saved file rendered). Not run on Windows or
   macOS.
+
+## Safety check and default browser (Android)
+
+- Settings > Safety check is drawn by `secSafety()` in `ui/pages.html`. Opening it asks for an update check and opens
+  the password store, once per visit.
+- Rust sends the page only two flags for each login, `weak` and `reused` (`logic/autofill.rs`), never the password.
+  Weak means short, digits only and under 12, one repeated character, a very common word, or the same as the user name.
+  Nothing is compared with lists of leaked passwords.
+- Settings > Default browser uses `defaultMake` (the system's question) and `defaultSettings` (the phone's default apps
+  screen, for when Android no longer asks).
+- The pages and the Rust rules are tested on Linux. The two new parts of `Bridge.java` are first compiled by the build
+  on GitHub, and nothing here has been run on a phone.

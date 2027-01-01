@@ -216,6 +216,9 @@ final class Bridge {
             case "defaultMake":
                 makeDefault();
                 break;
+            case "defaultSettings":
+                defaultAppsScreen();
+                break;
             case "videoDownload":
                 // the Download button on a video: the browser has checked the address and made the name
                 download(o.optString("url"), o.optString("ua"), null, o.optString("mime"), o.optString("name"),
@@ -538,6 +541,11 @@ final class Bridge {
         } catch (RuntimeException e) {
             // the settings screen then
         }
+        defaultAppsScreen();
+    }
+
+    /** The phone's own list of default apps: also the way when Android no longer shows its question. */
+    private void defaultAppsScreen() {
         open(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
                 "Open Settings, then Apps, then Default apps, and choose RM Browser as the browser.");
     }

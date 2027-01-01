@@ -114,17 +114,24 @@ impl Auto {
         self.path.exists()
     }
 
-    /// What the pages show. A saved password itself is never in here.
+    /// What the pages show. A saved password itself is never in here: for the Safety check, only whether it is easy to
+    /// guess ("weak") and whether another saved login has the same one ("reused").
     pub fn state(&self) -> Value {
         let empty = self.vault.is_none() && !self.saved_something();
         let data = self.vault.as_ref().map(|v| &v.data);
         let logins: Vec<Value> = data
             .map(|d| {
+                let mut uses = std::collections::HashMap::new();
+                for l in &d.logins {
+                    *uses.entry(l.password.as_str()).or_insert(0) += 1;
+                }
                 d.logins
                     .iter()
                     .map(|l| {
                         json!({"id": l.id, "origin": l.origin, "host": passwords::host_label(&l.origin),
-                               "username": l.username, "time": l.time})
+                               "username": l.username, "time": l.time,
+                               "weak": weak(&l.password, &l.username),
+                               "reused": uses.get(l.password.as_str()).is_some_and(|n| *n > 1)})
                     })
                     .collect()
             })
@@ -137,6 +144,23 @@ impl Auto {
             "addresses": data.map(|d| serde_json::to_value(&d.addresses).unwrap_or(json!([]))).unwrap_or(json!([])),
         })
     }
+}
+
+/// Easy to guess: short, only digits, one sign over and over, one of the best known, or the user name itself.
+fn weak(password: &str, username: &str) -> bool {
+    const KNOWN: [&str; 12] = [
+        "password", "password1", "password123", "passw0rd", "qwerty123", "qwertyuiop", "iloveyou", "abc12345",
+        "welcome1", "admin123", "letmein1", "1q2w3e4r",
+    ];
+    let p = password.to_lowercase();
+    let length = p.chars().count();
+    let first = p.chars().next();
+    let name = username.to_lowercase();
+    length < 8
+        || (length < 12 && p.chars().all(|c| c.is_ascii_digit()))
+        || p.chars().all(|c| Some(c) == first)
+        || KNOWN.contains(&p.as_str())
+        || (!name.is_empty() && (p == name || name.split('@').next() == Some(p.as_str())))
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -508,6 +532,50 @@ mod tests {
     fn sign_in(app: &mut App<Log>, user: &str, pass: &str) {
         web(app, SITE, json!({"t": "cred", "u": user, "p": pass}));
         web(app, SITE, json!({"t": "loaded", "pw": false}));
+    }
+
+    #[test]
+    fn which_passwords_the_safety_check_calls_weak() {
+        for (password, user) in [
+            ("abc123", "a"), ("12345678901", "a"), ("aaaaaaaaaa", "a"), ("Password123", "a"),
+            ("karimuddin", "karimuddin"), ("karimuddin", "KarimUddin@example.com"),
+        ] {
+            assert!(weak(password, user), "{password} {user}");
+        }
+        for (password, user) in [("correct horse battery", "a"), ("x9$kQ2!mZp", ""), ("918273645546", "a")] {
+            assert!(!weak(password, user), "{password} {user}");
+        }
+    }
+
+    #[test]
+    fn the_safety_check_is_told_flags_and_never_a_password() {
+        let (mut app, log) = start();
+        for (site, password) in [("a.example", "Same-long-one-77"), ("b.example", "Same-long-one-77"), ("c.example", "tiny")] {
+            page(&mut app, json!({"cmd": "pwAdd", "site": site, "username": "me", "password": password}));
+        }
+        let state = app.auto.state();
+        let mut flags: Vec<(String, bool, bool)> = state["logins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| (l["host"].as_str().unwrap().to_string(), l["weak"] == true, l["reused"] == true))
+            .collect();
+        flags.sort();
+        assert_eq!(flags, [
+            ("a.example".to_string(), false, true),
+            ("b.example".to_string(), false, true),
+            ("c.example".to_string(), true, false),
+        ]);
+        let shown = state.to_string() + &log.evals.borrow().join(" ");
+        assert!(!shown.contains("Same-long-one-77") && !shown.contains("tiny"));
+
+        // Settings is told whether this is the default browser, and asks the phone for the rest
+        app.on_android(r#"{"ev":"default","is":false}"#);
+        assert!(app.state_json().contains("\"default_browser\":{\"status\":\"no\"}"));
+        for c in ["defaultMake", "defaultSettings"] {
+            page(&mut app, json!({ "cmd": c }));
+            assert!(last_ask(&log, c).is_some(), "{c}");
+        }
     }
 
     #[test]

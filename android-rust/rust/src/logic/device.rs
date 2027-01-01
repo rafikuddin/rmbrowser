@@ -62,6 +62,7 @@ impl<H: Host> App<H> {
             "default" => {
                 self.default_browser = v["is"].as_bool().unwrap_or(false);
                 self.push_bar();
+                self.push_state(); // Settings, if that is the page in front
             }
             "key" => self.vault_key(&v),
             "device" => {

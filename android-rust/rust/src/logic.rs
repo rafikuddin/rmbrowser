@@ -996,6 +996,8 @@ impl<H: Host> App<H> {
         let mut out = head;
         out.push_str(sep);
         out.push_str("\"rustPhone\":true,");
+        let default = if self.default_browser { "yes" } else { "no" };
+        out.push_str(&format!("\"default_browser\":{{\"status\":\"{default}\"}},"));
         out.push_str(&format!("\"shortcutPick\":\"{}\",", self.shortcut_pick()));
         out.push_str("\"pw\":");
         out.push_str(&self.auto.state().to_string());
@@ -1081,7 +1083,9 @@ impl<H: Host> App<H> {
             | "restorePending" => self.backup_command(cmd, v),
             "checkUpdate" | "downloadUpdate" | "installUpdate" | "setUpdateAuto" => self.update_command(cmd, v),
             "downloadOpen" => self.download_open(v),
-            "openDownloads" | "notifSettings" | "appSettings" => self.phone(serde_json::json!({ "do": cmd })),
+            "openDownloads" | "notifSettings" | "appSettings" | "defaultMake" | "defaultSettings" => {
+                self.phone(serde_json::json!({ "do": cmd }))
+            }
             "downloadsClear" => {
                 self.state.downloads.clear();
                 self.state.save();
@@ -1845,7 +1849,7 @@ pub(super) mod tests {
     #[test]
     fn what_this_version_cannot_do_is_said_and_nothing_is_started() {
         let (mut app, log) = app();
-        for c in ["restartUpdate", "defaultMake", "downloadDirChange", "restartApp"] {
+        for c in ["restartUpdate", "downloadDirChange", "restartApp"] {
             let n = evals(&log);
             app.say(PAGE, &format!("{{\"cmd\":\"{c}\"}}"));
             assert_eq!(evals(&log), n + 1, "{c}");

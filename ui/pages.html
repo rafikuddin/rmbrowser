@@ -33,6 +33,7 @@ h2{margin:0}
 .card .tx,.row .tx{flex:1;min-width:0}
 .sub{color:var(--muted);font-size:13px}
 .badge{width:44px;height:44px;border-radius:12px;background:var(--tint);color:var(--accent);display:grid;place-items:center;flex:none}
+.badge.warn{background:rgba(249,171,0,.18);color:#d97700}
 .pill{padding:3px 10px;border-radius:999px;background:var(--tint);color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap}
 .btn{display:inline-flex;align-items:center;justify-content:center;height:40px;padding:0 16px;border:1.5px solid var(--accent);border-radius:10px;background:transparent;color:var(--accent);font-weight:600;white-space:nowrap}
 .btn:hover{background:var(--tint)}
@@ -275,6 +276,8 @@ details.how a{color:var(--accent)}
 .fl .inp.w{display:block;width:100%;margin-top:4px;color:var(--fg)}
 .fgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
 @media (max-width:700px){.fgrid{grid-template-columns:minmax(0,1fr)}}
+/* on a phone the button goes under the words instead of squeezing them */
+@media (max-width:520px){.row.dflt{flex-wrap:wrap;padding-block:12px}.row.dflt .tx{flex:1 1 200px}.row.dflt .btn{margin-inline-start:auto}}
 .pwacts{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 0}
 .lrow{display:flex;align-items:center;gap:8px;min-height:50px;padding:6px 16px;border-top:1px solid var(--line)}
 .lrow .tx{flex:1;min-width:0}
@@ -795,6 +798,7 @@ const PI = {
   back: ico('<path d="M15 6l-6 6 6 6"/>'),
   ok: ico('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>'),
   globe: ico('<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/>'),
+  warn: ico('<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.4v.1"/>'),
 };
 // The lists of saved passwords and addresses. The browser opens the file only when a page asks (vaultOpen), and a
 // saved password itself is never part of this: it comes only when Show or Copy is pressed (pwSecret).
@@ -809,9 +813,55 @@ function secDefault() {
     `<div class="sub">You can use RM Browser anytime you click links in messages, documents, and other apps.</div></div>` +
     (yes ? '' : `<button class="btn pri" data-a="defMake"${busy ? ' disabled' : ''}>${busy ? 'Checking…' : 'Make default'}</button>`) + `</div></div>`;
   if (d.msg && !yes) h += `<p class="note" role="status">${esc(d.msg)}</p>`;
+  // the phone: the same from its own list of default apps (Android stops asking after two times "no")
+  if (isAndroid()) h += `<div class="grp"><button class="row b" data-a="defSettings"><div class="tx">${yes ? 'Change it in your phone’s settings' : 'Choose it in your phone’s settings'}</div>${PI.chev}</button></div>`;
   if (d.status === 'unknown') h += `<p class="note">This system does not tell RM Browser which browser is the default, so it cannot show whether it worked.</p>`;
   if (!yes && OS === 'windows') h += `<p class="note">Windows keeps this choice for you, so nothing can switch it silently. After you have chosen RM Browser there, <button class="lnk" data-a="defCheck">check again</button>.</p>`;
   return h;
+}
+
+// The phone's Safety check, like Chrome's: a new version, weak or reused passwords, and the protections.
+function secSafety() {
+  const s = S.settings, pw = pwData(), i = (U && U.info) || {};
+  const row = (good, title, sub, button) =>
+    `<div class="row"><span class="badge sm${good ? '' : ' warn'}">${good ? PI.ok : PI.warn}</span>` +
+    `<div class="tx"><div>${title}</div><div class="sub">${sub}</div></div>${button || ''}</div>`;
+  const btn = (action, label, more) => `<button class="btn" data-a="${action}" ${more || ''}>${label}</button>`;
+  const see = btn('sec', 'View', 'data-s="about"');
+  const update = {
+    up_to_date: () => row(true, 'Updates', 'RM Browser is up to date.'),
+    checking: () => row(true, 'Updates', 'Checking for updates…'),
+    available: () => row(false, 'Updates', `Version ${esc(i.version)} is available.`, see),
+    downloading: () => row(false, 'Updates', 'A new version is being downloaded.', see),
+    ready: () => row(false, 'Updates', `Version ${esc(i.version)} is ready to install.`, see),
+    blocked: () => row(false, 'Updates', 'A new version cannot be installed over this app.', see),
+    error: () => row(false, 'Updates', 'Couldn\'t check for updates.'),
+    off: () => row(false, 'Updates', 'Updates are off in this build.'),
+  }[i.status];
+  const bad = pw.logins.filter(l => l.weak || l.reused);
+  const weak = pw.logins.filter(l => l.weak).length, reused = pw.logins.filter(l => l.reused).length;
+  const open = btn('about', 'View', 'data-p="passwords"');
+  const passwords = pw.err ? row(false, 'Passwords', 'Saved passwords cannot be opened', open)
+    : !pw.ready ? row(true, 'Passwords', 'Loading…')
+    : !pw.logins.length ? row(true, 'Passwords', 'No passwords saved')
+    : !bad.length ? row(true, 'Passwords', 'No weak or reused passwords')
+    : row(false, 'Passwords', `${weak} weak, ${reused} reused`, open);
+  const blocking = s.block_trackers && s.block_ads && s.block_popups;
+  const allowed = Object.values(sitePerms()).filter(a => a.includes(1)).length;
+  const list = bad.length ? `<div class="gl">Passwords to change</div><div class="grp">` + bad.slice(0, 20).map(l =>
+    `<button class="row b" data-a="about" data-p="passwords"><span class="badge sm">${PI.key}</span><div class="tx"><div translate="no">${esc(l.host)}${l.username ? ' · ' + esc(l.username) : ''}</div>` +
+    `<div class="sub">${l.weak && l.reused ? 'Easy to guess, and used more than once' : l.weak ? 'Easy to guess' : 'Used more than once'}</div></div>${PI.chev}</button>`).join('') + `</div>` : '';
+  return `<div class="gl">Safety check</div><div class="grp">` +
+    (update ? update() : row(true, 'Updates', 'Not checked yet.')) +
+    passwords +
+    row(s.https_only, 'Secure connections', s.https_only ? 'Addresses you type open with HTTPS.' : 'Typed addresses may open without encryption.',
+      s.https_only ? '' : btn('tog', 'Turn on', 'data-k="https_only"')) +
+    row(blocking, 'Ad, tracker and pop-up blocking', blocking ? 'On' : 'Not everything is blocked.', blocking ? '' : btn('safeBlock', 'Turn on')) +
+    row(!allowed, 'Site permissions', allowed ? `Sites allowed to use location, camera or microphone: ${allowed}` : 'No site can use your location, camera or microphone.',
+      allowed ? btn('sec', 'Review', 'data-s="sites"') : '') +
+    `</div>` + list +
+    `<div class="pwacts"><button class="btn pri" data-a="safeCheck"${i.status === 'checking' ? ' disabled' : ''}>Check now</button></div>` +
+    `<p class="note">Passwords are looked at on this phone and sent nowhere. They are not compared with lists of leaked passwords.</p>`;
 }
 
 function vaultProblem(pw) {
@@ -929,13 +979,13 @@ function showSecret(m) {
 }
 
 // ---------------------------------------------------------------- settings
-const ALL_SECTIONS = [['appearance', 'Appearance'], ['shortcut', 'Toolbar shortcut'], ['search', 'Search'], ['default', 'Default browser'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['notifications', 'Notifications'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['legal', 'Legal information'], ['about', 'About RM Browser']];
+const ALL_SECTIONS = [['appearance', 'Appearance'], ['shortcut', 'Toolbar shortcut'], ['search', 'Search'], ['default', 'Default browser'], ['safety', 'Safety check'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['notifications', 'Notifications'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['legal', 'Legal information'], ['about', 'About RM Browser']];
 const isAndroid = () => OS === 'android';
-// The phone's Settings has no Default browser section: the ⋮ menu has "Make RM Browser default".
+// Safety check is the phone's.
 // On the phone, notifications are a switch in the phone's own settings (a row of the settings list), not a section.
 // On a computer "Default browser" is offered only while another browser is the default.
 const isDefault = () => !!(S && S.default_browser && S.default_browser.status === 'yes');
-const sections = () => ALL_SECTIONS.filter(s => isAndroid() ? s[0] !== 'default' && s[0] !== 'notifications' : s[0] !== 'shortcut' && !(s[0] === 'default' && isDefault()));
+const sections = () => ALL_SECTIONS.filter(s => isAndroid() ? s[0] !== 'notifications' : s[0] !== 'shortcut' && s[0] !== 'safety' && !(s[0] === 'default' && isDefault()));
 const DEV = () => isAndroid() ? 'phone' : 'computer';
 const section = () => {
   const h = (location.hash || '').slice(1).split('/')[0]; // "sites/location" is the Location page inside Site settings
@@ -1509,7 +1559,7 @@ function secLegal() {
     `<button class="row b" data-a="sv" data-v="${p[0]}"><div class="tx">${p[1]}<div class="sub">${p[2]}</div></div></button>`).join('') + `</div>`;
 }
 
-const sectionBody = sec => ({ legal: secLegal, appearance: secAppearance, shortcut: secShortcut, search: secSearch, default: secDefault, autofill: secAutofill, privacy: secPrivacy, sites: secSites, notifications: secNotifications, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
+const sectionBody = sec => ({ legal: secLegal, appearance: secAppearance, shortcut: secShortcut, search: secSearch, default: secDefault, safety: secSafety, autofill: secAutofill, privacy: secPrivacy, sites: secSites, notifications: secNotifications, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
 
 // Chrome for Android's Settings: a "Search settings" bar and rounded rows (title and one line under it). Tapping a row
 // opens that section under a header with a back arrow. Only sections the phone app really has are listed.
@@ -1520,8 +1570,10 @@ function phoneRows() {
     ['Basics', [
       ['backup', 'Backup and Sync', connected() ? 'OneDrive · ' + (S.backup.account || 'connected') : 'Off', 'backup sync onedrive microsoft restore cloud account uninstall'],
       ['search', 'Search engine', s.engine || 'Google', 'google duckduckgo bing ecosia address bar default'],
-      ['autofill', 'Autofill and passwords', 'Passwords and addresses', 'password passwords address addresses autofill fill save sign in login manager key contact'],
       ['privacy', 'Privacy and security', 'HTTPS only, trackers, browsing history', 'https tracker trackers history clear browsing data security private'],
+      ['safety', 'Safety check', 'Updates, passwords and protection', 'safety check security update password weak reused protection permissions'],
+      ['default', 'Default browser', isDefault() ? 'RM Browser' : 'RM Browser is not the default', 'default browser links open make set'],
+      ['autofill', 'Autofill and passwords', 'Passwords and addresses', 'password passwords address addresses autofill fill save sign in login manager key contact'],
       ['extensions', 'Extensions', n + (n === 1 ? ' add-on is on' : ' add-ons are on'), 'add-on ad blocker tracker pop-up cookie dark pages'],
     ]],
     ['Advanced', [
@@ -1636,6 +1688,12 @@ function dialogHtml() {
 
 // ---------------------------------------------------------------- render
 let lastStep = null;
+function safetyCheck() {
+  const status = U && U.info && U.info.status;
+  if (U && U.enabled && ['idle', 'up_to_date', 'error'].includes(status)) post({ cmd: 'checkUpdate' });
+  if (S.pw && !S.pw.ready) post({ cmd: 'vaultOpen' });
+}
+
 function render() {
   if (!S) return;
   applyTheme();
@@ -1643,6 +1701,10 @@ function render() {
   if (S.pw && !S.pw.ready && !F.vaultAsked && ((route === 'settings' && section() === 'autofill') || route === 'passwords' || route === 'addresses')) {
     F.vaultAsked = true; post({ cmd: 'vaultOpen' });
   }
+  // opening the Safety check also looks for a new version and opens the saved passwords, once each visit
+  const safety = route === 'settings' && isAndroid() && section() === 'safety';
+  if (!safety) F.safetyAsked = false;
+  else if (!F.safetyAsked) { F.safetyAsked = true; safetyCheck(); }
   // asked on every visit of Settings, so the list is right even after the choice was changed in the system
   if (route === 'settings' && !F.defAsked && !isAndroid()) { F.defAsked = true; post({ cmd: 'defaultCheck' }); }
   if (isDefault() && !isAndroid() && route === 'settings' && location.hash.startsWith('#default')) location.replace('#appearance');
@@ -1684,6 +1746,9 @@ function act(a, d) {
     case 'sback': if (history.state && history.state.rmsub) history.back(); else location.replace('#' + subRoot()); break;
     case 'notif': post({ cmd: 'notifSettings' }); break;
     case 'appSettings': post({ cmd: 'appSettings' }); break;
+    case 'defSettings': post({ cmd: 'defaultSettings' }); break;
+    case 'safeCheck': safetyCheck(); break;
+    case 'safeBlock': for (const key of ['block_trackers', 'block_ads', 'block_popups']) post({ cmd: 'setSetting', key, value: true }); break;
     case 'c3p': post({ cmd: 'setSetting', key: 'cookies_3p', value: d.v }); break;
     case 'siteReset': post({ cmd: 'siteReset', site: d.h }); break;
     case 'siteResetAll': post({ cmd: 'siteResetAll' }); break;
