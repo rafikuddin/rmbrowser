@@ -1475,9 +1475,58 @@
       const t = e.touches[0];
       const down = t.clientY - from.y;
       if (Math.abs(down) < 40 * barScale() || Math.abs(down) < 1.5 * Math.abs(t.clientX - from.x)) return;
-      setAway(down < 0);
+      // sliding down does not bring the bar over a box that is being typed in
+      if ((down < 0) !== away && (down < 0 || !underBar(focusedBox()))) {
+        kept = null; // the person has decided
+        setAway(down < 0);
+      }
       from = { x: t.clientX, y: t.clientY };
     }, how);
+  };
+  // A text box that is being typed in must stay in sight. Some sites move their search box to the very top when it is
+  // tapped (Google's results do), which is where the bar lies: the bar is put away until the box has left that place.
+  const focusedBox = () => {
+    let e = doc.activeElement;
+    while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
+    if (!e || e === host) return null;
+    const typed = e.isContentEditable || e.tagName === 'TEXTAREA'
+      || (e.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|range|color|file|image)$/i.test(e.type));
+    return typed ? e : null;
+  };
+  const underBar = e => {
+    if (!e || !e.isConnected || window.getComputedStyle(e).visibility === 'hidden') return false;
+    const under = HEIGHT * barScale();
+    const r = e.getBoundingClientRect();
+    if (!r.height || !r.width) return false;
+    if (r.bottom > 0 && r.top < under) return true;
+    // or it belongs to a sheet pinned to the screen that begins under the bar
+    for (let n = e; n && n !== root && n !== doc.body; n = n.parentElement) {
+      if (window.getComputedStyle(n).position === 'fixed' && n.getBoundingClientRect().top < under) return true;
+    }
+    return false;
+  };
+  let kept = null; // the box the bar was put away for
+  const keepBoxFree = () => {
+    const box = focusedBox();
+    if (box && underBar(box)) {
+      if (!away) {
+        setAway(true);
+        if (away) kept = box;
+      } else if (kept) kept = box;
+    } else if (kept && !underBar(kept)) {
+      // (a box that only lost the keyboard, but is still up there, stays free)
+      kept = null;
+      setAway(false);
+    }
+  };
+  let looks = [];
+  // the site moves its box a moment after the tap, so it is looked at a few times
+  const lookSoon = () => {
+    looks.forEach(clearTimeout);
+    looks = [0, 150, 450, 900].map(ms => setTimeout(keepBoxFree, ms));
+  };
+  const watchTyping = () => {
+    for (const kind of ['focusin', 'focusout', 'click', 'input', 'resize', 'popstate']) window.addEventListener(kind, lookSoon, { capture: true, passive: true });
   };
   /** Is there a header that stays at the top of the screen? */
   const hasPinnedHeader = () => {
@@ -1493,7 +1542,8 @@
     return false;
   };
   const lookForHeader = () => {
-    if (pinned || isOwn(window.location.href) || !hasPinnedHeader()) return;
+    // (what covers the top while something is typed is not the site's header)
+    if (pinned || kept || focusedBox() || isOwn(window.location.href) || !hasPinnedHeader()) return;
     pinned = true;
     makeRoom(roomWanted());
     if (!touched) setAway(true);
@@ -1514,6 +1564,7 @@
     if (!PANEL) {
       watchSlides();
       watchForHeader();
+      watchTyping();
     }
     lastHref = window.location.href;
     if (!PANEL) send('barInit', { url: window.location.href, title: doc.title || '' });

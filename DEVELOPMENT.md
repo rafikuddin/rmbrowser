@@ -1192,3 +1192,10 @@ Moving between Settings sections loads no page, so on computers the page reports
   screen, for when Android no longer asks).
 - The pages and the Rust rules are tested on Linux. The two new parts of `Bridge.java` are first compiled by the build
   on GitHub, and nothing here has been run on a phone.
+
+## The Android bar and text boxes
+
+The bar lies over the page, so a site that moves its search box to the very top when tapped (Google's results) had the
+box hidden under it. `phone-bar.js` now puts the bar away while the focused text box is under it (`underBar`), keeps it
+away until that box has left the top (it may lose the keyboard and stay there), and does not let a downward slide bring
+it back over a box that has focus. Tried on a stand-in page in Chromium, not on Google itself or on a phone.
