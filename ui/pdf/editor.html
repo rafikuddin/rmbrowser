@@ -31,6 +31,13 @@ header .gap{flex:1}
 #size{margin-right:4px}
 #format{gap:2px;padding-block:4px}
 #format .tb{min-width:34px;height:30px;justify-content:center;font-size:15px;font-family:Georgia,"Times New Roman",serif}
+#picbar{display:none;flex-wrap:wrap;gap:2px}
+#format.pic>:not(#picbar){display:none}
+#format.pic>#picbar{display:flex}
+#picbar .tb{font:inherit}
+.sheet svg svg{position:static}
+body.cropping .sheet svg,body.cropping .sheet svg [data-id]{cursor:crosshair}
+.sheet svg .pic{cursor:pointer}
 main{flex:1;overflow:auto;padding:16px}
 #empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;height:100%;border:2px dashed var(--line);border-radius:16px;text-align:center;color:var(--muted)}
 #empty h1{margin:0;font-size:22px;color:var(--fg)}
@@ -41,6 +48,7 @@ main{flex:1;overflow:auto;padding:16px}
 .bar .tb{height:28px;padding:0 6px}
 /* beside "Save", "Save copy" is its icon alone where the row would not fit */
 @media (max-width:1400px){#write:not([hidden])~#save span{display:none}}
+@media (max-width:1320px){#open span,#add span{display:none}}
 .sheet{position:relative;background:#fff;box-shadow:var(--shadow);line-height:0}
 .sheet canvas{display:block;width:100%;height:100%}
 .sheet svg{position:absolute;inset:0;overflow:hidden;touch-action:none}
@@ -71,6 +79,7 @@ dialog h2{margin:0 0 10px;font-size:16px}
   <button class="tb need tool" data-t="select" aria-pressed="true" title="Select"><svg class="ic" viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></svg><span>Select</span></button>
   <button class="tb need tool" data-t="edit" aria-pressed="false" title="Edit text"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6V4h11v2M9.5 4v12M7 16h5M14 20l1-4 5-5 3 3-5 5z"/></svg><span>Edit text</span></button>
   <button class="tb need tool" data-t="text" aria-pressed="false" title="Text"><svg class="ic" viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg><span>Text</span></button>
+  <button class="tb need tool" data-t="img" aria-pressed="false" title="Edit picture"><svg class="ic" viewBox="0 0 24 24"><path d="M11 19H5a2 2 0 01-2-2V7a2 2 0 012-2h12a2 2 0 012 2v3M3 15l4-3 4 3M12 20l1-3 5-5 2 2-5 5z"/></svg><span>Edit picture</span></button>
   <button class="tb need tool" data-t="hl" aria-pressed="false" title="Highlight"><svg class="ic" viewBox="0 0 24 24"><path d="M9 11l6-6 4 4-6 6H9zM4 20h16"/></svg><span>Highlight</span></button>
   <button class="tb need tool" data-t="pen" aria-pressed="false" title="Draw"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20l4-1L19 8l-3-3L5 16z"/></svg><span>Draw</span></button>
   <button class="tb need tool" data-t="erase" aria-pressed="false" title="Eraser"><svg class="ic" viewBox="0 0 24 24"><path d="M8 20l-5-5L14 4l6 6-10 10zM8 9l7 7M10 20h10"/></svg><span>Eraser</span></button>
@@ -99,6 +108,14 @@ dialog h2{margin:0 0 10px;font-size:16px}
   <button class="tb need" data-align="center" title="Align center" aria-label="Align center" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16M7 10h10M4 14h16M7 18h10"/></svg></button>
   <button class="tb need" data-align="right" title="Align right" aria-label="Align right" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16M10 10h10M4 14h16M10 18h10"/></svg></button>
   <button class="tb need" data-align="justify" title="Justify paragraph" aria-label="Justify paragraph" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg></button>
+  <div id="picbar">
+    <button class="tb" id="rleft" title="Turn left"><svg class="ic" viewBox="0 0 24 24"><path d="M4 11a8 8 0 112 6M4 5v6h6"/></svg><span>Turn left</span></button>
+    <button class="tb" id="rright" title="Turn right"><svg class="ic" viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2 6M20 5v6h-6"/></svg><span>Turn right</span></button>
+    <button class="tb" id="fliph" title="Flip sideways"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3v18M9 7l-6 10h6zM15 7l6 10h-6z"/></svg><span>Flip sideways</span></button>
+    <button class="tb" id="flipv" title="Flip upside down"><svg class="ic" viewBox="0 0 24 24"><path d="M3 12h18M7 9l10-6v6zM7 15l10 6v-6z"/></svg><span>Flip upside down</span></button>
+    <button class="tb" id="crop" title="Crop" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><path d="M7 2v15h15M2 7h15v15"/></svg><span>Crop</span></button>
+    <button class="tb" id="replace" title="Replace picture"><svg class="ic" viewBox="0 0 24 24"><path d="M4 8h13l-3-4M20 16H7l3 4"/></svg><span>Replace picture</span></button>
+  </div>
 </div>
 <main id="main">
   <div id="empty">

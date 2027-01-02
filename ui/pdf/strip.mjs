@@ -105,8 +105,8 @@ function tokens(bytes) {
         if (start < 0) start = from;
         args.push(t.value);
       } else if (t.op) {
-        yield { op: t.op, args, start: start < 0 ? from : start, end: at };
         if (t.op === 'BI') inlineImage();
+        yield { op: t.op, args, start: start < 0 ? from : start, end: at };
         args = [];
         start = -1;
       }
@@ -188,8 +188,18 @@ function decode(L, stream) {
   return stream.getUnencodedContents();
 }
 
+// Is this drawing of a picture one of those to take out? The n-th one at its place, as the page draws them.
+function taken(pictures, ctm, ref) {
+  let hit = false;
+  for (const t of pictures) {
+    if (t.removed || !t.m.every((v, i) => Math.abs(v - ctm[i]) < 0.5)) continue;
+    if (t.seen++ === t.nth) { t.removed = hit = true; t.ref = ref; }
+  }
+  return hit;
+}
+
 // Runs through one stream of instructions. Returns its new bytes, or null when nothing in it changed.
-function walk(L, ctx, bytes, resources, start, standard, boxes, found, depth) {
+function walk(L, ctx, bytes, resources, start, standard, boxes, found, depth, pictures) {
   const stack = [];
   let s = { ...start };
   let tm = shift(0, 0), line = shift(0, 0), lost = false;
@@ -197,7 +207,7 @@ function walk(L, ctx, bytes, resources, start, standard, boxes, found, depth) {
   const name = k => L.PDFName.of(k);
   const fonts = resources?.lookup(name('Font'));
   let forms = null; // a copy of the resources, made when a form in them has to change
-  const kept = new Set(), replaced = new Map();
+  const kept = new Set(), replaced = new Map(), dropped = new Set();
 
   const move = (x, y) => { line = mul(shift(x, y), line); tm = line; lost = false; };
 
@@ -293,12 +303,16 @@ function walk(L, ctx, bytes, resources, start, standard, boxes, found, depth) {
       const key = a[0]?.name || '';
       const xobjects = resources?.lookup(name('XObject'));
       const form = xobjects?.lookup(name(key));
-      let changed = null;
+      let changed = null, gone = false;
+      if (form?.dict && form.dict.lookup(name('Subtype'))?.decodeText() === 'Image') {
+        gone = taken(pictures, s.ctm, xobjects.get(name(key)));
+        if (gone) { dropped.add(key); text = ''; }
+      }
       if (form?.dict && form.dict.lookup(name('Subtype'))?.decodeText() === 'Form') {
         const matrix = form.dict.lookup(name('Matrix'));
         const ctm = matrix ? mul([0, 1, 2, 3, 4, 5].map(i => matrix.lookup(i).asNumber()), s.ctm) : s.ctm;
         const own = form.dict.lookup(name('Resources')) || resources;
-        const got = walk(L, ctx, decode(L, form), own, { ...s, ctm }, standard, boxes, found, depth + 1);
+        const got = walk(L, ctx, decode(L, form), own, { ...s, ctm }, standard, boxes, found, depth + 1, pictures);
         if (got) changed = { form, got };
       }
       if (changed) {
@@ -316,14 +330,21 @@ function walk(L, ctx, bytes, resources, start, standard, boxes, found, depth) {
         forms.lookup(name('XObject')).set(name(fresh), ref);
         replaced.set(fresh, key);
         text = `/${fresh} Do`;
-      } else kept.add(key);
+      } else if (!gone) kept.add(key);
+    } else if (op === 'BI') {
+      if (taken(pictures, s.ctm, null)) text = '';
     }
-    if (text) changes.push({ from, end, text });
+    if (text !== null) changes.push({ from, end, text });
   }
 
   if (!changes.length) return null;
-  // the old forms are no longer drawn
-  for (const key of replaced.values()) if (!kept.has(key)) forms.lookup(name('XObject')).delete(name(key));
+  // the old forms, and the pictures that were taken out, are no longer drawn
+  const unused = [...replaced.values(), ...dropped].filter(key => !kept.has(key));
+  if (unused.length && !forms) {
+    forms = resources.clone(ctx);
+    forms.set(name('XObject'), resources.lookup(name('XObject')).clone(ctx));
+  }
+  for (const key of unused) forms.lookup(name('XObject')).delete(name(key));
 
   const pieces = [];
   let done = 0;
@@ -343,7 +364,9 @@ function walk(L, ctx, bytes, resources, start, standard, boxes, found, depth) {
  * `width` and letter `size`, all in the page's units. Returns for each box how many letters went: { removed, visible,
  * missed }. Call sweep() before saving, so that what was replaced is not kept in the file.
  */
-export async function stripText(L, doc, page, boxes) {
+/** `pictures`: [{ m, nth }] of pictures to take out too; each is told `removed`, and `ref` when it is kept apart. */
+export async function stripText(L, doc, page, boxes, pictures = []) {
+  for (const t of pictures) Object.assign(t, { seen: 0, removed: false, ref: null });
   const found = boxes.map(() => ({ removed: 0, visible: 0, missed: false }));
   const ctx = doc.context;
   try {
@@ -354,7 +377,7 @@ export async function stripText(L, doc, page, boxes) {
     const all = new Uint8Array(parts.reduce((n, p) => n + p.length + 1, 0));
     parts.reduce((n, p) => { all.set(p, n); all[n + p.length] = 10; return n + p.length + 1; }, 0);
     const start = { ctm: shift(0, 0), char: 0, word: 0, scale: 1, lead: 0, rise: 0, mode: 0, size: 0, font: null };
-    const got = walk(L, ctx, all, page.node.Resources(), start, await builtInWidths(L), boxes, found, 0);
+    const got = walk(L, ctx, all, page.node.Resources(), start, await builtInWidths(L), boxes, found, 0, pictures);
     if (got) {
       page.node.set(L.PDFName.of('Contents'), ctx.register(ctx.flateStream(got.bytes)));
       if (got.resources) page.node.set(L.PDFName.of('Resources'), got.resources);
@@ -362,6 +385,7 @@ export async function stripText(L, doc, page, boxes) {
   } catch (e) {
     console.warn(e);
     found.forEach(f => { f.missed = true; });
+    pictures.forEach(t => { t.removed = false; t.ref = null; });
   }
   return found;
 }

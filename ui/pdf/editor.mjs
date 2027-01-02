@@ -6,6 +6,7 @@ import * as pdfjs from '/pdf/pdf.min.mjs';
 import { lines } from '/pdf/lines.mjs';
 import { stripText, sweep } from '/pdf/strip.mjs';
 import { arrange } from '/pdf/text.mjs';
+import { FULL, findPictures, boxOf, upright, turnPicture, within, corners, drawMatrix, cutTo, asItWas } from '/pdf/pictures.mjs';
 
 pdfjs.GlobalWorkerOptions.workerSrc = '/pdf/pdf.worker.min.mjs';
 
@@ -14,13 +15,15 @@ const NS = 'http://www.w3.org/2000/svg';
 const FONT = 'Helvetica, Arial, sans-serif';
 const main = $('#main'), list = $('#pages');
 
-let sources = [];   // { bytes, pages: [pdf.js pages], text: [the lines of each page, once asked for] }
+let sources = [];   // { bytes, pages: [pdf.js pages], text and pics: [lines and pictures of each page, once asked for] }
 let pages = [];     // { key, src, index, rot, items }: plain data, so that Undo can keep copies of it
 const images = [];  // data: addresses of pictures and signatures, items point into it
 let tool = 'select';
 let selected = null;   // { key, id }
 let placing = null;    // { img, width, ratio }: a picture that waits for a click on a page
 let editing = null;    // the open text box
+let cropping = null;   // { key, id }: the picture that waits for the part to keep to be drawn
+let replacing = null;  // { key, id }: the picture that waits for another one to be chosen
 let undoList = [];
 let dirty = false;
 let clean = '[]';        // the pages as they were opened or last saved
@@ -88,21 +91,121 @@ const watcher = new IntersectionObserver(seen => {
   }
 }, { root: main, rootMargin: '600px' });
 
+// the drawing steps to leave out: pictures of the page that were picked up and changed
+const away = key => (pageOf(key)?.items || []).filter(i => i.from && i.type === 'image' && !asItWas(i)).map(i => i.from.at).sort((a, b) => a - b).join();
+
 async function paintPage(view) {
   if (view.drawn) return;
   view.drawn = true;
+  view.task?.cancel();
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
-  view.canvas.width = Math.floor(view.vp.width * ratio);
-  view.canvas.height = Math.floor(view.vp.height * ratio);
-  view.task = view.page.render({
-    canvasContext: view.canvas.getContext('2d'),
-    canvas: view.canvas,
+  const canvas = document.createElement('canvas'); // the old one stays in sight until the new one is ready
+  canvas.width = Math.floor(view.vp.width * ratio);
+  canvas.height = Math.floor(view.vp.height * ratio);
+  const without = view.without = away(view.key), skip = new Set(without ? without.split(',').map(Number) : []);
+  const task = view.task = view.page.render({
+    canvasContext: canvas.getContext('2d'),
+    canvas,
     viewport: view.vp,
     transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0],
+    operationsFilter: skip.size ? i => !skip.has(i) : null,
   });
-  try { await view.task.promise; } catch (e) { if (e?.name !== 'RenderingCancelledException') view.drawn = false; }
+  try {
+    await task.promise;
+    if (view.task !== task) return;
+    view.canvas.replaceWith(canvas);
+    view.canvas = canvas;
+  } catch (e) {
+    if (view.task === task && e?.name !== 'RenderingCancelledException') view.drawn = false;
+  }
   if (tool === 'edit' && view.drawn) findLines(view.key);
+  if (tool === 'img' && view.drawn) findImages(view.key);
 }
+
+// The pictures of a page, for "Edit picture".
+async function findImages(key) {
+  const p = pageOf(key);
+  if (!p) return;
+  const source = sources[p.src];
+  if (!source.pics[p.index]) {
+    source.pics[p.index] = source.pages[p.index].getOperatorList().then(list => {
+      const found = findPictures(list, pdfjs.OPS).filter(f => f.what && boxOf(f.m));
+      source.pics[p.index] = found;
+      return found;
+    });
+  }
+  const found = await source.pics[p.index];
+  if (sources[p.src] !== source || tool !== 'img') return;
+  drawItems(key);
+  if (!found.length && pages.length === 1) say('This page has no picture that can be changed.');
+}
+
+// The picture itself as pdf.js has read it, as an address the page can show.
+async function pictureOf(page, what) {
+  const img = typeof what === 'string'
+    ? await new Promise((done, fail) => {
+      setTimeout(() => fail(new Error('no picture')), 15000);
+      (what.startsWith('g_') ? page.commonObjs : page.objs).get(what, done);
+    })
+    : what;
+  const full = document.createElement('canvas');
+  full.width = img.width;
+  full.height = img.height;
+  const ctx = full.getContext('2d');
+  if (img.bitmap) ctx.drawImage(img.bitmap, 0, 0);
+  else {
+    const out = ctx.createImageData(img.width, img.height), data = img.data, row = (img.width + 7) >> 3;
+    for (let y = 0, o = 0; y < img.height; y++) {
+      for (let x = 0; x < img.width; x++, o += 4) {
+        if (img.kind === 1) out.data.fill((data[y * row + (x >> 3)] >> (7 - (x & 7))) & 1 ? 255 : 0, o, o + 3);
+        else {
+          const at = (y * img.width + x) * (img.kind === 2 ? 3 : 4);
+          out.data.set(data.subarray(at, at + 3), o);
+        }
+        out.data[o + 3] = img.kind === 3 ? data[(y * img.width + x) * 4 + 3] : 255;
+      }
+    }
+    ctx.putImageData(out, 0, 0);
+  }
+  const k = Math.min(1, 2500 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.width * k));
+  c.height = Math.max(1, Math.round(img.height * k));
+  const small = c.getContext('2d');
+  small.drawImage(full, 0, 0, c.width, c.height);
+  let clear = false;
+  const alpha = small.getImageData(0, 0, c.width, c.height).data;
+  for (let i = 3; i < alpha.length && !clear; i += 4) clear = alpha[i] < 255;
+  return !clear && c.width * c.height > 250000 ? c.toDataURL('image/jpeg', 0.92) : c.toDataURL('image/png');
+}
+
+const isLifted = (p, found) => p.items.some(i => i.type === 'image' && i.from?.at === found.at);
+
+// Picks up a picture of the page: from then on it is an item like the ones that were added.
+async function lift(key, n) {
+  const view = views.get(key), p = pageOf(key), source = sources[p.src], found = source.pics[p.index][n];
+  let url;
+  try { url = await pictureOf(source.pages[p.index], found.what); } catch (e) {
+    console.warn(e);
+    say('This picture could not be opened.');
+    return;
+  }
+  if (views.get(key) !== view || pageOf(key) !== p || isLifted(p, found)) return;
+  const it = upright({ id: nextId++, type: 'image', img: images.push(url) - 1, own: true, crop: [...FULL], ...boxOf(found.m) }, view.vp.rotation);
+  const { x, y, w, h, angle, turn, flip } = it;
+  it.from = { at: found.at, m: found.m, nth: found.nth, box: { x, y, w, h, angle, turn, flip } };
+  p.items.push(it);
+  select({ key, id: it.id });
+}
+
+// a picture that was only picked up and put down again is the page's own once more
+function tidyLifted(keep) {
+  for (const p of pages) {
+    const left = p.items.filter(i => i.id === keep || !asItWas(i));
+    if (left.length !== p.items.length) { p.items = left; drawItems(p.key); }
+  }
+}
+const asSaved = list => JSON.stringify(list.map(p => ({ ...p, items: p.items.filter(i => !asItWas(i)) })));
 
 // The lines of text of a page, for "Edit text".
 async function findLines(key) {
@@ -244,6 +347,8 @@ function layout() {
   views.forEach(v => v.task?.cancel());
   views.clear();
   editing = null;
+  cropping = null;
+  document.body.classList.remove('cropping');
   const scale = pages.length ? fit() * zoom : 1;
   list.replaceChildren(...pages.map((p, n) => {
     const vp = viewport(p, scale);
@@ -334,7 +439,14 @@ function itemNode(it, scale) {
     if (!typing) g.append(...words(it, n => (0.8 + n * 1.2) * it.size));
   } else if (it.type === 'image') {
     g.setAttribute('transform', placed(it));
-    g.append(el('image', { href: images[it.img], width: it.w, height: it.h, preserveAspectRatio: 'none' }));
+    if (it.gone) return g;
+    if (asItWas(it)) {
+      // the page itself still shows it; this only takes the pointer
+      g.append(el('rect', { width: it.w, height: it.h, fill: 'transparent' }));
+    } else {
+      const pic = el('image', { href: images[it.img], width: 100, height: 100, preserveAspectRatio: 'none', transform: `scale(${it.w} ${it.h}) matrix(${within(it).join(' ')}) scale(.01)` });
+      g.append(el('svg', { width: it.w, height: it.h, overflow: 'hidden' }, pic));
+    }
   } else if (it.type === 'hl' || it.type === 'white') {
     const r = el('rect', { ...box(it), fill: it.type === 'hl' ? it.color : '#fff' });
     if (it.type === 'hl') r.setAttribute('style', 'fill-opacity:.35;mix-blend-mode:multiply');
@@ -347,8 +459,9 @@ function itemNode(it, scale) {
   return g;
 }
 
-// changed lines first, so that everything added lies on top of them (the saved file has the same order)
-const inOrder = items => [...items].sort((a, b) => (b.type === 'edit') - (a.type === 'edit'));
+// the page's own pictures first, then changed lines, then everything added (the saved file has the same order)
+const rank = it => (it.type === 'image' && it.from ? 0 : it.type === 'edit' ? 1 : 2);
+const inOrder = items => [...items].sort((a, b) => rank(a) - rank(b));
 
 function drawItems(key) {
   const view = views.get(key), p = pageOf(key);
@@ -363,7 +476,16 @@ function drawItems(key) {
       });
     }
   }
+  if (view.drawn && view.without !== away(key)) { view.drawn = false; paintPage(view); }
+  if (tool === 'img' && Array.isArray(sources[p.src].pics[p.index])) {
+    sources[p.src].pics[p.index].forEach((found, n) => {
+      if (isLifted(p, found)) return;
+      const b = boxOf(found.m);
+      view.layer.append(el('rect', { class: 'line pic', 'data-pic': n, width: b.w, height: b.h, transform: placed(b), 'stroke-width': 1.5 / view.scale, 'stroke-dasharray': 5 / view.scale }));
+    });
+  }
   for (const it of inOrder(p.items)) {
+    if (it.gone) continue;
     const g = itemNode(it, view.scale);
     view.layer.append(g);
     const picked = selected && selected.id === it.id;
@@ -373,7 +495,8 @@ function drawItems(key) {
     if (it.type === 'text') {
       const a = arranged(it);
       b = { x: 0, y: 0, width: a.width, height: a.lines * 1.2 * it.size };
-    } else b = g.getBBox();
+    } else if (it.type === 'image') b = { x: 0, y: 0, width: it.w, height: it.h };
+    else b = g.getBBox();
     const around = { x: b.x, y: b.y, width: b.width, height: b.height, fill: 'transparent' };
     // the whole box of a text can be taken hold of, not only the letters
     if (it.type === 'text') g.prepend(el('rect', around));
@@ -390,6 +513,8 @@ function drawItems(key) {
 function select(next) {
   const was = selected;
   selected = next;
+  if (cropping && cropping.id !== next?.id) stopCropping();
+  tidyLifted(next?.id);
   if (was) drawItems(was.key);
   if (next) drawItems(next.key);
   const it = itemOf(next);
@@ -404,7 +529,9 @@ function removeSelected() {
   if (!it) return;
   remember();
   const p = pageOf(selected.key);
-  p.items = p.items.filter(i => i !== it);
+  // a picture of the page has to be remembered as deleted; anything added is simply dropped
+  if (it.from && it.type === 'image') it.gone = true;
+  else p.items = p.items.filter(i => i !== it);
   select(null);
   drawItems(p.key);
 }
@@ -415,7 +542,8 @@ function undo() {
   if (last === undefined) return;
   pages = JSON.parse(last);
   selected = null;
-  dirty = JSON.stringify(pages) !== clean;
+  pages.forEach(p => { p.items = p.items.filter(i => !asItWas(i)); });
+  dirty = asSaved(pages) !== clean;
   layout();
 }
 
@@ -494,12 +622,13 @@ function press(e, key) {
   const view = views.get(key), p = pageOf(key), at = point(e, view), angle = view.vp.rotation;
   // a click somewhere else first finishes the text being typed
   if (editing) { commit(); if (tool === 'text') return; }
-  if (selected && tool !== 'select') select(null);
+  if (cropping) { crop(e, view, p, at); return; }
+  if (selected && tool !== 'select' && tool !== 'img') select(null);
 
   if (placing) {
     const w = Math.min(placing.width, viewport(p, 1).width * 0.8), h = w * placing.ratio, [s, c] = sinCos(angle);
     remember();
-    const it = { id: nextId++, type: 'image', img: placing.img, w, h, angle, x: at[0] - c * w / 2 - s * h / 2, y: at[1] - s * w / 2 + c * h / 2 };
+    const it = { id: nextId++, type: 'image', img: placing.img, turn: 0, flip: false, crop: [...FULL], w, h, angle, x: at[0] - c * w / 2 - s * h / 2, y: at[1] - s * w / 2 + c * h / 2 };
     p.items.push(it);
     stopPlacing();
     setTool('select');
@@ -522,6 +651,9 @@ function press(e, key) {
     }
     return;
   }
+
+  if (tool === 'img' && e.target.dataset.pic !== undefined) { lift(key, Number(e.target.dataset.pic)); return; }
+  if (tool === 'img' && hit && hit.type !== 'image') { select(null); return; }
 
   if (tool === 'text') {
     if (hit && hit.type === 'text') write(key, hit, before);
@@ -722,7 +854,7 @@ function shortcut(e) {
   toggle(name);
 }
 
-for (const b of document.querySelectorAll('#format button')) {
+for (const b of document.querySelectorAll('#format > button')) {
   // the text being typed stays open while these are pressed
   b.addEventListener('mousedown', e => e.preventDefault());
   b.addEventListener('pointerdown', e => e.preventDefault());
@@ -745,7 +877,7 @@ function showStyle() {
   const words = textual(it) || (!it && (tool === 'text' || tool === 'select'));
   const now = textual(it) ? it : style;
   const kind = it?.type || tool;
-  for (const b of document.querySelectorAll('#format button')) {
+  for (const b of document.querySelectorAll('#format > button')) {
     b.disabled = none || !words;
     b.setAttribute('aria-pressed', String(words && (b.dataset.align ? now.align === b.dataset.align : !!now[b.id])));
   }
@@ -768,14 +900,17 @@ function setTool(t) {
   tool = t;
   document.body.dataset.tool = t;
   document.querySelectorAll('.tool').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === t)));
-  if (t !== 'select') select(null);
+  stopCropping();
+  if (t !== 'select' && !(t === 'img' && itemOf(selected)?.type === 'image')) select(null);
   if (color[t]) $('#color').value = color[t];
   if (t === 'pen' || t === 'erase') sizes(t, size[t]);
   else if (t === 'text' || t === 'select' || t === 'edit') sizes('text', size.text);
   pages.forEach(p => {
     drawItems(p.key);
     if (t === 'edit' && views.get(p.key)?.drawn) findLines(p.key);
+    if (t === 'img' && views.get(p.key)?.drawn) findImages(p.key);
   });
+  if (t === 'img') say('Click a picture to move, resize, turn, cut or delete it.');
   if (t === 'edit') say('Click a line of text to change it. Clear the box to remove the line.');
   if (t === 'erase') say('Click something you added to remove it, or drag on the page to rub out. The page’s own content is hidden, not removed from the file.');
   buttons();
@@ -791,6 +926,9 @@ function buttons() {
   // "Save" writes to the file itself, so it is there only for a file of this computer
   $('#write').hidden = !file;
   $('#save').classList.toggle('pri', !file);
+  // a picture that is picked up has its own buttons in the second row, in place of those for text
+  $('#format').classList.toggle('pic', itemOf(selected)?.type === 'image');
+  $('#crop').setAttribute('aria-pressed', String(!!cropping));
   showStyle();
 }
 
@@ -833,7 +971,11 @@ document.addEventListener('keydown', e => {
   else if (ctrl && k === 'o') { e.preventDefault(); askOpen(); }
   else if (ctrl && 'biu'.includes(k) && k.length === 1) shortcut(e);
   else if (e.key === 'Delete' || e.key === 'Backspace') { if (selected) { e.preventDefault(); removeSelected(); } }
-  else if (e.key === 'Escape') { stopPlacing(); select(null); }
+  else if (e.key === 'Escape') {
+    if (cropping) { stopCropping(); say(''); return; }
+    stopPlacing();
+    select(null);
+  }
 });
 
 // ---------------------------------------------------------------- opening
@@ -844,7 +986,7 @@ async function read(file) {
   const doc = await pdfjs.getDocument({ data: bytes.slice(), useWasm: false, wasmUrl: '/pdf/', useSystemFonts: true }).promise;
   const list = [];
   for (let i = 1; i <= doc.numPages; i++) list.push(await doc.getPage(i));
-  return { bytes, pages: list, text: [] };
+  return { bytes, pages: list, text: [], pics: [] };
 }
 
 async function load(files, append, fromComputer) {
@@ -876,7 +1018,7 @@ async function load(files, append, fromComputer) {
     } else remember();
     const src = sources.push(source) - 1;
     source.pages.forEach((_, index) => pages.push({ key: `p${nextId++}`, src, index, rot: 0, items: [] }));
-    if (!append) clean = JSON.stringify(pages);
+    if (!append) clean = asSaved(pages);
     append = true;
   }
   stopPlacing();
@@ -916,6 +1058,78 @@ window.addEventListener('drop', e => {
   } else if (pages.length && files[0]?.type.startsWith('image/')) picture(files[0]);
 });
 
+// ---------------------------------------------------------------- changing a picture
+// a change to the picture that is picked up
+function reshape(how) {
+  const it = itemOf(selected), view = it && views.get(selected.key);
+  if (it?.type !== 'image') return;
+  stopCropping();
+  const before = JSON.stringify(pages);
+  how(upright(it, view.vp.rotation));
+  remember(before);
+  drawItems(selected.key);
+}
+for (const [id, how] of [['rleft', 'left'], ['rright', 'right'], ['fliph', 'across'], ['flipv', 'over']]) {
+  $(`#${id}`).addEventListener('click', () => reshape(it => turnPicture(it, how)));
+}
+
+function stopCropping() {
+  if (!cropping) return;
+  cropping = null;
+  document.body.classList.remove('cropping');
+  $('#crop').setAttribute('aria-pressed', 'false');
+}
+$('#crop').addEventListener('click', () => {
+  if (cropping) { stopCropping(); say(''); return; }
+  if (itemOf(selected)?.type !== 'image') return;
+  cropping = { ...selected };
+  document.body.classList.add('cropping');
+  say('Drag over the part of the picture to keep.', true);
+  buttons();
+});
+
+// the drag that says which part to keep
+function crop(e, view, p, at) {
+  const it = cropping.key === p.key && p.items.find(i => i.id === cropping.id);
+  if (!it) { stopCropping(); say(''); select(null); return; }
+  const guide = el('path', { fill: 'none', stroke: '#0b6e5f', 'stroke-width': 2 / view.scale });
+  view.layer.append(guide);
+  const outline = to => {
+    const [c, s] = [Math.cos(it.angle * Math.PI / 180), Math.sin(it.angle * Math.PI / 180)];
+    const u = c * (to[0] - at[0]) + s * (to[1] - at[1]);
+    guide.setAttribute('d', `M${at} L${at[0] + c * u} ${at[1] + s * u} L${to} L${to[0] - c * u} ${to[1] - s * u} Z`);
+  };
+  follow(view, e, ev => outline(point(ev, view)), ev => {
+    guide.remove();
+    const before = JSON.stringify(pages);
+    if (!cutTo(it, at, point(ev, view))) return;
+    stopCropping();
+    say('');
+    remember(before);
+    drawItems(p.key);
+  });
+}
+
+$('#replace').addEventListener('click', () => {
+  if (itemOf(selected)?.type !== 'image') return;
+  stopCropping();
+  replacing = { ...selected };
+  $('#fimg').click();
+});
+
+// another picture in the room of the old one, with its own shape
+function swapPicture(where, url, ratio) {
+  const p = pageOf(where.key), it = p?.items.find(i => i.id === where.id);
+  if (!it) return;
+  upright(it, views.get(where.key).vp.rotation);
+  const before = JSON.stringify(pages);
+  const w = Math.min(it.w, it.h / ratio), h = w * ratio, [s, c] = sinCos(it.angle);
+  const mx = it.x + c * it.w / 2 + s * it.h / 2, my = it.y + s * it.w / 2 - c * it.h / 2;
+  Object.assign(it, { img: images.push(url) - 1, own: false, turn: 0, flip: false, crop: [...FULL], w, h, x: mx - c * w / 2 - s * h / 2, y: my - s * w / 2 + c * h / 2 });
+  remember(before);
+  select(where);
+}
+
 // ---------------------------------------------------------------- pictures and signatures
 function hold(url, width, ratio) {
   commit();
@@ -934,7 +1148,10 @@ async function picture(file, width) {
     c.height = Math.max(1, Math.round(bmp.height * k));
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
     const url = file.type === 'image/jpeg' ? c.toDataURL('image/jpeg', 0.92) : c.toDataURL('image/png');
-    hold(url, width || Math.min(c.width * 0.75, 320), c.height / c.width);
+    const where = replacing;
+    replacing = null;
+    if (where) swapPicture(where, url, c.height / c.width);
+    else hold(url, width || Math.min(c.width * 0.75, 320), c.height / c.width);
   } catch (e) {
     console.warn(e);
     say('This picture could not be opened.');
@@ -942,7 +1159,8 @@ async function picture(file, width) {
 }
 
 let forSign = false;
-$('#pic').addEventListener('click', () => { forSign = false; $('#fimg').click(); });
+$('#pic').addEventListener('click', () => { forSign = false; replacing = null; $('#fimg').click(); });
+$('#fimg').addEventListener('cancel', () => { replacing = null; });
 $('#fimg').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) picture(f, forSign ? 160 : 0); });
 
 const pad = $('#pad'), ink = pad.getContext('2d');
@@ -985,7 +1203,7 @@ pad.addEventListener('pointerdown', e => {
 $('#sign').addEventListener('click', () => { commit(); clearPad(); $('#signbox').showModal(); });
 $('#signclear').addEventListener('click', clearPad);
 $('#signno').addEventListener('click', () => $('#signbox').close());
-$('#signfile').addEventListener('click', () => { $('#signbox').close(); forSign = true; $('#fimg').click(); });
+$('#signfile').addEventListener('click', () => { $('#signbox').close(); forSign = true; replacing = null; $('#fimg').click(); });
 $('#signok').addEventListener('click', () => {
   if (!drawnBox) return;
   const x = Math.max(0, drawnBox[0] - 8), y = Math.max(0, drawnBox[1] - 8);
@@ -1078,15 +1296,29 @@ async function rewrite(L, out, page, it, gone, embedded) {
   return covered;
 }
 
-async function put(L, out, page, it, embedded) {
-  if (it.type === 'text') {
-    await letter(L, out, page, it, n => (0.8 + n * 1.2) * it.size, embedded);
-  } else if (it.type === 'image') {
+// A picture item: mirrored, turned and cut inside its box. `named` is the page's name for its own picture when that
+// is drawn again, so that it stays as sharp as it was.
+async function draw(L, out, page, it, embedded, named) {
+  if (!named) {
     if (!embedded.has(it.img)) {
       const url = images[it.img];
       embedded.set(it.img, url.startsWith('data:image/jpeg') ? await out.embedJpg(url) : await out.embedPng(url));
     }
-    stamp(L, page, embedded.get(it.img), it, it.w, it.h);
+    named = page.node.newXObject('RMpic', embedded.get(it.img).ref);
+  }
+  const clip = [];
+  if (it.crop.some((v, i) => v !== FULL[i])) {
+    const [first, ...rest] = corners(it);
+    clip.push(L.moveTo(...first), ...rest.map(q => L.lineTo(...q)), L.closePath(), L.clip(), L.endPath());
+  }
+  page.pushOperators(L.pushGraphicsState(), ...clip, L.concatTransformationMatrix(...drawMatrix(it)), L.drawObject(named), L.popGraphicsState());
+}
+
+async function put(L, out, page, it, embedded) {
+  if (it.type === 'text') {
+    await letter(L, out, page, it, n => (0.8 + n * 1.2) * it.size, embedded);
+  } else if (it.type === 'image') {
+    await draw(L, out, page, it, embedded);
   } else if (it.type === 'hl') {
     page.drawRectangle({ ...box(it), color: rgbOf(L, it.color), opacity: 0.35, blendMode: L.BlendMode.Multiply });
   } else if (it.type === 'white') {
@@ -1117,29 +1349,43 @@ async function build() {
     }
     pages.forEach(p => out.addPage(copies.get(p.key)));
   }
-  // first the old words of the changed lines leave their pages, then everything new is drawn
+  // first the old words of the changed lines and the changed pictures leave their pages, then everything is drawn
   const gone = new Map(); // item -> how its old words fared
+  const moved = new Map(); // picture item -> { removed, named }
   for (let n = 0; n < pages.length; n++) {
     const changed = pages[n].items.filter(i => i.type === 'edit');
-    if (!changed.length) continue;
-    const got = await stripText(L, out, out.getPage(n), changed.map(i => i.from));
+    const pics = pages[n].items.filter(i => i.type === 'image' && i.from && !asItWas(i));
+    if (!changed.length && !pics.length) continue;
+    const page = out.getPage(n), targets = pics.map(i => ({ m: i.from.m, nth: i.from.nth }));
+    const got = await stripText(L, out, page, changed.map(i => i.from), targets);
     changed.forEach((it, i) => gone.set(it, got[i]));
+    // the picture's own data is given a name before the sweep, or it would be thrown away with the rest
+    pics.forEach((it, i) => moved.set(it, { removed: targets[i].removed, named: it.own && !it.gone && targets[i].ref ? page.node.newXObject('RMpic', targets[i].ref) : null }));
   }
-  if (gone.size) sweep(L, out);
+  if (gone.size || moved.size) sweep(L, out);
   const embedded = new Map();
   let covered = false;
   for (let n = 0; n < pages.length; n++) {
     const p = pages[n], page = out.getPage(n);
     if (p.rot) page.setRotation(L.degrees((page.getRotation().angle + p.rot) % 360));
-    // changed lines first, so that highlights and drawings stay on top of them
+    // the page's own pictures, then changed lines, so that what was added stays on top of them
+    for (const [it, how] of moved) {
+      if (!p.items.includes(it)) continue;
+      if (!how.removed) { // it could not be taken out, so its old place is painted white
+        const [first, ...rest] = corners({ ...it, ...it.from.box });
+        page.pushOperators(L.pushGraphicsState(), L.setFillingRgbColor(1, 1, 1), L.moveTo(...first), ...rest.map(q => L.lineTo(...q)), L.closePath(), L.fill(), L.popGraphicsState());
+        covered = true;
+      }
+      if (!it.gone) await draw(L, out, page, it, embedded, how.named);
+    }
     for (const it of p.items) if (it.type === 'edit' && await rewrite(L, out, page, it, gone.get(it), embedded)) covered = true;
-    for (const it of p.items) if (it.type !== 'edit') await put(L, out, page, it, embedded);
+    for (const it of p.items) if (it.type !== 'edit' && !(it.type === 'image' && it.from)) await put(L, out, page, it, embedded);
   }
   return { bytes: await out.save(), covered };
 }
 
 let last = null, saving = false, written = null;
-const COVERED = 'Some old text could not be removed, so it was covered.';
+const COVERED = 'Something old could not be removed, so it was covered.';
 
 async function save() {
   commit();
@@ -1157,7 +1403,7 @@ async function save() {
     document.body.append(a);
     a.click();
     a.remove();
-    if (!file) { dirty = false; clean = JSON.stringify(pages); }
+    if (!file) { dirty = false; clean = asSaved(pages); }
     say(made.covered ? COVERED : 'Your copy goes to Downloads.');
   } catch (e) {
     console.warn(e);
@@ -1182,7 +1428,7 @@ async function writeBack() {
   saving = true;
   say('Saving…', true);
   try {
-    const now = JSON.stringify(pages);
+    const now = asSaved(pages);
     const made = await build();
     written = { now, covered: made.covered };
     tell(`save:${file}:${await base64(made.bytes)}`);
@@ -1200,7 +1446,7 @@ window.__rmPdf = {
     saving = false;
     if (how === 'ok' && written) {
       clean = written.now;
-      dirty = JSON.stringify(pages) !== clean;
+      dirty = asSaved(pages) !== clean;
       say(written.covered ? COVERED : 'Saved.');
     } else if (how === 'changed') say('The file was changed by another program. Use Save copy.', true);
     else say('The file could not be saved. Close it in other programs, or use Save copy.', true);

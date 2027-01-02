@@ -1168,6 +1168,11 @@ Moving between Settings sections loads no page, so on computers the page reports
 - **Text styles** (`text.mjs` breaks lines and places them, for the screen and for the saved file alike): a drag with
   the Text tool makes a box in which words wrap; alignment without one uses the page between its margins. Arial,
   Times and Courier are written as real text with the standard fonts; another font of the computer as a picture.
+- **Edit picture**: `pictures.mjs` finds the pictures in pdf.js's drawing steps and does the sums for turning, flipping
+  and cutting. A picked-up picture is an item; the page is drawn without its original (`operationsFilter`), and on saving
+  `strip.mjs` takes that drawing step out and the picture's own data is drawn again, not re-compressed. It is drawn on
+  top of the page, so text that lay over it ends up behind it. Slanted pictures, tiny ones and one-color stencil masks
+  are not offered; inline pictures are re-encoded.
 - **Eraser**: a click removes what was added (a changed line goes back to the original). A drag on the page paints in
   the paper colour sampled there. Like "Cover", it hides and does not remove.
 - What is added to a page is kept in the page's own units, so it turns with the page. pdf.js runs with `useWasm: false`:
