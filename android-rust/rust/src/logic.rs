@@ -147,8 +147,8 @@ pub struct App<H: Host> {
     upd: update::Upd,
 }
 
-pub mod access;
-mod autofill;
+mod access;
+pub mod autofill;
 pub mod backup;
 mod device;
 mod home;
