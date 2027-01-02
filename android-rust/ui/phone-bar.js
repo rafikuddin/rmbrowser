@@ -19,6 +19,9 @@
   'use strict';
   if (window.top !== window.self) return;
   const PANEL = window.__RM_PANEL === true;
+  // In the app the top bar is not drawn into web pages: it is the panel's view, a strip above the page (Panel.java), that
+  // grows over the screen when a menu opens. A page's copy of this script then draws only what belongs to the page.
+  const NATIVE = window.__RM_NATIVE_BAR === true;
   const TOKEN = '__RM_TOKEN__';
   // Unreplaced (a test page): the tree is open so a test can look inside. In the app it is closed.
   const DEV = TOKEN.indexOf('__RM') === 0;
@@ -66,6 +69,7 @@
     theme: 'System',
     tabs: { active: 0, tabs: [], groups: [] }, // only the panel is told these
     count: 1, // how many tabs of the kind in front are open (all a web page is told)
+    open: false, // the panel's view covers the screen (as the top bar it is a strip)
     // what the page said about itself when the menu was opened (used in the panel)
     canBack: false,
     canForward: false,
@@ -100,6 +104,9 @@
     svg { width: 24px; height: 24px; fill: currentColor; display: block; }
     .bar { height: ${HEIGHT}px; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 8px; background: var(--bg); border-bottom: 1px solid var(--line); position: relative; }
     .bar { transition: transform .2s ease; }
+    .bar.bare { background: #ffffff; border-bottom-color: transparent; }
+    .t.dark .bar.bare { background: #1b2221; }
+    .gap { flex: 1; }
     .away .bar { transform: translateY(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
     @media (prefers-reduced-motion: reduce) { .bar, .away .bar { transition: none; } }
     .pill { flex: 1; min-width: 0; height: 40px; border-radius: 20px; background: var(--soft); display: flex; align-items: center; gap: 6px; padding: 0 12px; text-align: left; }
@@ -346,7 +353,7 @@
   let away = false;
   // The site has a header of its own pinned to the top (YouTube): the bar must not lie over it, so it waits to be asked for.
   let pinned = false;
-  const roomWanted = () => !doc.fullscreenElement && !pinned;
+  const roomWanted = () => (NATIVE ? F.on : !doc.fullscreenElement && !pinned); // the app's bar takes no room of the page
   let applied = 0;
   const makeRoom = on => {
     if (PANEL) return;
@@ -402,8 +409,10 @@
     const insecure = /^http:\/\//i.test(S.url) && !isOwn(S.url);
     const secure = /^https:\/\//i.test(S.url);
     const editing = panel === 'editor';
+    // the start page has its own search box, so the bar above it has no address box (as in Chrome)
+    const bare = NATIVE && PANEL && !editing && /^http:\/\/app\.localhost\/(newtab)?(?:[?#]|$)/.test(S.url);
 
-    const bar = el('div', { class: 'bar' });
+    const bar = el('div', { class: bare ? 'bar bare' : 'bar' });
     if (editing) {
       bar.append(iconBtn(ICON.back, 'Close the address bar', () => setPanel('')));
       const input = el('input', {
@@ -457,17 +466,20 @@
       const pill = el('button', { class: 'pill', 'aria-label': 'Address bar', on: { click: () => openEditor() } });
       if (S.home) bar.append(iconBtn(ICON.house, 'Home', () => { panel = ''; send('home'); draw(); }));
       pill.append(el('span', { html: S.priv ? ICON.incognito : insecure ? ICON.warn : secure ? ICON.lock : ICON.search }), addressText());
-      bar.append(pill);
-      bar.append(reload);
-      const extra = shortcutButton();
-      if (extra) bar.append(extra);
+      if (bare) bar.append(el('div', { class: 'gap' }));
+      else {
+        bar.append(pill);
+        bar.append(reload);
+        const extra = shortcutButton();
+        if (extra) bar.append(extra);
+      }
       const tabsButton = iconBtn('', 'Tabs', () => setPanel(panel === 'tabs' ? '' : 'tabs'));
       tabsButton.append(el('div', { class: 'count' }));
       bar.append(tabsButton);
       bar.append(iconBtn(ICON.more, 'Menu', () => setPanel(panel === 'menu' ? '' : 'menu')));
       const c = bar.querySelector('.count');
       // the number of tabs of the kind in front (private tabs are counted apart)
-      const n = PANEL ? S.tabs.tabs.filter(t => !!t.p === S.priv).length : S.count;
+      const n = PANEL && !NATIVE ? S.tabs.tabs.filter(t => !!t.p === S.priv).length : S.count;
       if (c) c.textContent = n > 99 ? ':D' : String(n || 1);
     }
     if (S.loading && !editing) {
@@ -475,8 +487,8 @@
       prog.style.animationDelay = loadingSince - Date.now() + 'ms'; // not from the start again each time the bar is drawn
       bar.append(prog);
     }
-    wrap.append(bar);
-    if (reload.parentNode === bar) {
+    if (!NATIVE || PANEL || F.on) wrap.append(bar);
+    if (reload.parentNode === bar && bar.parentNode) {
       void reload.offsetWidth; // so that the change of picture is seen as a change
       showReload();
     }
@@ -522,14 +534,22 @@
       wasOpen = true;
     } else if (wasOpen) {
       wasOpen = false;
-      setTimeout(() => { if (!panel) send('panelClosed'); }, 0);
+      setTimeout(() => {
+        if (panel) return;
+        S.open = false;
+        send('panelClosed');
+      }, 0);
     }
   };
   /** In a page: asks for the panel. What it says about the page decides which rows of the menu work. */
   const askPanel = what => {
     if (F.on) findClose();
-    send('openPanel', { panel: what, back: canBack(), forward: canForward(), reading: reading(), listening: L.on });
+    // from the top bar the app fills in whether there is a page to go back or forward to
+    send('openPanel', PANEL ? { panel: what, reading: S.reading, listening: S.listening }
+      : { panel: what, back: canBack(), forward: canForward(), reading: reading(), listening: L.on });
   };
+  /** Is this the top bar, with nothing open? Then whatever opens needs the whole screen first. */
+  const docked = () => PANEL && NATIVE && !S.open;
   /** In the panel: something that has to be done by the page itself. */
   const inPage = what => {
     panel = '';
@@ -639,7 +659,7 @@
   };
 
   function openEditor() {
-    if (!PANEL) {
+    if (!PANEL || docked()) {
       askPanel('editor');
       return;
     }
@@ -808,7 +828,7 @@
   };
 
   function openTranslate() {
-    if (!PANEL) {
+    if (!PANEL || docked()) {
       askPanel('translate');
       return;
     }
@@ -996,6 +1016,7 @@
     F.ranges = [];
     F.ran = null;
     F.q = '';
+    if (NATIVE && !PANEL) send('findDone'); // the top bar comes back
     draw();
   }
 
@@ -1308,7 +1329,7 @@
   }
 
   function setPanel(p) {
-    if (p && !PANEL) {
+    if (p && (!PANEL || docked())) {
       askPanel(p);
       return;
     }
@@ -1381,6 +1402,7 @@
       }
       case 'open': // the panel: show what the person asked for
         if (!PANEL) break;
+        S.open = true;
         S.canBack = !!m.back;
         S.canForward = !!m.forward;
         S.reading = !!m.reading;
@@ -1391,6 +1413,7 @@
         break;
       case 'reset': // the panel was taken away
         if (!PANEL) break;
+        S.open = false;
         wasOpen = false;
         panel = '';
         draw();
@@ -1475,58 +1498,9 @@
       const t = e.touches[0];
       const down = t.clientY - from.y;
       if (Math.abs(down) < 40 * barScale() || Math.abs(down) < 1.5 * Math.abs(t.clientX - from.x)) return;
-      // sliding down does not bring the bar over a box that is being typed in
-      if ((down < 0) !== away && (down < 0 || !underBar(focusedBox()))) {
-        kept = null; // the person has decided
-        setAway(down < 0);
-      }
+      setAway(down < 0);
       from = { x: t.clientX, y: t.clientY };
     }, how);
-  };
-  // A text box that is being typed in must stay in sight. Some sites move their search box to the very top when it is
-  // tapped (Google's results do), which is where the bar lies: the bar is put away until the box has left that place.
-  const focusedBox = () => {
-    let e = doc.activeElement;
-    while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
-    if (!e || e === host) return null;
-    const typed = e.isContentEditable || e.tagName === 'TEXTAREA'
-      || (e.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|range|color|file|image)$/i.test(e.type));
-    return typed ? e : null;
-  };
-  const underBar = e => {
-    if (!e || !e.isConnected || window.getComputedStyle(e).visibility === 'hidden') return false;
-    const under = HEIGHT * barScale();
-    const r = e.getBoundingClientRect();
-    if (!r.height || !r.width) return false;
-    if (r.bottom > 0 && r.top < under) return true;
-    // or it belongs to a sheet pinned to the screen that begins under the bar
-    for (let n = e; n && n !== root && n !== doc.body; n = n.parentElement) {
-      if (window.getComputedStyle(n).position === 'fixed' && n.getBoundingClientRect().top < under) return true;
-    }
-    return false;
-  };
-  let kept = null; // the box the bar was put away for
-  const keepBoxFree = () => {
-    const box = focusedBox();
-    if (box && underBar(box)) {
-      if (!away) {
-        setAway(true);
-        if (away) kept = box;
-      } else if (kept) kept = box;
-    } else if (kept && !underBar(kept)) {
-      // (a box that only lost the keyboard, but is still up there, stays free)
-      kept = null;
-      setAway(false);
-    }
-  };
-  let looks = [];
-  // the site moves its box a moment after the tap, so it is looked at a few times
-  const lookSoon = () => {
-    looks.forEach(clearTimeout);
-    looks = [0, 150, 450, 900].map(ms => setTimeout(keepBoxFree, ms));
-  };
-  const watchTyping = () => {
-    for (const kind of ['focusin', 'focusout', 'click', 'input', 'resize', 'popstate']) window.addEventListener(kind, lookSoon, { capture: true, passive: true });
   };
   /** Is there a header that stays at the top of the screen? */
   const hasPinnedHeader = () => {
@@ -1542,8 +1516,7 @@
     return false;
   };
   const lookForHeader = () => {
-    // (what covers the top while something is typed is not the site's header)
-    if (pinned || kept || focusedBox() || isOwn(window.location.href) || !hasPinnedHeader()) return;
+    if (pinned || isOwn(window.location.href) || !hasPinnedHeader()) return;
     pinned = true;
     makeRoom(roomWanted());
     if (!touched) setAway(true);
@@ -1561,10 +1534,9 @@
     }).observe(root, { childList: true });
     attach();
     draw();
-    if (!PANEL) {
+    if (!PANEL && !NATIVE) {
       watchSlides();
       watchForHeader();
-      watchTyping();
     }
     lastHref = window.location.href;
     if (!PANEL) send('barInit', { url: window.location.href, title: doc.title || '' });

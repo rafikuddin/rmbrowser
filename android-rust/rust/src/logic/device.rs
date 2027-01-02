@@ -619,7 +619,8 @@ mod tests {
         );
         assert!(app.state.settings.site_perms.is_empty());
         app.say("http://app.localhost/settings", r#"{"cmd":"setSetting","key":"cookies_3p","value":"incognito"}"#);
-        assert_eq!(last(&log), json!({"do": "cookies", "allow": true}));
+        let cookies = asked(&log).into_iter().filter(|a| a["do"] == "cookies").next_back();
+        assert_eq!(cookies, Some(json!({"do": "cookies", "allow": true})));
         app.on_bar("newPrivateTab", &json!({}));
         assert!(asked(&log).contains(&json!({"do": "cookies", "allow": false})));
         let _ = bar("barInit", "");

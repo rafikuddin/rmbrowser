@@ -207,12 +207,14 @@ fn run() {
     let panel_js = BAR_JS.replace("/*__RM_I18N__*/ null", &i18n);
     let panel_html = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         </head><body style=\"margin:0;background:transparent\"><script>window.__RM_PANEL=true;\n{panel_js}\n</script></body></html>"
+         </head><body style=\"margin:0;background:transparent\"><script>window.__RM_NATIVE_BAR=true;window.__RM_PANEL=true;\n{panel_js}\n</script></body></html>"
     );
     let bar_js = BAR_JS
         .replace("/*__RM_READER__*/ null", &format!("({READER_JS}\n)"))
         .replace("/*__RM_I18N__*/ null", &i18n)
         .replace("__RM_TOKEN__", &token);
+    // the top bar is a view of its own above the page (Panel.java), so a page's copy of the script draws no bar
+    let bar_js = format!("window.__RM_NATIVE_BAR=true;\n{bar_js}");
     let addons_js = format!(
         "window.__RM_CFG={};window.__RM_LIST={};\n{}\n;{}",
         app.addon_cfg(),

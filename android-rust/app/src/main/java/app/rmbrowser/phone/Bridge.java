@@ -152,6 +152,7 @@ final class Bridge {
         view.post(() -> {
             sites.attach(view);
             AdBlock.attach(view);
+            panel.watch(view); // sliding on the page moves the top bar
             view.setDownloadListener((url, userAgent, contentDisposition, mimeType, length) ->
                     download(url, userAgent, contentDisposition, mimeType, null, null));
         });
@@ -268,6 +269,9 @@ final class Bridge {
                 } else {
                     panel.hide(web);
                 }
+                break;
+            case "toolbar": // the top bar leaves or returns
+                panel.toolbar(o.optBoolean("hide"));
                 break;
             case "keyboard": // for the box of Find in page
                 panel.keyboard(web);

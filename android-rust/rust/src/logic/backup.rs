@@ -315,8 +315,9 @@ impl<H: Host> App<H> {
             }
             Done::Icon { tab, asked, icon } => {
                 if let Some(i) = self.icons.get_mut(&tab).filter(|i| i.1 == asked) {
-                    i.2 = icon;
+                    i.2 = icon.clone();
                     self.push_bar();
+                    self.keep_site_icon(tab, &icon);
                 }
                 return;
             }

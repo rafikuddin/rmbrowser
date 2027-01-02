@@ -166,6 +166,21 @@ body:has(.sp){background:var(--bg)}
 .tile{width:104px}
 .tile .fav{width:52px;height:52px;font-size:20px;color:#fff}
 .tile .sub{max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ntp.phone{gap:14px;padding-top:24px}
+.ntp.phone .wordmark{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.ntp.phone .brand-t{font-size:36px}
+.sbox.pill.big{height:68px;border-radius:34px;width:100%;padding:0 12px 0 20px;box-shadow:none;background:var(--hover);border-color:transparent}
+.sbox.pill.big input{font-size:16px;min-width:0;text-overflow:ellipsis}
+.sbox .mic{flex:none;width:44px;height:44px;border:0;border-radius:22px;background:transparent;display:flex;align-items:center;justify-content:center}
+.twin{display:flex;gap:10px;width:100%}
+.chip{flex:1;min-width:0;height:48px;display:flex;align-items:center;justify-content:center;gap:10px;border:0;border-radius:24px;background:var(--hover);font-weight:600}
+.chip svg,.sbox .mic svg{width:22px;height:22px;flex:none}
+.strip{display:flex;gap:2px;width:100%;overflow-x:auto;padding:12px 8px;border-radius:24px;background:var(--hover);scrollbar-width:none}
+.strip::-webkit-scrollbar{display:none}
+.strip .tile{flex:none;width:80px}
+.strip .tile .sub{max-width:76px}
+.tile .fav.logo-of{background:var(--surface)}
+.tile .fav img{width:26px;height:26px;object-fit:contain}
 .inp{height:36px;min-width:0;width:min(280px,55%);border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:0 10px}
 .row.ind{padding-left:44px}
 .rd{display:flex;align-items:center;border:0;background:transparent;padding:0}
@@ -481,11 +496,11 @@ function backupCard() {
 
 // ---------------------------------------------------------------- pages
 // Shortcut tiles: your bookmarks first, then the sites you visit most.
-function shortcuts() {
+function shortcuts(most = 8) {
   const out = [], seen = new Set();
   const add = (title, url) => {
     const h = hostOf(url);
-    if (seen.has(h) || out.length >= 8) return;
+    if (seen.has(h) || out.length >= most) return;
     seen.add(h); out.push({ title, url });
   };
   S.bookmarks.forEach(b => add(b.title || hostOf(b.url), b.url));
@@ -497,7 +512,37 @@ function shortcuts() {
 
 const hue = str => { let h = 0; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 
+// The start page of the phone, laid out like Chrome's: the name, a tall search box, two buttons and a row of sites.
+const NTP_ICON = {
+  mic: ico('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/>'),
+  spark: ico('<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/><path d="M18 16v5M15.5 18.5h5"/>'),
+  hat: ico('<path d="M3 11h18M6.5 11l1.6-6h7.8l1.6 6"/><circle cx="7.5" cy="16.5" r="3"/><circle cx="16.5" cy="16.5" r="3"/><path d="M10.5 16.5h3"/>'),
+};
+function pageHome(ph) {
+  const tiles = shortcuts(10);
+  const icons = S.siteIcons || {};
+  const face = t => {
+    const icon = icons[hostOf(t.url)];
+    return icon && icon.startsWith('data:image/')
+      ? `<span class="fav logo-of"><img src="${esc(icon)}" alt=""></span>`
+      : `<span class="fav" style="background:hsl(${hue(hostOf(t.url))} 42% 38%)">${esc(initial(t.title))}</span>`;
+  };
+  return `<div class="pg"><div class="ntp phone">` +
+    `<div class="wordmark"><img src="/logo.png" alt="" width="52" height="52"><span class="brand-t">RM Browser</span></div>` +
+    `<form class="sbox pill big" id="sf" role="search">${I.search}<input id="q" aria-label="${esc(ph)}" placeholder="${esc(ph)}" readonly inputmode="none">` +
+    `<button type="button" class="mic" data-a="ntpVoice" aria-label="Voice search">${NTP_ICON.mic}</button></form>` +
+    `<div class="twin"><button class="chip" data-a="ntpClaude">${NTP_ICON.spark}<span>Ask Claude</span></button>` +
+    `<button class="chip" data-a="ntpPrivate">${NTP_ICON.hat}<span>Incognito</span></button></div>` +
+    (tiles.length ? `<div class="strip">${tiles.map(t =>
+      `<button class="tile" translate="no" data-a="go" data-u="${esc(t.url)}">${face(t)}<span class="sub">${esc(t.title)}</span></button>`).join('')}</div>` : '') +
+    `</div></div>`;
+}
+
 function pageNewtab() {
+  if (isAndroid()) {
+    const engine = (S.settings && S.settings.engine) || 'Google';
+    return pageHome('Search ' + engine + ' or type a URL');
+  }
   const tiles = shortcuts();
   const eng = (S.settings && S.settings.engine) || 'Google';
   const ph = 'Search ' + eng + ' or type a URL';
@@ -1894,6 +1939,9 @@ function act(a, d) {
       if (!W.pick) return;
       W.step = 'restoring'; render();
       post({ cmd: 'restore', backupId: W.pick }); break;
+    case 'ntpVoice': post({ cmd: 'voice' }); break;
+    case 'ntpClaude': post({ cmd: 'openUrl', text: 'https://claude.ai/new' }); break;
+    case 'ntpPrivate': post({ cmd: 'newPrivateTab' }); break;
     case 'delAsk': W.step = 'delete'; render(); break;
     case 'delGo': W.step = null; render(); post({ cmd: 'deleteBackup' }); break;
     case 'failOk': closeDialog(); break;
@@ -1902,7 +1950,7 @@ function act(a, d) {
 
 document.addEventListener('click', e => {
   // On the phone the search box of the start page is only a door: typing happens in the address bar at the top, like Chrome.
-  if (isAndroid() && e.target.closest && e.target.closest('#sf')) {
+  if (isAndroid() && e.target.closest && e.target.closest('#sf') && !e.target.closest('[data-a]')) {
     const q = $('#q'); if (q) q.blur();
     post({ cmd: 'focusBar' });
     return;

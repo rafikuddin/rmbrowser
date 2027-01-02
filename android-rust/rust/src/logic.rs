@@ -27,7 +27,7 @@ pub trait Host {
 const SPEAK_MAX: usize = 3900;
 /// What the toolbar inside a web page may ask for, with the secret of this run. A web page must be taken to be able to press
 /// that toolbar, so nothing here shows or changes saved things beyond the page's own bookmark.
-const PAGE_CMDS: [&str; 11] = [
+const PAGE_CMDS: [&str; 12] = [
     "barInit",
     "page",
     "openPanel",
@@ -39,11 +39,13 @@ const PAGE_CMDS: [&str; 11] = [
     "speak",
     "speakStop",
     "listened",
+    "findDone",
 ];
 
 /// The messages of the bar as the panel sends them (Panel.java: a web view no web page is loaded into).
-const BAR_CMDS: [&str; 30] = [
+const BAR_CMDS: [&str; 31] = [
     "barInit",
+    "openPanel",
     "askClaude",
     "share",
     "speak",
@@ -105,6 +107,8 @@ pub struct App<H: Host> {
     icons: std::collections::HashMap<u32, (String, String, String)>,
     /// "Listen to this page" asked the phone's voice to say something.
     speaking: bool,
+    /// Logos for the shortcuts of the start page (logic/home.rs).
+    site_icons: home::SiteIcons,
     /// The address the web view shows (or was asked to show).
     shown: String,
     old_url: String,
@@ -140,6 +144,7 @@ pub struct App<H: Host> {
 pub mod autofill;
 pub mod backup;
 mod device;
+mod home;
 mod pagetr;
 mod search;
 mod update;
@@ -183,6 +188,7 @@ impl<H: Host> App<H> {
             awaiting: false,
             video_asked: None,
             icons: Default::default(),
+            site_icons: home::load(),
             speaking: false,
             shown: first.clone(),
             old_url: String::new(),
@@ -265,6 +271,7 @@ impl<H: Host> App<H> {
             self.awaiting = false;
             self.hide_suggestions(); // they were about the page that is going away
             self.stop_speaking(); // so was what is being read aloud, and its Pause and Stop go with the page
+            self.phone(serde_json::json!({ "do": "toolbar", "hide": false })); // a new page starts with the top bar
         } else if self.awaiting {
             if url == self.old_url && url != self.target {
                 return; // the page that was left finished late
@@ -556,6 +563,7 @@ impl<H: Host> App<H> {
                 let page = str_of(v, "page");
                 self.navigate(&rules::internal(&page));
             }
+            "findDone" => self.phone(serde_json::json!({ "do": "toolbar", "hide": false })),
             "page" => {
                 // a page that changes its address without loading (single-page sites)
                 let url = str_of(v, "url");
@@ -870,9 +878,8 @@ impl<H: Host> App<H> {
 
     /// A message for the panel. Nothing is sent while it is closed.
     fn send_panel(&self, msg: &str) {
-        if self.panel_open {
-            self.phone(serde_json::json!({ "do": "panelJs", "js": format!("window.__rmBar&&window.__rmBar({msg})") }));
-        }
+        // open or not: when it is closed it is the top bar above the page, which has to be told how things stand
+        self.phone(serde_json::json!({ "do": "panelJs", "js": format!("window.__rmBar&&window.__rmBar({msg})") }));
     }
 
     /// Puts the panel over the page: first how things stand, then what to show.
@@ -904,6 +911,8 @@ impl<H: Host> App<H> {
                     self.close_panel();
                     self.send_bar(&serde_json::json!({ "type": "do", "what": what }).to_string());
                     if what == "find" {
+                        // the box of Find in page is the page's own, and takes the place of the top bar
+                        self.phone(serde_json::json!({ "do": "toolbar", "hide": true }));
                         self.phone(serde_json::json!({ "do": "keyboard" }));
                     }
                 }
@@ -942,6 +951,11 @@ impl<H: Host> App<H> {
         );
         // the page is told how many tabs there are; which ones is for the panel only
         self.send_bar(&format!("{msg}}}"));
+        if !self.panel_open {
+            // the top bar only needs to know how many there are
+            self.send_panel(&format!("{msg}}}"));
+            return;
+        }
         let tabs = self.tabs.json_with(|t| {
             let (site, _, icon) = self.icons.get(&t.id)?;
             (!icon.is_empty() && passwords::site_origin(&t.url).as_deref() == Some(site)).then_some(icon.as_str())
@@ -998,6 +1012,7 @@ impl<H: Host> App<H> {
         out.push_str("\"rustPhone\":true,");
         let default = if self.default_browser { "yes" } else { "no" };
         out.push_str(&format!("\"default_browser\":{{\"status\":\"{default}\"}},"));
+        out.push_str(&format!("\"siteIcons\":{},", self.shown_site_icons()));
         out.push_str(&format!("\"shortcutPick\":\"{}\",", self.shortcut_pick()));
         out.push_str("\"pw\":");
         out.push_str(&self.auto.state().to_string());
@@ -1027,6 +1042,9 @@ impl<H: Host> App<H> {
                 }
             }
             "focusBar" => self.open_panel(r#"{"type":"open","panel":"editor"}"#),
+            // the buttons of the start page
+            "voice" => self.phone(serde_json::json!({ "do": "voice" })),
+            "newPrivateTab" => self.on_bar(cmd, v),
             "search" | "openUrl" => {
                 let text = str_of(v, "text");
                 let engine = self.state.settings.engine.clone();
@@ -1072,6 +1090,7 @@ impl<H: Host> App<H> {
             "clearHistory" => {
                 self.state.history.clear();
                 self.state.save();
+                self.forget_site_icons();
                 self.push_state();
                 self.toast("Browsing history cleared");
             }
@@ -2305,9 +2324,14 @@ pub(super) mod tests {
         app.say(WEB, &bar("pageDo", ",\"what\":\"find\""));
         assert!(last_eval(&log).contains("\"what\":\"find\""));
         assert!(log.asks.borrow().iter().any(|a| a.contains("keyboard")));
-        // closed: nothing more goes to it
-        let n = log.asks.borrow().len();
+        // the box of Find in page takes the place of the top bar until it is closed
+        let toolbar = |hide: &str| format!("\"hide\":{hide}");
+        assert!(log.asks.borrow().iter().any(|a| a.contains("toolbar") && a.contains(&toolbar("true"))));
+        app.on_ipc(WEB, &bar("findDone", ""));
+        assert!(log.asks.borrow().last().unwrap().contains(&toolbar("false")));
+        // closed, it is the top bar: it is told how things stand, but not which tabs there are
         app.on_ipc(WEB, &bar("barInit", ""));
-        assert_eq!(log.asks.borrow().len(), n);
+        assert!(last_panel(&log).contains("\"count\":"));
+        assert!(!last_panel(&log).contains("\"tabs\":["));
     }
 }

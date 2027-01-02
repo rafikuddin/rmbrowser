@@ -1193,9 +1193,17 @@ Moving between Settings sections loads no page, so on computers the page reports
 - The pages and the Rust rules are tested on Linux. The two new parts of `Bridge.java` are first compiled by the build
   on GitHub, and nothing here has been run on a phone.
 
-## The Android bar and text boxes
+## The Android top bar is its own strip
 
-The bar lies over the page, so a site that moves its search box to the very top when tapped (Google's results) had the
-box hidden under it. `phone-bar.js` now puts the bar away while the focused text box is under it (`underBar`), keeps it
-away until that box has left the top (it may lose the keyboard and stay there), and does not let a downward slide bring
-it back over a box that has focus. Tried on a stand-in page in Chromium, not on Google itself or on a phone.
+The bar is not drawn into web pages. The app's second web view (`Panel.java`, the same `phone-bar.js`) is a 52dp strip at
+the top, and the page's web view starts under it, so no site can put its search box behind the bar. The same view grows
+over the whole screen for the menu, the tab list, the address editor and translation. `window.__RM_NATIVE_BAR` tells the
+script which arrangement it is in. Sliding on the page (`Panel.watch`) puts the strip away and brings it back; Find in
+page takes its place.
+
+The start page on Android (`pageHome` in `pages.html`) has its own search box, so the bar above it has no address box.
+Shortcut pictures are the site icons the app has seen (`logic/home.rs`, kept for sites in history or bookmarks, never from
+private tabs, removed with the history).
+
+The Java here was compiled against API 23 class files only (parts of the app that need newer classes could not be), and
+the arrangement was tried in Chromium with a stand-in for the app, not on a phone.
