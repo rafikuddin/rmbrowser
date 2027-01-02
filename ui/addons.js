@@ -384,10 +384,39 @@
   // ---------------------------------------------------------------- page zoom (live mode: the phone app's text size)
   // On the <body>, not the <html> element, because the phone app draws its own bar on the <html> element.
   function zoomCss() {
-    var z = Math.round(+C.zoom);
+    // a site can have a zoom of its own (the zoom row of the menu)
+    var host = String((W.location && W.location.hostname) || '').replace(/^www\./, '');
+    var own = C.sites && Object.prototype.hasOwnProperty.call(C.sites, host);
+    var z = Math.round(+(own ? C.sites[host] : C.zoom));
     return z >= 25 && z <= 300 && z !== 100 ? 'body{zoom:' + (z / 100) + '!important}' : '';
   }
-  if (LIVE) whenRoot(function () { styleZoom = addStyle(zoomCss()); });
+  // "Force enable zoom": what a page says about its width may not forbid pinching.
+  function freeZoom() {
+    if (!C.force) return;
+    safe(function () {
+      var metas = D.querySelectorAll('meta[name="viewport" i]');
+      for (var i = 0; i < metas.length; i++) {
+        var said = metas[i].getAttribute('content') || '';
+        var kept = said.split(/[,;]/).map(function (x) { return x.trim(); })
+          .filter(function (x) { return x && !/^(user-scalable|maximum-scale)\b/i.test(x); });
+        var free = kept.concat('user-scalable=yes', 'maximum-scale=10').join(', ');
+        if (free !== said) metas[i].setAttribute('content', free);
+      }
+    });
+  }
+  var headWatched = false;
+  function watchViewport() {
+    freeZoom();
+    if (headWatched || !D.head) return;
+    headWatched = true;
+    // some sites write their own back
+    new MutationObserver(freeZoom).observe(D.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
+  }
+  if (LIVE) {
+    whenRoot(function () { styleZoom = addStyle(zoomCss()); });
+    D.addEventListener('DOMContentLoaded', watchViewport);
+    W.addEventListener('load', watchViewport);
+  }
 
   // ---------------------------------------------------------------- dark pages
   // The phone app's bar sits on the <html> element, which the filter turns over too: it gets the opposite filter.
@@ -440,6 +469,9 @@
         ['ads', 'trk', 'pop', 'cookies', 'dark', 'claude'].forEach(function (k) { C[k] = n[k] === true; });
         if (Array.isArray(n.off)) C.off = n.off.map(String);
         C.zoom = +n.zoom || 100;
+        C.sites = n.sites && typeof n.sites === 'object' ? n.sites : {};
+        C.force = n.force === true;
+        freeZoom();
         media(styleAds, on('ads'));
         media(styleCookies, on('cookies'));
         if (styleZoom) styleZoom.textContent = zoomCss();

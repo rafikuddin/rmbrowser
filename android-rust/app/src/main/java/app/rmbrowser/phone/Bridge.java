@@ -194,6 +194,8 @@ final class Bridge {
             sites.attach(view);
             AdBlock.attach(view);
             panel.watch(view); // sliding on the page moves the top bar
+            view.getSettings().setBuiltInZoomControls(true); // pinch to zoom
+            view.getSettings().setDisplayZoomControls(false); // without buttons over the page
             view.setDownloadListener((url, userAgent, contentDisposition, mimeType, length) ->
                     download(url, userAgent, contentDisposition, mimeType, null, null));
         });

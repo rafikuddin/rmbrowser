@@ -95,6 +95,12 @@ pub struct Settings {
     pub ctrl_tab_recent: bool, // Ctrl+Tab switches between the two most recent tabs
     pub hover_cards: bool,
     pub page_zoom: u32, // percent, for every page
+    /// Phone, Accessibility: sites with a zoom of their own (percent), the zoom row in the menu, pinching where a page
+    /// forbids it, and the offer of the simplified view of an article.
+    pub site_zoom: std::collections::BTreeMap<String, u32>,
+    pub zoom_menu: bool,
+    pub force_zoom: bool,
+    pub simplified_view: bool,
     /// Windows only: keep the system title bar. Off (the default) hides it and puts the tabs at the very top.
     pub system_titlebar: bool,
     /// Where downloads are saved. Empty: the system Downloads folder.
@@ -168,6 +174,10 @@ impl Default for Settings {
             ctrl_tab_recent: false,
             hover_cards: true,
             page_zoom: 100,
+            site_zoom: Default::default(),
+            zoom_menu: false,
+            force_zoom: false,
+            simplified_view: false,
             system_titlebar: false,
             download_dir: String::new(),
             ask_download_location: false,
@@ -211,6 +221,9 @@ impl Settings {
             self.bookmarks_bar = "always".into();
         }
         self.page_zoom = self.page_zoom.clamp(25, 300);
+        for zoom in self.site_zoom.values_mut() {
+            *zoom = (*zoom).clamp(25, 300);
+        }
         if self.toolbar_shortcut != "auto" && !SHORTCUTS.contains(&self.toolbar_shortcut.as_str()) {
             self.toolbar_shortcut = "auto".into();
         }

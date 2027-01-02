@@ -1199,7 +1199,8 @@ The bar is not drawn into web pages. The app's second web view (`Panel.java`, th
 the top, and the page's web view starts under it, so no site can put its search box behind the bar. The same view grows
 over the whole screen for the menu, the tab list, the address editor and translation. `window.__RM_NATIVE_BAR` tells the
 script which arrangement it is in. Sliding on the page (`Panel.watch`) puts the strip away and brings it back; Find in
-page takes its place.
+page takes its place. Settings, Passwords and Addresses hide the strip (`on_page_load` in `logic.rs`), so Settings has
+its own back arrow.
 
 The start page on Android (`pageHome` in `pages.html`) has its own search box, so the bar above it has no address box.
 Shortcut pictures are the site icons the app has seen (`logic/home.rs`, kept for sites in history or bookmarks, never from
@@ -1207,6 +1208,18 @@ private tabs, removed with the history).
 
 The Java here was compiled against API 23 class files only (parts of the app that need newer classes could not be), and
 the arrangement was tried in Chromium with a stand-in for the app, not on a phone.
+
+## Accessibility on Android
+
+`secAccessibility` in `pages.html`, `logic/access.rs`. *Default zoom* is the `page_zoom` setting that used to be *Text
+size* under Appearance.
+
+- A zoom chosen from the menu (*Show zoom option in main menu*) is kept for that site in `site_zoom`; one equal to the
+  default is removed. A private tab keeps its choice in memory only.
+- *Force enable zoom* rewrites the page's viewport tag (`freeZoom` in `addons.js`). It cannot reach frames or a page
+  that blocks pinching in its own touch handlers.
+- Pinch zoom needs `setBuiltInZoomControls(true)` on the page's web view.
+- *Simplified view* looks once, 1.2 s after a page loads, for an article the reader can show, and offers it.
 
 ## Site controls on Android
 

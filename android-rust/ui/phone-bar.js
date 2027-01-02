@@ -61,6 +61,8 @@
   };
 
   const S = {
+    zoom: null, // percent, when the menu has a zoom row for the page
+    offerSimple: false, // say when an article has a simplified view
     info: null, // Site controls: what the app says about the site in front
     url: '',
     display: '',
@@ -206,6 +208,15 @@
     .sheet .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0 20px 12px; }
     .sheet .act { min-height: 40px; padding: 0 16px; border-radius: 20px; border: 1px solid var(--line); color: var(--accent); font-size: 14px; }
     .sheet .act.warn { border-color: #d93025; color: #d93025; }
+    .menu .zoomrow .col { flex: 1; }
+    .zoomrow .zb { flex: none; width: 36px; height: 36px; border-radius: 18px; border: 1px solid var(--line); font-size: 20px; line-height: 1; display: grid; place-items: center; }
+    .zoomrow .zv { flex: none; min-width: 44px; text-align: center; font-size: 14px; }
+    .offer { position: fixed; left: 10px; right: 10px; bottom: 16px; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 4px 4px 4px 16px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); font-size: 14px; }
+    .offer .col { flex: 1; min-width: 0; }
+    .offer > span { display: flex; flex: none; }
+    .offer svg { width: 22px; height: 22px; color: var(--accent); }
+    .offer .obtn { flex: none; color: var(--accent); font-weight: 600; padding: 0 10px; min-height: 44px; }
+    .offer .ib svg { color: var(--muted); }
     .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #323232; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; max-width: calc(var(--rm-vw, 100vw) * 0.85); }
     .empty { color: var(--muted); padding: 24px 16px; text-align: center; }
     .acts { display: flex; gap: 8px; padding: 10px 12px 0; }
@@ -431,6 +442,9 @@
     if (!root) return;
     if (panel || F.on) away = false; // something of the bar's is open
     wrap.className = 't' + (dark() ? ' dark' : '') + (away ? ' away' : '');
+    // the menu is drawn again when something on it changes (the zoom row): it stays where it was read to
+    const oldMenu = panel === 'menu' && wrap.querySelector('.menu');
+    const menuAt = oldMenu ? oldMenu.scrollTop : 0;
     wrap.textContent = '';
     const insecure = /^http:\/\//i.test(S.url) && !isOwn(S.url);
     const secure = /^https:\/\//i.test(S.url);
@@ -559,7 +573,9 @@
     host.style.setProperty('pointer-events', away ? 'none' : 'auto');
     sizeBar();
     makeRoom(roomWanted());
+    if (offer && !panel && !F.on) wrap.append(offerNote());
     if (toastText) wrap.append(el('div', { class: 'toast', text: toastText }));
+    if (menuAt) { const menu = wrap.querySelector('.menu'); if (menu) menu.scrollTop = menuAt; }
     if (PANEL) closeIfEmpty();
   };
 
@@ -1061,7 +1077,7 @@
   const readerRun = mode => {
     if (typeof READER !== 'function') return 'none';
     try {
-      return READER(mode, dark(), Math.round(HEIGHT * barScale()));
+      return READER(mode, dark(), NATIVE ? 0 : Math.round(HEIGHT * barScale())); // the app's bar is above the page
     } catch (e) {
       return 'none';
     }
@@ -1255,6 +1271,13 @@
   };
 
   // ---- the menu
+  /** Zoom of this site (Settings, Accessibility, "Show zoom option in main menu"). The menu stays open. */
+  const zoomRow = () => {
+    if (S.zoom === null) return null;
+    const step = (by, label, sign) => el('button', { class: 'zb', 'aria-label': label, text: sign, on: { click: () => send('zoomSite', { step: by }) } });
+    return el('div', { class: 'row zoomrow' }, el('span', { html: ICON.search }), el('div', { class: 'col', text: 'Zoom' }),
+      step(-1, 'Zoom out', '\u2212'), el('span', { class: 'zv', text: S.zoom + '%', translate: 'no' }), step(1, 'Zoom in', '+'));
+  };
   const menuRow = (icon, label, fn, cls) => el('button', { class: 'row' + (cls ? ' ' + cls : ''), role: 'menuitem', on: { click: () => { panel = ''; draw(); fn(); } } }, el('span', { html: icon }), el('div', { class: 'col', text: label }));
 
   const isWeb = () => /^https?:\/\//i.test(S.url) && !isOwn(S.url);
@@ -1337,6 +1360,7 @@
         menuRow(ICON.share, 'Ask Claude', () => setPanel('ask')),
         menuRow(ICON.home, 'Add to Home screen', () => toast('Adding to the home screen is not in the Rust version yet.'), 'dim'),
         desk,
+        zoomRow(),
       );
     }
     section(
@@ -1399,6 +1423,30 @@
     row(ICON.info, 'About this page', () => { panel = ''; send('siteAbout'); draw(); }, 'Search for its source and topic');
     return sheet;
   };
+
+  // ---- "Simplified view for web pages": a note at the bottom when the page in front is an article
+  let offer = false;
+  let offerFor = '';
+  let offerTimer = 0;
+  const lookForArticle = () => {
+    const url = window.location.href;
+    if (offerFor === url) return;
+    clearTimeout(offerTimer);
+    offerTimer = setTimeout(() => {
+      if (!S.offerSimple || window.location.href !== url || reading()) return;
+      offerFor = url; // said once for a page
+      const words = readerRun('text');
+      if (typeof words !== 'string' || words === 'none') return;
+      offer = true;
+      onTop();
+      draw();
+    }, 1200); // a page is still filling itself in for a moment after it has loaded
+  };
+  const offerNote = () => el('div', { class: 'offer', role: 'status' },
+    el('span', { html: ICON.reader }),
+    el('div', { class: 'col', text: 'This page has a simplified view' }),
+    el('button', { class: 'obtn', text: 'Show', on: { click: () => { offer = false; toggleReading(); draw(); } } }),
+    el('button', { class: 'ib', 'aria-label': 'Close', html: ICON.close, on: { click: () => { offer = false; draw(); } } }));
 
   /** "Delete site data", the part only the page itself can do: what it has stored, then it is loaded again. */
   const clearSite = () => {
@@ -1466,6 +1514,10 @@
         S.desktop = !!m.desktop;
         S.translated = !!m.translated;
         S.canDefault = !!m.canDefault;
+        S.zoom = typeof m.zoom === 'number' ? m.zoom : null;
+        S.offerSimple = !!m.offerSimple;
+        if (!S.offerSimple || (F.url && F.url !== S.url)) offer = false;
+        if (!PANEL && S.offerSimple && !m.loading) lookForArticle();
         S.count = typeof m.count === 'number' ? m.count : 1;
         if (PANEL && m.tabs && Array.isArray(m.tabs.tabs)) {
           S.tabs = { active: m.tabs.active, tabs: m.tabs.tabs, groups: Array.isArray(m.tabs.groups) ? m.tabs.groups : [] };

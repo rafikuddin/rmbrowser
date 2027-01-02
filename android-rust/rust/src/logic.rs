@@ -43,7 +43,7 @@ const PAGE_CMDS: [&str; 12] = [
 ];
 
 /// The messages of the bar as the panel sends them (Panel.java: a web view no web page is loaded into).
-const BAR_CMDS: [&str; 34] = [
+const BAR_CMDS: [&str; 35] = [
     "barInit",
     "openPanel",
     "askClaude",
@@ -78,6 +78,7 @@ const BAR_CMDS: [&str; 34] = [
     "siteInfo",
     "siteClear",
     "siteAbout",
+    "zoomSite",
 ];
 
 /// Messages of the browser's own pages that the page sends by itself (nobody pressed anything), so they get no answer.
@@ -104,6 +105,8 @@ pub struct App<H: Host> {
     /// After a load was asked for, until the web view says it started: the page that was shown before may still report
     /// that it finished, which must not be taken for the new page.
     awaiting: bool,
+    /// Zoom set for sites in private tabs (never saved).
+    private_zoom: std::collections::BTreeMap<String, u32>,
     /// When a video download was last asked for.
     video_asked: Option<std::time::Instant>,
     /// Each tab's logo: the site it belongs to, what its page asked for, the picture.
@@ -144,7 +147,8 @@ pub struct App<H: Host> {
     upd: update::Upd,
 }
 
-pub mod autofill;
+pub mod access;
+mod autofill;
 pub mod backup;
 mod device;
 mod home;
@@ -190,6 +194,7 @@ impl<H: Host> App<H> {
             panel_open: false,
             loading: true,
             awaiting: false,
+            private_zoom: Default::default(),
             video_asked: None,
             icons: Default::default(),
             site_icons: home::load(),
@@ -275,7 +280,9 @@ impl<H: Host> App<H> {
             self.awaiting = false;
             self.hide_suggestions(); // they were about the page that is going away
             self.stop_speaking(); // so was what is being read aloud, and its Pause and Stop go with the page
-            self.phone(serde_json::json!({ "do": "toolbar", "hide": false })); // a new page starts with the top bar
+            // a new page starts with the top bar; Settings (with its passwords and addresses) has no use for an address
+            let settings = matches!(rules::route(url).as_str(), "settings" | "passwords" | "addresses");
+            self.phone(serde_json::json!({ "do": "toolbar", "hide": settings }));
         } else if self.awaiting {
             if url == self.old_url && url != self.target {
                 return; // the page that was left finished late
@@ -316,7 +323,7 @@ impl<H: Host> App<H> {
         let off: Vec<String> =
             s.addon_off_sites.iter().map(String::as_str).chain(AUTH_HOSTS).map(rules::json_string).collect();
         format!(
-            "{{\"live\":true,\"ads\":{},\"trk\":{},\"pop\":{},\"cookies\":{},\"dark\":{},\"claude\":{},\"zoom\":{},\"off\":[{}]}}",
+            "{{\"live\":true,\"ads\":{},\"trk\":{},\"pop\":{},\"cookies\":{},\"dark\":{},\"claude\":{},\"zoom\":{},\"sites\":{},\"force\":{},\"off\":[{}]}}",
             s.block_ads,
             s.block_trackers,
             s.block_popups,
@@ -324,6 +331,8 @@ impl<H: Host> App<H> {
             s.dark_pages,
             s.claude_usage,
             s.page_zoom,
+            serde_json::to_string(&self.site_zooms()).unwrap_or_else(|_| "{}".to_string()),
+            s.force_zoom,
             off.join(",")
         )
     }
@@ -503,6 +512,7 @@ impl<H: Host> App<H> {
             "siteInfo" => self.site_info(),
             "siteClear" => self.site_clear(),
             "siteAbout" => self.site_about(),
+            "zoomSite" => self.zoom_site(v["step"].as_i64().unwrap_or(0) > 0),
             "groupNew" => {
                 let id = self.tabs.active_id();
                 let color = v["color"].as_u64().and_then(|c| u8::try_from(c).ok()).unwrap_or(0);
@@ -937,7 +947,7 @@ impl<H: Host> App<H> {
         let site_json = site.as_deref().map(rules::json_string).unwrap_or_else(|| "null".to_string());
         let msg = format!(
             "{{\"type\":\"bar\",\"url\":{},\"display\":{},\"title\":{},\"loading\":{},\"bookmarked\":{},\"theme\":{},\
-             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"home\":{},\"shortcut\":{},\"uiLang\":{},\"count\":{}",
+             \"web\":{},\"canDefault\":{},\"site\":{},\"paused\":{},\"private\":{},\"desktop\":{},\"translated\":{},\"home\":{},\"shortcut\":{},\"uiLang\":{},\"count\":{},\"zoom\":{},\"offerSimple\":{}",
             rules::json_string(&t.url),
             rules::json_string(&rules::display(&t.url)),
             rules::json_string(&t.title),
@@ -954,7 +964,10 @@ impl<H: Host> App<H> {
             self.state.settings.show_home,
             rules::json_string(&self.shortcut()),
             rules::json_string(&self.state.settings.ui_language),
-            self.tabs.count(t.private)
+            self.tabs.count(t.private),
+            // the zoom row of the menu, when it is wanted
+            self.page_zoom_here().filter(|_| self.state.settings.zoom_menu).map_or("null".to_string(), |z| z.to_string()),
+            self.state.settings.simplified_view && web(&t.url)
         );
         // the page is told how many tabs there are; which ones is for the panel only
         self.send_bar(&format!("{msg}}}"));
@@ -1061,6 +1074,7 @@ impl<H: Host> App<H> {
             }
             "startFresh" => self.navigate(&rules::internal("newtab")),
             "setSetting" => self.set_setting(v),
+            "zoomReset" => self.zoom_forget(&str_of(v, "site")),
             "langAdd" | "langRemove" | "langMove" | "trAdd" | "trRemove" | "trTarget" => {
                 let code = str_of(v, "code");
                 let list = str_of(v, "list");
@@ -1168,6 +1182,9 @@ impl<H: Host> App<H> {
                 "block_popups" => st.block_popups = flag,
                 "hide_cookie_popups" => st.hide_cookie_popups = flag,
                 "dark_pages" => st.dark_pages = flag,
+                "zoom_menu" => st.zoom_menu = flag,
+                "force_zoom" => st.force_zoom = flag,
+                "simplified_view" => st.simplified_view = flag,
                 "claude_usage" => st.claude_usage = flag,
                 "page_zoom" => st.page_zoom = text.trim().parse::<u32>().unwrap_or(100).clamp(25, 300),
                 "show_home" => st.show_home = flag,
@@ -1693,7 +1710,7 @@ pub(super) mod tests {
         // the defaults of the other versions: ads, trackers and pop-ups on, cookie banners and dark pages off
         let c = app.addon_cfg();
         assert!(c.starts_with(
-            "{\"live\":true,\"ads\":true,\"trk\":true,\"pop\":true,\"cookies\":false,\"dark\":false,\"claude\":true,\"zoom\":100,"
+            "{\"live\":true,\"ads\":true,\"trk\":true,\"pop\":true,\"cookies\":false,\"dark\":false,\"claude\":true,\"zoom\":100,\"sites\":{},\"force\":false,"
         ));
         set(&mut app, "block_ads", "false");
         set(&mut app, "block_trackers", "false");

@@ -123,6 +123,19 @@ h2{margin:0}
 .sp .sbody{padding:0 4px}
 body:has(.sp){background:var(--bg)}
 .sp .grp{background:var(--surface);border-color:transparent;border-radius:20px}
+.sp .a11y{margin:0 0 10px}
+.zoomcard{padding:18px 20px}
+.zoomcard output{display:block;text-align:center;margin:18px 0 6px;color:var(--muted)}
+.zline{display:flex;align-items:center;gap:10px}
+.zline input[type=range]{flex:1;min-width:0;height:40px;accent-color:var(--accent)}
+.zline .zb{flex:none;width:44px;height:44px;border:0;border-radius:50%;background:transparent;color:var(--fg);font-size:28px;line-height:1}
+.zline .zb:disabled{opacity:.35}
+.zdemo{overflow:hidden;max-height:260px;margin-top:14px}
+.zdemo img{display:block;margin-bottom:10px}
+.zdemo b{display:block;font-size:18px;font-weight:600}
+.zdemo span{display:block;margin-top:8px;font-size:15px}
+.zdemo p{margin:10px 0 0;font-size:13px;color:var(--muted)}
+button.zopen{width:100%;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .ntp h1{margin:0}
 .privico{width:72px;height:72px;fill:currentColor;stroke:none;color:var(--accent)}
 .priv .brand-t{margin:0}
@@ -1024,13 +1037,13 @@ function showSecret(m) {
 }
 
 // ---------------------------------------------------------------- settings
-const ALL_SECTIONS = [['appearance', 'Appearance'], ['shortcut', 'Toolbar shortcut'], ['search', 'Search'], ['default', 'Default browser'], ['safety', 'Safety check'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['notifications', 'Notifications'], ['languages', 'Languages'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['legal', 'Legal information'], ['about', 'About RM Browser']];
+const ALL_SECTIONS = [['appearance', 'Appearance'], ['shortcut', 'Toolbar shortcut'], ['search', 'Search'], ['default', 'Default browser'], ['safety', 'Safety check'], ['autofill', 'Autofill and passwords'], ['privacy', 'Privacy'], ['sites', 'Site settings'], ['notifications', 'Notifications'], ['languages', 'Languages'], ['accessibility', 'Accessibility'], ['downloads', 'Downloads'], ['extensions', 'Extensions'], ['backup', 'Backup and Sync'], ['legal', 'Legal information'], ['about', 'About RM Browser']];
 const isAndroid = () => OS === 'android';
 // Safety check is the phone's.
 // On the phone, notifications are a switch in the phone's own settings (a row of the settings list), not a section.
 // On a computer "Default browser" is offered only while another browser is the default.
 const isDefault = () => !!(S && S.default_browser && S.default_browser.status === 'yes');
-const sections = () => ALL_SECTIONS.filter(s => isAndroid() ? s[0] !== 'notifications' : s[0] !== 'shortcut' && s[0] !== 'safety' && !(s[0] === 'default' && isDefault()));
+const sections = () => ALL_SECTIONS.filter(s => isAndroid() ? s[0] !== 'notifications' : s[0] !== 'shortcut' && s[0] !== 'safety' && s[0] !== 'accessibility' && !(s[0] === 'default' && isDefault()));
 const DEV = () => isAndroid() ? 'phone' : 'computer';
 const section = () => {
   const h = (location.hash || '').slice(1).split('/')[0]; // "sites/location" is the Location page inside Site settings
@@ -1075,16 +1088,43 @@ function secShortcut() {
     `<p class="note">Share, Translate, bookmarks and Listen show on web pages only. “Based on your usage” counts what you use on this phone, not in private tabs.</p>`;
 }
 
+// ---- Accessibility (the phone), like Chrome's: how large pages are shown
+const ZOOM_STEPS = [50, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]; // the same list as logic/access.rs
+const zoomIndex = z => ZOOM_STEPS.reduce((best, v, i) => (Math.abs(v - z) < Math.abs(ZOOM_STEPS[best] - z) ? i : best), 0);
+
+function secAccessibility() {
+  const s = S.settings;
+  const z = +s.page_zoom || 100;
+  const i = zoomIndex(z);
+  const btn = (by, label, sign, off) => `<button class="zb" data-a="zoomStep" data-v="${by}" aria-label="${label}"${off ? ' disabled' : ''}>${sign}</button>`;
+  const saved = Object.entries(s.site_zoom || {}).sort((a, b) => a[0].localeCompare(b[0]));
+  const list = saved.length
+    ? saved.map(([site, zoom]) => `<div class="row zsite"><div class="tx"><div translate="no">${esc(site)}</div></div><span class="sub" translate="no">${+zoom}%</span>` +
+        `<button class="xb" data-a="zoomForget" data-s="${esc(site)}" aria-label="Remove ${esc(site)}">${I.x}</button></div>`).join('')
+    : `<div class="row zsite"><div class="tx"><div class="sub">No site has its own zoom yet. Switch on the zoom option in the main menu to set one.</div></div></div>`;
+  return `<div class="grp a11y"><div class="zoomcard"><div>Default zoom</div><div class="sub">Make text and images larger or smaller for all sites you visit</div>` +
+    `<output id="zoomNow" translate="no">${z} %</output>` +
+    `<div class="zline">${btn(-1, 'Zoom out', '\u2212', i === 0)}<input type="range" id="zoomRange" min="0" max="${ZOOM_STEPS.length - 1}" step="1" value="${i}" aria-label="Default zoom">${btn(1, 'Zoom in', '+', i === ZOOM_STEPS.length - 1)}</div></div></div>` +
+    `<div class="grp a11y"><div class="zoomcard"><div>Preview</div><div class="zdemo"><div id="zoomDemo" style="zoom:${z / 100}">` +
+    `<img src="/logo.png" alt="" width="28" height="28"><b>The morning market</b><span>A short story to show the text size</span>` +
+    `<p>The stalls opened as the sun came up, and the smell of fresh bread drifted down the narrow street.</p></div></div></div></div>` +
+    `<div class="grp a11y"><button class="row zopen" data-a="zoomSites" aria-expanded="${!!F.zoomSites}"><div class="tx"><div>Saved zoom for sites</div></div></button>${F.zoomSites ? list : ''}</div>` +
+    `<div class="grp a11y">${toggle('tog', 'zoom_menu', s.zoom_menu, 'Show zoom option in main menu', 'Make it easier to customize zoom for different sites')}</div>` +
+    `<div class="grp a11y">${toggle('tog', 'force_zoom', s.force_zoom, 'Force enable zoom', 'Override a website’s request to prevent zooming in')}</div>` +
+    `<div class="grp a11y">${toggle('tog', 'simplified_view', s.simplified_view, 'Simplified view for web pages', 'Get notified when an article can be shown in simplified view')}</div>`;
+}
+
+/** Settings' own Back on the phone, where Settings has no address bar above it. */
+const phoneBack = () => { if (history.length > 1) history.back(); else post({ cmd: 'startFresh' }); };
+
 function secAppearance() {
   const s = S.settings;
   if (isAndroid()) {
-    // Only what the phone app has: theme, a Home button, and text size.
+    // Only what the phone app has: theme and a Home button (the size of pages is under Accessibility).
     return `<div class="gl">Theme</div><div class="grp">${selectKV('theme', s.theme, [['System', 'System'], ['Light', 'Light'], ['Dark', 'Dark']], 'Mode', 'System follows your phone.')}</div>` +
       `<div class="gl">Toolbar</div><div class="grp">` +
       toggle('tog', 'show_home', s.show_home, 'Show home button', 'A Home button in the address bar.') +
-      (s.show_home ? homeRows() : '') + `</div>` +
-      `<div class="gl">Pages</div><div class="grp">` +
-      selectKV('page_zoom', String(s.page_zoom), ZOOMS, 'Text size', 'For every page. Websites that set their own size may ignore it.') + `</div>`;
+      (s.show_home ? homeRows() : '') + `</div>`;
   }
   return `<div class="gl">Theme</div><div class="grp">${selectKV('theme', s.theme, [['System', 'System'], ['Light', 'Light'], ['Dark', 'Dark']], 'Mode', 'System follows your computer.')}</div>` +
     `<div class="gl">Toolbar</div><div class="grp">` +
@@ -1604,7 +1644,7 @@ function secLegal() {
     `<button class="row b" data-a="sv" data-v="${p[0]}"><div class="tx">${p[1]}<div class="sub">${p[2]}</div></div></button>`).join('') + `</div>`;
 }
 
-const sectionBody = sec => ({ legal: secLegal, appearance: secAppearance, shortcut: secShortcut, search: secSearch, default: secDefault, safety: secSafety, autofill: secAutofill, privacy: secPrivacy, sites: secSites, notifications: secNotifications, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
+const sectionBody = sec => ({ legal: secLegal, appearance: secAppearance, accessibility: secAccessibility, shortcut: secShortcut, search: secSearch, default: secDefault, safety: secSafety, autofill: secAutofill, privacy: secPrivacy, sites: secSites, notifications: secNotifications, languages: secLanguages, downloads: secDownloads, extensions: secExtensions, backup: secBackup, about: aboutBlock })[sec]();
 
 // Chrome for Android's Settings: a "Search settings" bar and rounded rows (title and one line under it). Tapping a row
 // opens that section under a header with a back arrow. Only sections the phone app really has are listed.
@@ -1624,9 +1664,10 @@ function phoneRows() {
     ['Advanced', [
       ['shortcut', 'Toolbar shortcut', shortcutName(), 'toolbar shortcut button new tab share voice search translate bookmark listen'],
       ['notif', 'Notifications', 'In your phone’s settings', 'notification notifications alerts sound badge'],
-      ['appearance', 'Appearance', 'Theme: ' + (s.theme || 'System') + ', text size ' + (s.page_zoom || 100) + '%', 'theme dark light mode text size zoom home button toolbar'],
+      ['appearance', 'Appearance', 'Theme: ' + (s.theme || 'System'), 'theme dark light mode home button toolbar'],
       ['sites', 'Site settings', 'Location, camera, microphone, cookies', 'site sites permission permissions location camera microphone cookies third-party desktop'],
       ['languages', 'Languages', langName((s.languages || ['en-US'])[0]) + ' · Google Translate ' + (s.use_translate ? 'on' : 'off'), 'language languages translate translation google spell check spelling preferred'],
+      ['accessibility', 'Accessibility', 'Zoom ' + (s.page_zoom || 100) + '%, simplified view', 'accessibility zoom text size font larger smaller pinch simplified reading view'],
       ['downloads', 'Downloads', 'Saved to the Downloads folder on this phone', 'download downloads files folder'],
       ['legal', 'Legal information', 'Licenses, terms and privacy', 'legal information open source licenses terms of service privacy policy'],
       ['about', 'About RM Browser', U && U.version ? 'Version ' + U.version : 'Version and page engine', 'version update about engine webview'],
@@ -1645,7 +1686,7 @@ function pageSettingsPhone() {
   const groups = phoneRows()
     .map(([g, rows]) => [g, rows.filter(r => words.every(w => (r[1] + ' ' + r[2] + ' ' + r[3]).toLowerCase().includes(w)))])
     .filter(g => g[1].length);
-  return `<div class="sp"><header class="sh"><h1>Settings</h1></header>` +
+  return `<div class="sp"><header class="sh"><button class="bk" data-a="leave" aria-label="Back">${PI.back}</button><h1>Settings</h1></header>` +
     `<form class="sbox flt" onsubmit="return false" role="search">${I.search}<input id="sq" data-keep="1" aria-label="Search settings" placeholder="Search settings" autocomplete="off" value="${esc(F.sq || '')}"></form>` +
     (groups.length
       ? groups.map(([g, rows]) => `<div class="gl">${g}</div><div class="srows">` +
@@ -1801,6 +1842,14 @@ function act(a, d) {
     case 'siteReset': post({ cmd: 'siteReset', site: d.h }); break;
     case 'siteResetAll': post({ cmd: 'siteResetAll' }); break;
     case 'shome': if (F.pushed) { F.pushed = false; history.back(); } else location.replace('#home'); break;
+    case 'leave': phoneBack(); break;
+    case 'zoomStep': {
+      const i = Math.max(0, Math.min(ZOOM_STEPS.length - 1, zoomIndex(+S.settings.page_zoom || 100) + Number(d.v)));
+      post({ cmd: 'setSetting', key: 'page_zoom', value: String(ZOOM_STEPS[i]) });
+      break;
+    }
+    case 'zoomSites': F.zoomSites = !F.zoomSites; render(); break;
+    case 'zoomForget': post({ cmd: 'zoomReset', site: d.s }); break;
     case 'scPick': post({ cmd: 'setSetting', key: 'toolbar_shortcut', value: d.v }); break;
     case 'tog': post({ cmd: 'setSetting', key: d.k, value: !S.settings[d.k] }); break;
     case 'lgOpen': F.lgPick = F.lgPick === d.w ? '' : d.w; F.lgq = ''; render(); { const el = $('#lgq'); if (el) el.focus(); } break;
@@ -1964,6 +2013,7 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.id === 'zoomRange') { post({ cmd: 'setSetting', key: 'page_zoom', value: String(ZOOM_STEPS[+e.target.value]) }); return; }
   if (e.target.id === 'homeurl') { post({ cmd: 'setSetting', key: 'home_url', value: e.target.value }); return; }
   const s = e.target.closest('[data-ch]');
   if (!s) return;
@@ -2041,6 +2091,11 @@ window.addEventListener('focus', () => {
 
 document.addEventListener('input', e => {
   if (e.target.dataset && e.target.dataset.adr && F.adr) F.adr[e.target.dataset.adr] = e.target.value;
+  if (e.target.id === 'zoomRange') { // the number and the preview follow the finger; it is saved when let go
+    const z = ZOOM_STEPS[+e.target.value];
+    $('#zoomNow').textContent = z + ' %';
+    $('#zoomDemo').style.zoom = z / 100;
+  }
   if (e.target.id === 'pwq') { F.pwq = e.target.value; const l = $('#pwlist'); if (l) l.innerHTML = pwData().ready ? pwRows() : ''; }
   if (e.target.dataset && e.target.dataset.keep) {
     if (e.target.id === 'homeurl') { F.homeurl = e.target.value; F.homeCustom = true; } else F[e.target.id] = e.target.value;
