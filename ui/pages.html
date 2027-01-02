@@ -1755,6 +1755,9 @@ function render() {
   if (isDefault() && !isAndroid() && route === 'settings' && location.hash.startsWith('#default')) location.replace('#appearance');
   const ae = document.activeElement;
   const refocus = ae && (ae.id === 'q' || ae.id === 'flt' || ae.id === 'dlq' || ae.id === 'xq' || (ae.dataset && ae.dataset.keep)) ? ae.id : null;
+  // "history#example.org" (Site controls, Last visited) opens the history already searched for that site
+  if (route === 'history' && !F.hashUsed && location.hash) { try { F.f = decodeURIComponent(location.hash.slice(1)); } catch (e) { /* not a search */ } }
+  F.hashUsed = true;
   const page = { newtab: pageNewtab, private: pagePrivate, settings: pageSettings, extensions: pageExtensions, history: pageHistory, bookmarks: pageBookmarks, downloads: pageDownloads, passwords: pagePasswords, addresses: pageAddresses, help: pageHelp, welcome: pageWelcome }[route] || pageNewtab;
   applyLanguage();
   app.innerHTML = page() + dialogHtml();

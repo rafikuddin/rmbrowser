@@ -1207,3 +1207,14 @@ private tabs, removed with the history).
 
 The Java here was compiled against API 23 class files only (parts of the app that need newer classes could not be), and
 the arrangement was tried in Chromium with a stand-in for the app, not on a phone.
+
+## Site controls on Android
+
+The button in front of a web address, and **Site controls** in the menu, open a sheet (`sitePanel` in `phone-bar.js`,
+`logic/site.rs`). Only the panel can ask for it or act on it, and the site is always the one of the tab in front.
+
+- **Delete site data** ends the cookies the site can see (`Bridge.clearSite` names every domain and path each can have
+  been set for) and the page then empties its own storage, databases, caches and service workers and reloads. Storage of
+  frames from other sites is not touched.
+- **Last visited** comes from the history, which keeps 500 entries and nothing from private tabs.
+- **About this page** is a search for "about <site>" with your search engine; only the site's name is sent.

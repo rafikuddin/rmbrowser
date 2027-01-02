@@ -26,6 +26,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.webkit.CookieManager;
+import android.webkit.WebStorage;
 import android.webkit.WebSettings;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
@@ -122,6 +123,46 @@ final class Bridge {
     }
 
     /** {"ev": ev, key: value, ...} */
+    /**
+     * "Delete site data" of Site controls: ends the cookies the site can see. A cookie is only ended by naming the domain
+     * and path it was set for, which the phone does not tell, so every one it can have been is named.
+     */
+    private static void clearSite(String url) {
+        Uri u = Uri.parse(url);
+        String host = u.getHost();
+        if (host == null) return;
+        CookieManager jar = CookieManager.getInstance();
+        String all = jar.getCookie(url);
+        if (all != null) {
+            List<String> domains = new ArrayList<>();
+            domains.add(""); // set for this host only
+            for (String d = host; d.indexOf('.') > 0; d = d.substring(d.indexOf('.') + 1)) {
+                domains.add("; Domain=" + d);
+            }
+            List<String> paths = new ArrayList<>();
+            paths.add("/");
+            StringBuilder path = new StringBuilder();
+            for (String part : u.getPathSegments()) {
+                path.append('/').append(Uri.encode(part));
+                paths.add(path.toString());
+                paths.add(path + "/");
+                if (paths.size() > 20) break;
+            }
+            String secure = "https".equals(u.getScheme()) ? "; Secure" : "";
+            for (String cookie : all.split(";")) {
+                int eq = cookie.indexOf('=');
+                String name = eq < 0 ? "" : cookie.substring(0, eq).trim();
+                for (String domain : domains) {
+                    for (String p : paths) {
+                        jar.setCookie(url, name + "=; Max-Age=0; Path=" + p + domain + secure);
+                    }
+                }
+            }
+            jar.flush();
+        }
+        WebStorage.getInstance().deleteOrigin(u.getScheme() + "://" + u.getEncodedAuthority());
+    }
+
     static JSONObject msg(String ev, Object... pairs) {
         JSONObject o = new JSONObject();
         try {
@@ -232,6 +273,16 @@ final class Bridge {
                         "cookie", cookie == null ? "" : cookie));
                 break;
             }
+            case "siteCookies": {
+                // Site controls: how many cookies the site in front can see
+                String url = o.optString("url");
+                String all = CookieManager.getInstance().getCookie(url);
+                send(msg("siteCookies", "url", url, "n", all == null || all.isEmpty() ? 0 : all.split(";").length));
+                break;
+            }
+            case "siteClear":
+                clearSite(o.optString("url"));
+                break;
             case "videoStore":
                 storeVideo(new File(o.optString("path")), o.optString("name"), o.optString("mime"));
                 break;

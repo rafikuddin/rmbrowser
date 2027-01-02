@@ -61,6 +61,7 @@
   };
 
   const S = {
+    info: null, // Site controls: what the app says about the site in front
     url: '',
     display: '',
     title: '',
@@ -86,7 +87,10 @@
     canDefault: false,
     langs: null, // the list of languages of the Translate panel, once the app has sent it
   };
-  let panel = ''; // '', 'editor', 'tabs', 'menu', 'group', 'translate'
+  let panel = ''; // '', 'editor', 'tabs', 'menu', 'group', 'translate', 'site'
+  // Site controls: which part is open, and whether "Delete site data" was pressed once
+  let siteOpen = '';
+  let siteSure = false;
   let toastTimer = 0;
 
   // ---------------------------------------------------------------- the shadow tree
@@ -115,6 +119,8 @@
     .pill .txt b { font-weight: 600; }
     .pill .txt i { font-style: normal; color: var(--muted); }
     .pill .ph { color: var(--muted); }
+    .pill .sitebtn { flex: none; width: 36px; height: 40px; margin-left: -8px; display: grid; place-items: center; }
+    .pill .addr { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; text-align: left; }
     .pill input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 16px; color: var(--fg); height: 100%; }
     .ib { width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; flex: none; color: var(--fg); }
     .ib:active { background: var(--soft); }
@@ -183,6 +189,23 @@
     .note { color: var(--muted); font-size: 13px; padding: 4px 16px 10px; margin: 0; }
     .ok { color: var(--accent); }
     .scrim { position: fixed; inset: ${HEIGHT}px 0 0 0; }
+    .scrim.full { inset: 0; background: rgba(0,0,0,.4); }
+    .sheet { position: fixed; top: 0; left: 0; right: 0; max-height: calc(var(--rm-vh, 100vh) - 24px); overflow-y: auto; background: var(--bg); color: var(--fg); border-radius: 0 0 20px 20px; box-shadow: var(--shadow); padding-bottom: 8px; }
+    .sheet:empty { display: none; }
+    .sheet .shead { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 16px 16px 12px; font-size: 17px; }
+    .sheet .shead img, .sheet .shead svg { width: 22px; height: 22px; flex: none; }
+    .sheet .shead span { display: flex; }
+    .sheet .shead .host { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sheet .row { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 56px; padding: 8px 20px; text-align: left; border-top: 1px solid var(--line); }
+    .sheet .row > span { display: flex; flex: none; }
+    .sheet .row svg { width: 22px; height: 22px; color: var(--fg); }
+    .sheet .row .l1 { font-size: 16px; white-space: normal; }
+    .sheet .row .l2 { font-size: 13px; color: var(--muted); white-space: normal; }
+    .sheet .say { margin: 0; padding: 0 20px 10px 60px; font-size: 14px; color: var(--muted); }
+    .sheet .say.bad { color: #d93025; }
+    .sheet .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0 20px 12px; }
+    .sheet .act { min-height: 40px; padding: 0 16px; border-radius: 20px; border: 1px solid var(--line); color: var(--accent); font-size: 14px; }
+    .sheet .act.warn { border-color: #d93025; color: #d93025; }
     .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #323232; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; max-width: calc(var(--rm-vw, 100vw) * 0.85); }
     .empty { color: var(--muted); padding: 24px 16px; text-align: center; }
     .acts { display: flex; gap: 8px; padding: 10px 12px 0; }
@@ -216,6 +239,9 @@
     close: '<svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>',
     more: '<svg viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>',
     lock: '<svg viewBox="0 0 24 24"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>',
+    tune: '<svg viewBox="0 0 24 24"><path d="M3 6h2.2a3 3 0 0 1 5.6 0H21v2H10.800a3 3 0 0 1-5.600 0H3zM8 8a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM3 16h10.200a3 3 0 0 1 5.600 0H21v2h-2.200a3 3 0 0 1-5.600 0H3zm13 2a1 1 0 1 0 0-2 1 1 0 0 0 0 2z" fill-rule="evenodd"/></svg>',
+    cookie: '<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5zM7 9.500a1.500 1.500 0 1 0 3 0 1.500 1.500 0 0 0-3 0zm1 6a1.500 1.500 0 1 0 3 0 1.500 1.500 0 0 0-3 0zm6-1a1.500 1.500 0 1 0 3 0 1.500 1.500 0 0 0-3 0z"/></svg>',
+    info: '<svg viewBox="0 0 24 24"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z"/></svg>',
     warn: '<svg viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>',
     download: '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>',
     help: '<svg viewBox="0 0 24 24"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>',
@@ -463,9 +489,18 @@
       bar.append(el('div', { class: 'pill' }, el('span', { html: ICON.search }), input, F.label));
       bar.append(iconBtn(ICON.up, 'Previous match', () => findStep(-1)), iconBtn(ICON.down, 'Next match', () => findStep(1)));
     } else {
-      const pill = el('button', { class: 'pill', 'aria-label': 'Address bar', on: { click: () => openEditor() } });
+      let pill;
+      if (isWeb()) {
+        // on a web page the picture in front of the address is a button of its own: Site controls, as in Chrome
+        // (a tap on the box beside the two buttons opens the address bar too)
+        pill = el('div', { class: 'pill', on: { click: e => { if (e.target === pill) openEditor(); } } },
+          el('button', { class: 'sitebtn', 'aria-label': 'Site controls', html: S.priv ? ICON.incognito : insecure ? ICON.warn : ICON.tune, on: { click: () => setPanel(panel === 'site' ? '' : 'site') } }),
+          el('button', { class: 'addr', 'aria-label': 'Address bar', on: { click: () => openEditor() } }, addressText()));
+      } else {
+        pill = el('button', { class: 'pill', 'aria-label': 'Address bar', on: { click: () => openEditor() } });
+        pill.append(el('span', { html: S.priv ? ICON.incognito : insecure ? ICON.warn : secure ? ICON.lock : ICON.search }), addressText());
+      }
       if (S.home) bar.append(iconBtn(ICON.house, 'Home', () => { panel = ''; send('home'); draw(); }));
-      pill.append(el('span', { html: S.priv ? ICON.incognito : insecure ? ICON.warn : secure ? ICON.lock : ICON.search }), addressText());
       if (bare) bar.append(el('div', { class: 'gap' }));
       else {
         bar.append(pill);
@@ -506,6 +541,8 @@
       wrap.append(translatePanel());
     } else if (panel === 'ask') {
       wrap.append(askClaudePanel());
+    } else if (panel === 'site') {
+      wrap.append(el('div', { class: 'scrim full', on: { click: () => setPanel('') } }), sitePanel());
     } else if (panel === 'menu') {
       wrap.append(el('div', { class: 'scrim', on: { click: () => setPanel('') } }), menuPanel());
     }
@@ -1286,6 +1323,7 @@
       menuRow(ICON.history, 'History', () => send('openPage', { page: 'history' })),
       menuRow(ICON.star, 'Bookmarks', () => send('openPage', { page: 'bookmarks' })),
       menuRow(ICON.download, 'Downloads', () => send('openPage', { page: 'downloads' })),
+      web ? menuRow(ICON.tune, 'Site controls', () => setPanel('site')) : null,
     );
     if (web) {
       const desk = menuRow(ICON.desktop, 'Desktop site', () => send('toggleDesktop'));
@@ -1315,6 +1353,69 @@
     return m;
   };
 
+  // ---- Site controls: a sheet at the top, about the site in front
+  const CONNECTION = {
+    secure: ['Connection is secure', 'This page was loaded over HTTPS, so what you send to it, such as passwords, is encrypted on the way. That does not say who runs the site.'],
+    insecure: ['Connection is not secure', 'This page uses HTTP. Don\u2019t type passwords or card numbers here: others on the network could read them.'],
+  };
+  const lastVisit = days => (days === 0 ? 'Last visited today' : days === 1 ? 'Last visited yesterday' : 'Last visited ' + days + ' days ago');
+
+  const sitePanel = () => {
+    const sheet = el('div', { class: 'sheet', role: 'dialog', 'aria-label': 'Site controls' });
+    const i = S.info;
+    if (!i || i.url !== S.url) return sheet; // the app's answer is on its way
+    const head = el('div', { class: 'shead' });
+    if (/^data:image\//.test(i.icon)) head.append(el('img', { src: i.icon, alt: '' }));
+    else head.append(el('span', { html: ICON.globe }));
+    head.append(el('span', { class: 'host', text: i.host, translate: 'no' }));
+    sheet.append(head);
+    const row = (icon, label, fn, more) => {
+      const col = el('div', { class: 'col' }, el('div', { class: 'l1', text: label }));
+      if (more) col.append(el('div', { class: 'l2', text: more }));
+      const b = el('button', { class: 'row', on: { click: fn } }, el('span', { html: icon }), col);
+      sheet.append(b);
+      return b;
+    };
+    const unfold = part => () => { siteOpen = siteOpen === part ? '' : part; siteSure = false; draw(); };
+    const [title, about] = CONNECTION[i.secure ? 'secure' : 'insecure'];
+    row(i.secure ? ICON.lock : ICON.warn, title, unfold('conn')).setAttribute('aria-expanded', String(siteOpen === 'conn'));
+    if (siteOpen === 'conn') sheet.append(el('p', { class: 'say' + (i.secure ? '' : ' bad'), text: about }));
+    row(ICON.cookie, 'Cookies and site data', unfold('cookies')).setAttribute('aria-expanded', String(siteOpen === 'cookies'));
+    if (siteOpen === 'cookies') {
+      if (typeof i.cookies === 'number') sheet.append(el('p', { class: 'say', text: 'Cookies on this site: ' + i.cookies }));
+      sheet.append(el('p', { class: 'say', text: siteSure ? 'This signs you out of the site and removes what it saved on this phone.' : 'Sites use cookies and saved data to keep you signed in and to remember your choices.' }));
+      const acts = el('div', { class: 'acts' });
+      if (siteSure) {
+        acts.append(el('button', { class: 'act', text: 'Cancel', on: { click: () => { siteSure = false; draw(); } } }));
+        acts.append(el('button', { class: 'act warn', text: 'Delete and sign out', on: { click: () => { panel = ''; send('siteClear'); draw(); } } }));
+      } else {
+        acts.append(el('button', { class: 'act', text: 'Delete site data', on: { click: () => { siteSure = true; draw(); } } }));
+      }
+      sheet.append(acts);
+    }
+    const page = name => () => { panel = ''; send('openPage', { page: name }); draw(); };
+    row(ICON.gear, 'Site settings', page('settings#sites'));
+    if (typeof i.visited === 'number') row(ICON.history, lastVisit(i.visited), page('history#' + encodeURIComponent(i.host.replace(/:\d+$/, ''))));
+    row(ICON.info, 'About this page', () => { panel = ''; send('siteAbout'); draw(); }, 'Search for its source and topic');
+    return sheet;
+  };
+
+  /** "Delete site data", the part only the page itself can do: what it has stored, then it is loaded again. */
+  const clearSite = () => {
+    const jobs = [];
+    const attempt = fn => { try { const p = fn(); if (p) jobs.push(p.catch(() => {})); } catch (e) { /* the page has none, or may not */ } };
+    attempt(() => { window.localStorage.clear(); });
+    attempt(() => { window.sessionStorage.clear(); });
+    attempt(() => window.indexedDB.databases().then(list => Promise.all(list.map(d => new Promise(done => {
+      const q = window.indexedDB.deleteDatabase(d.name);
+      q.onsuccess = q.onerror = q.onblocked = done;
+    })))));
+    attempt(() => window.caches.keys().then(keys => Promise.all(keys.map(k => window.caches.delete(k)))));
+    attempt(() => window.navigator.serviceWorker.getRegistrations().then(list => Promise.all(list.map(r => r.unregister()))));
+    const again = () => window.location.reload();
+    Promise.race([Promise.all(jobs), new Promise(done => setTimeout(done, 1500))]).then(again, again);
+  };
+
   // ---------------------------------------------------------------- state
   let toastText = '';
   function toast(msg) {
@@ -1334,6 +1435,12 @@
       return;
     }
     if (p && F.on) findClose();
+    if (p === 'site') {
+      siteOpen = '';
+      siteSure = false;
+      S.info = null;
+      send('siteInfo');
+    }
     panel = p;
     if (p) onTop(); // a reading view or the page may have added something after the bar
     draw();
@@ -1409,7 +1516,20 @@
         S.listening = !!m.listening;
         if (m.panel === 'editor') openEditor();
         else if (m.panel === 'translate') openTranslate();
-        else if (m.panel === 'tabs' || m.panel === 'menu') setPanel(m.panel);
+        else if (m.panel === 'tabs' || m.panel === 'menu' || m.panel === 'site') setPanel(m.panel);
+        break;
+      case 'site': // what Site controls says
+        if (!PANEL || typeof m.url !== 'string') break;
+        S.info = {
+          url: m.url, host: String(m.host || ''), secure: !!m.secure, icon: typeof m.icon === 'string' ? m.icon : '',
+          visited: typeof m.visited === 'number' ? m.visited : null, cookies: null,
+        };
+        if (panel === 'site') draw();
+        break;
+      case 'siteCookies':
+        if (!PANEL || !S.info) break;
+        S.info.cookies = Number(m.n) || 0;
+        if (panel === 'site') draw();
         break;
       case 'reset': // the panel was taken away
         if (!PANEL) break;
@@ -1427,6 +1547,7 @@
         else if (m.what === 'listen') listenStart();
         else if (m.what === 'listenStop') listenStop();
         else if (m.what === 'reading') toggleReading();
+        else if (m.what === 'clearSite') clearSite();
         break;
       case 'spoken':
         spoken(m);

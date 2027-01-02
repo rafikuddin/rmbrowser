@@ -62,7 +62,7 @@ Or get the right one from the **[website](https://rafikuddin.github.io/rmbrowser
 - 🗣️ **Browser in 9 languages**: English, বাংলা, हिन्दी, العربية, Español, Français, Português, Русский, 中文 (menus and main screens)
 - ☁️ **Backup to your own OneDrive**, with passwords locked by a separate backup password
 - 🔄 **Updates** — checks for new builds by itself (on Linux you install them yourself)
-- 📱 **On Android** — a top bar above the page (a site's own search box is never hidden under it), a start page with a large search box and shortcuts to your sites, reading mode, listen to a page, voice search and a toolbar shortcut; slide up to put the top bar away and down to bring it back; Safety check (new version, weak or reused passwords, protections) and Default browser in Settings
+- 📱 **On Android** — a top bar above the page (a site's own search box is never hidden under it), a start page with a large search box and shortcuts to your sites, Site controls (the button before the address: connection, cookies and site data, site settings, last visit, about the page), reading mode, listen to a page, voice search and a toolbar shortcut; slide up to put the top bar away and down to bring it back; Safety check (new version, weak or reused passwords, protections) and Default browser in Settings
 
 ## Install
 

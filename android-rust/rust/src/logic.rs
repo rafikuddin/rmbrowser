@@ -43,7 +43,7 @@ const PAGE_CMDS: [&str; 12] = [
 ];
 
 /// The messages of the bar as the panel sends them (Panel.java: a web view no web page is loaded into).
-const BAR_CMDS: [&str; 31] = [
+const BAR_CMDS: [&str; 34] = [
     "barInit",
     "openPanel",
     "askClaude",
@@ -75,6 +75,9 @@ const BAR_CMDS: [&str; 31] = [
     "translate",
     "showOriginal",
     "makeDefault",
+    "siteInfo",
+    "siteClear",
+    "siteAbout",
 ];
 
 /// Messages of the browser's own pages that the page sends by itself (nobody pressed anything), so they get no answer.
@@ -147,6 +150,7 @@ mod device;
 mod home;
 mod pagetr;
 mod search;
+mod site;
 mod update;
 
 /// A web address (the browser's own pages are http://app.localhost, so `loadable` alone would take them for one).
@@ -429,7 +433,7 @@ impl<H: Host> App<H> {
             }
             "openPanel" => {
                 let panel = str_of(v, "panel");
-                if ["editor", "tabs", "menu", "translate"].contains(&panel.as_str()) {
+                if ["editor", "tabs", "menu", "translate", "site"].contains(&panel.as_str()) {
                     self.remember_scroll(v);
                     let flag = |k: &str| v[k].as_bool().unwrap_or(false);
                     let info = serde_json::json!({
@@ -496,6 +500,9 @@ impl<H: Host> App<H> {
             "toggleBookmark" => self.toggle_bookmark(),
             "toggleDesktop" => self.toggle_desktop(),
             "toggleSite" => self.toggle_site(),
+            "siteInfo" => self.site_info(),
+            "siteClear" => self.site_clear(),
+            "siteAbout" => self.site_about(),
             "groupNew" => {
                 let id = self.tabs.active_id();
                 let color = v["color"].as_u64().and_then(|c| u8::try_from(c).ok()).unwrap_or(0);

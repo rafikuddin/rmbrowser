@@ -101,6 +101,7 @@ impl<H: Host> App<H> {
             "saveAnswer" => self.save_answer(&v),
             "toast" => self.toast(v["text"].as_str().unwrap_or("")),
             "videoStream" => self.video_stream(&v),
+            "siteCookies" => self.site_cookies(&v),
             "pageText" => self.page_text(&v),
             "selection" => self.selection(v["what"].as_str().unwrap_or("")),
             "download" => self.download_started(v["name"].as_str().unwrap_or(""), v["id"].as_i64().unwrap_or(0)),
